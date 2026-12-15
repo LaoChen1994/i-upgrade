@@ -4,6 +4,7 @@
 // ============================================================================
 
 import * as THREE from 'three';
+import type { GearId, GearSlot, MechId } from '../data';
 
 export interface ArkBeaconRig {
   group: THREE.Group;
@@ -25,6 +26,8 @@ export interface SurvivorRig {
   ): void;
   setShieldRatio(ratio: number): void;
   setHitFlash(v: number): void;
+  setLoadout(mechId: MechId, equippedGear: Partial<Record<GearSlot, GearId>>): void;
+  setEvolutionTier(tier: 0 | 1 | 2 | 3): void;
 }
 
 export interface TowerVisualRig {

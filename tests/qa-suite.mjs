@@ -1372,6 +1372,207 @@ async function main() {
     }
 
     // ========================================================================
+    // TEST 12: V5 Playable Mechs, Live-3D Equipment Armory, Gear Drops & Evolutions
+    // ========================================================================
+    console.log('\n--- Test 12: V5 Playable Mechs, Live-3D Armory, Gear Drops & Evolutions ---');
+    {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await waitForFrames(page, 3);
+
+      // 1b. First test real unowned Wave/Boss Gear Drop + celebratory Toast + 1-click Equip!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.triggerGearDrop?.(5);
+      });
+      await waitForFrames(page, 4);
+      const dropToastSnap = await getSnap(page);
+      assert(
+        dropToastSnap.activeGearDropToast !== null,
+        'Wave/Boss Gear Drop triggers celebratory Equipment Toast with 1-click equip',
+        `drop=${dropToastSnap.activeGearDropToast?.name ?? 'none'}`
+      );
+      await saveShot(page, '16b-v5-gear-drop-toast.png');
+      const toastEquipBtn = page.locator('[data-testid="btn-equip-toast-gear"]');
+      if (await toastEquipBtn.isVisible().catch(() => false)) {
+        await toastEquipBtn.click();
+        await waitForFrames(page, 3);
+      }
+
+      // Return to Title Screen
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="title-mech-strip"]', { state: 'visible' });
+      await waitForFrames(page, 6);
+
+      // 1. Verify Title 3-Mech Selector & Armory Button
+      const titleMechCount = await page.locator('[data-testid^="mech-card-"]').count();
+      assert(titleMechCount === 3, 'Title screen displays all 3 playable Mech cards', `count=${titleMechCount}`);
+      await saveShot(page, '17-v5-title-mech-selector.png');
+
+      // 2. Open Live-3D Equipment Armory -> grant all 16 gear -> equip Legendary Loadout on Titan-X!
+      await page.locator('[data-testid="btn-armory"]').click();
+      await page.waitForSelector('[data-testid="armory-mech-titan_x"]', { state: 'visible' });
+      await page.evaluate(() => window.__GAME_DEBUG__.grantAllGear?.());
+      await waitForFrames(page, 4);
+
+      const snapArmory = await getSnap(page);
+      assert(
+        snapArmory.isArmoryPreviewing === true,
+        'Opening Title Armory activates Live-3D Mech close-up camera preview',
+        `preview=${snapArmory.isArmoryPreviewing}`
+      );
+      assert(
+        snapArmory.profile.ownedEquipmentIds.length === 16,
+        'All 16 equipment pieces across 4 slots exist and unlock cleanly',
+        `owned=${snapArmory.profile.ownedEquipmentIds.length}/16`
+      );
+
+      // Switch to Titan-X & equip Legendary Solar Gold + Dyson Halo + Void Cannon + Oracle Chip
+      await page.locator('[data-testid="armory-mech-titan_x"]').click();
+      await waitForFrames(page, 3);
+      for (const gid of ['gear_w_void_cannon', 'gear_c_solar_gold', 'gear_b_dyson_halo', 'gear_t_oracle']) {
+        const btn = page.locator(`[data-testid="equip-gear-${gid}"]`);
+        if ((await btn.isVisible().catch(() => false)) && (await btn.isEnabled().catch(() => false))) {
+          await btn.click();
+          await waitForFrames(page, 2);
+        }
+      }
+      await page.waitForTimeout(450); // let live-3D close-up camera settle
+      const titanLoadoutSnap = await getSnap(page);
+      assert(
+        titanLoadoutSnap.selectedMechId === 'titan_x' &&
+          titanLoadoutSnap.profile.equippedGear.back_unit === 'gear_b_dyson_halo' &&
+          titanLoadoutSnap.profile.equippedGear.chassis_armor === 'gear_c_solar_gold',
+        'Titan-X selected with full 4-slot Legendary Gear equipped live in 3D Armory',
+        JSON.stringify(titanLoadoutSnap.profile.equippedGear)
+      );
+      await saveShot(page, '18-v5-armory-live3d-titan.png');
+
+      // Switch to Valkyrie-9 & equip Stealth Fins + Funnel Bits + Cryo Conduit
+      await page.locator('[data-testid="armory-mech-valkyrie_9"]').click();
+      await waitForFrames(page, 2);
+      for (const gid of ['gear_w_cryo_conduit', 'gear_c_stealth_fins', 'gear_b_funnel_bits']) {
+        const btn = page.locator(`[data-testid="equip-gear-${gid}"]`);
+        if ((await btn.isVisible().catch(() => false)) && (await btn.isEnabled().catch(() => false))) {
+          await btn.click();
+          await waitForFrames(page, 2);
+        }
+      }
+      await page.waitForTimeout(400);
+      await saveShot(page, '19-v5-armory-live3d-valkyrie.png');
+
+      // Close Armory with Escape -> verify preview turns off cleanly
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 4);
+      const afterCloseArmory = await getSnap(page);
+      assert(
+        afterCloseArmory.isArmoryPreviewing === false,
+        'Closing Armory via Escape cleanly exits Live-3D preview camera',
+        `preview=${afterCloseArmory.isArmoryPreviewing}`
+      );
+
+      // 3. Deploy as Valkyrie-9 -> evolve to Lv.10 APEX -> fire Q Photon Barrage + E Quantum Overdrive + Trigger Gear Drop Toast!
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 5);
+
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.setPlayerLevel?.(10);
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.movePlayerTo(4, -14);
+        window.__GAME_DEBUG__.triggerGearDrop?.(5);
+      });
+      await waitForFrames(page, 5);
+      await page.keyboard.press('KeyQ'); // 16-spear Photon Blade Barrage!
+      await page.keyboard.press('KeyE'); // Quantum Hyper-Speed Overdrive!
+      await waitForFrames(page, 4);
+
+      const valkSnap = await getSnap(page);
+      assert(
+        valkSnap.selectedMechId === 'valkyrie_9' && valkSnap.evolutionTier === 3,
+        'Valkyrie-9 evolves smoothly to Tier 3 APEX form at Lv.10',
+        `mech=${valkSnap.selectedMechId}, evoTier=${valkSnap.evolutionTier}`
+      );
+      assert(
+        valkSnap.orbitalCooldownRemaining > 0 && valkSnap.overclockCooldownRemaining > 0,
+        'Valkyrie-9 evolved Q (16-spear Photon Barrage) & E (Quantum Overdrive) trigger cleanly',
+        `qCd=${valkSnap.orbitalCooldownRemaining.toFixed(1)}s, eCd=${valkSnap.overclockCooldownRemaining.toFixed(1)}s`
+      );
+      await saveShot(page, '20-v5-valkyrie-apex-lv10-combat.png');
+
+      // Test In-Run Armory toggle via KeyI
+      await page.keyboard.press('KeyI');
+      await page.waitForSelector('[data-testid="armory-slot-back_unit"]', { state: 'visible' });
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 3);
+
+      // 4. Test Titan-X Fortress Dome (E) + Seismic Slam (Q) in-run!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantAllGear?.();
+      });
+      // Switch to Titan-X via title & deploy to verify Titan-X active 3D Fortress Dome
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="mech-card-titan_x"]', { state: 'visible' });
+      await page.locator('[data-testid="mech-card-titan_x"]').click();
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.setPlayerLevel?.(7);
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.movePlayerTo(0, -16);
+      });
+      await waitForFrames(page, 4);
+      await page.keyboard.press('KeyE'); // Titan-X 3D Hexagonal Aegis Fortress Dome!
+      await page.keyboard.press('KeyQ'); // Titan-X Seismic Shockwave Slam!
+      await waitForFrames(page, 4);
+      const titanCombatSnap = await getSnap(page);
+      assert(
+        titanCombatSnap.selectedMechId === 'titan_x' &&
+          titanCombatSnap.evolutionTier === 2 &&
+          titanCombatSnap.orbitalCooldownRemaining > 0 &&
+          titanCombatSnap.overclockCooldownRemaining > 0,
+        'Titan-X Evo II Q (Seismic Slam) & E (3D Aegis Fortress Dome) trigger cleanly in combat',
+        `evo=${titanCombatSnap.evolutionTier}, qCd=${titanCombatSnap.orbitalCooldownRemaining.toFixed(1)}s, eCd=${titanCombatSnap.overclockCooldownRemaining.toFixed(1)}s`
+      );
+      await saveShot(page, '21-v5-titan-fortress-dome.png');
+
+      // 4. Verify Campaign Victory Screen (Wave 10 Ark Ignition) & Seamless Endless Mode Wave 11
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.triggerVictoryTest?.();
+      });
+      await page.waitForSelector('[data-testid="btn-continue-endless"]', { state: 'visible', timeout: 8000 });
+      await waitForFrames(page, 6);
+      const victorySnap = await getSnap(page);
+      assert(
+        victorySnap.screen === 'victory' && victorySnap.arkMegastructurePct >= 100,
+        'Wave 10 Campaign Victory renders Victory modal and completes 100% Dyson Ark Ring',
+        `screen=${victorySnap.screen}, ark=${victorySnap.arkMegastructurePct}%`
+      );
+      await saveShot(page, '22-v5-campaign-victory.png');
+
+      await page.locator('[data-testid="btn-continue-endless"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 8000 }
+      );
+      await waitForFrames(page, 4);
+      const endlessSnap = await getSnap(page);
+      assert(
+        endlessSnap.screen === 'playing' && endlessSnap.isEndless === true && endlessSnap.waveNumber >= 11,
+        'Clicking Continue Endless transitions seamlessly into Wave 11 Endless Protocol',
+        `wave=${endlessSnap.waveNumber}, endless=${endlessSnap.isEndless}`
+      );
+    }
+
+    // ========================================================================
     // FINAL RUNTIME ERROR CHECK
     // ========================================================================
     console.log('\n--- Runtime Health & Zero-Error Verification ---');

@@ -180,6 +180,17 @@ export interface PendingOrbitalStrike {
   timer: number;
   vortexPull: boolean;
   spawnClusters: boolean;
+  echoCluster?: boolean;
+  echoSingularity?: boolean;
+}
+
+export interface PendingTitanAftershock {
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  burnDps: number;
+  timer: number;
 }
 
 export interface NapalmZone {
@@ -189,6 +200,8 @@ export interface NapalmZone {
   dps: number;
   timer: number;
   tickAccum: number;
+  pullStrength?: number;
+  accentColor?: string;
   mesh: THREE.Mesh;
 }
 
@@ -264,6 +277,10 @@ export interface GameDebugHook {
   captureRelay(relayId: string): boolean;
   setWeaponMode(mode: WeaponModeId): void;
   projectToScreen?(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean };
+  grantAllGear?(): void;
+  setPlayerLevel?(level: number): void;
+  triggerGearDrop?(waveNumber: number): void;
+  triggerVictoryTest?(): void;
 }
 
 declare global {

@@ -12,3 +12,5 @@ export * from './metaUpgrades';
 export * from './narrative';
 export * from './achievements';
 export * from './weaponsAndRelays';
+export * from './mechs';
+export * from './equipment';

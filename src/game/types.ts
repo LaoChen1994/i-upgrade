@@ -10,6 +10,10 @@ import type {
   DifficultyId,
   EnemyId,
   FieldLogEntry,
+  GearConfig,
+  GearId,
+  GearSlot,
+  MechId,
   MetaUpgradeId,
   NarrativeTransmission,
   SpawnDirection,
@@ -58,6 +62,9 @@ export interface SaveProfile {
   graphicsQuality: GraphicsQuality;
   audio: AudioSettings;
   tutorialDismissed: boolean;
+  selectedMechId: MechId;
+  ownedEquipmentIds: GearId[];
+  equippedGear: Partial<Record<GearSlot, GearId>>;
 }
 
 // ----------------------------------------------------------------------------
@@ -262,6 +269,10 @@ export interface GameStateSnapshot {
   autoAimEnabled: boolean;
   phoenixAvailable: boolean;
   weaponMode: WeaponModeId;
+  selectedMechId: MechId;
+  evolutionTier: 0 | 1 | 2 | 3;
+  activeGearDropToast: GearConfig | null;
+  isArmoryPreviewing: boolean;
 
   // Dyson Power Grid, Megastructure, Relays & Weather (V4)
   powerProducedMw: number;

@@ -4,12 +4,18 @@
 // ============================================================================
 
 import {
+  EQUIPMENT,
   GAME_CONSTANTS,
+  MECHS,
   META_UPGRADES,
   SYNERGY_BONUSES,
   SYNERGY_LIST,
   UPGRADES,
   UPGRADE_LIST,
+  getEvolutionTierForLevel,
+  type GearId,
+  type GearSlot,
+  type MechId,
   type MetaUpgradeId,
   type SynergyId,
   type TowerId,
@@ -203,18 +209,58 @@ function applyEffectToAccumulator(
 
 export class UpgradeSystem {
   private metaLevels: Partial<Record<MetaUpgradeId, number>> = {};
+  private mechId: MechId = 'echo7';
+  private equippedGear: Partial<Record<GearSlot, GearId>> = {};
+  private playerLevel = 1;
   private owned = new Map<UpgradeId, number>();
   private synergyStatuses: ActiveSynergyStatus[] = [];
   private cachedStats!: ComputedStats;
 
-  constructor(metaLevels: Partial<Record<MetaUpgradeId, number>> = {}) {
-    this.reset(metaLevels);
+  constructor(
+    metaLevels: Partial<Record<MetaUpgradeId, number>> = {},
+    mechId: MechId = 'echo7',
+    equippedGear: Partial<Record<GearSlot, GearId>> = {},
+    level = 1
+  ) {
+    this.reset(metaLevels, mechId, equippedGear, level);
   }
 
-  public reset(metaLevels: Partial<Record<MetaUpgradeId, number>> = {}): void {
+  public reset(
+    metaLevels: Partial<Record<MetaUpgradeId, number>> = {},
+    mechId: MechId = 'echo7',
+    equippedGear: Partial<Record<GearSlot, GearId>> = {},
+    level = 1
+  ): void {
     this.metaLevels = { ...metaLevels };
+    this.mechId = MECHS[mechId] ? mechId : 'echo7';
+    this.equippedGear = { ...equippedGear };
+    this.playerLevel = Math.max(1, Math.floor(level));
     this.owned.clear();
     this.recompute();
+  }
+
+  public setPlayerLevel(level: number): void {
+    const normalized = Math.max(1, Math.floor(level));
+    if (normalized === this.playerLevel) return;
+    this.playerLevel = normalized;
+    this.recompute();
+  }
+
+  public setLoadout(
+    mechId: MechId,
+    equippedGear: Partial<Record<GearSlot, GearId>>
+  ): void {
+    this.mechId = MECHS[mechId] ? mechId : 'echo7';
+    this.equippedGear = { ...equippedGear };
+    this.recompute();
+  }
+
+  public getMechId(): MechId {
+    return this.mechId;
+  }
+
+  public getEvolutionTier(): 0 | 1 | 2 | 3 {
+    return getEvolutionTierForLevel(this.playerLevel);
   }
 
   public addUpgrade(id: UpgradeId): boolean {
@@ -417,7 +463,35 @@ export class UpgradeSystem {
       }
     }
 
-    // 2. Apply owned Roguelike upgrades & tally synergy counts (total stacks per synergySet)
+    // 2. Apply Selected Mech base stats & active Evolution stages (up to current player level)
+    const mech = MECHS[this.mechId] ?? MECHS.echo7;
+    for (const effect of mech.baseStatsEffects) {
+      applyEffectToAccumulator(acc, effect, 1);
+    }
+    const activeEvoTier = getEvolutionTierForLevel(this.playerLevel);
+    for (const stage of mech.evolutions) {
+      if (stage.tier <= activeEvoTier) {
+        for (const effect of stage.bonusEffects) {
+          applyEffectToAccumulator(acc, effect, 1);
+        }
+      }
+    }
+
+    // 3. Apply all equipped Gear pieces
+    const appliedGear = new Set<GearId>();
+    for (const [slot, gearId] of Object.entries(this.equippedGear) as Array<
+      [GearSlot, GearId | undefined]
+    >) {
+      if (!gearId || appliedGear.has(gearId)) continue;
+      const gearCfg = EQUIPMENT[gearId];
+      if (!gearCfg || gearCfg.slot !== slot) continue;
+      appliedGear.add(gearId);
+      for (const effect of gearCfg.effects) {
+        applyEffectToAccumulator(acc, effect, 1);
+      }
+    }
+
+    // 4. Apply owned Roguelike upgrades & tally synergy counts (total stacks per synergySet)
     const synergyCounts: Record<SynergyId, number> = {
       stormfront: 0,
       cryo_shatter: 0,

@@ -3,7 +3,16 @@
 // Engine <-> UI Decoupled Controller Interface
 // ============================================================================
 
-import type { DifficultyId, MetaUpgradeId, TowerId, TowerTargetPriority, WeaponModeId } from '../data';
+import type {
+  DifficultyId,
+  GearId,
+  GearSlot,
+  MechId,
+  MetaUpgradeId,
+  TowerId,
+  TowerTargetPriority,
+  WeaponModeId,
+} from '../data';
 import type { AudioSettings, GameStateSnapshot, GraphicsQuality } from './types';
 
 export type SnapshotListener = (snapshot: GameStateSnapshot) => void;
@@ -51,6 +60,13 @@ export interface IGameController {
   setGraphicsQuality(q: GraphicsQuality): void;
   setAudioSettings(partial: Partial<AudioSettings>): void;
   dismissTutorial(): void;
+
+  // Mechs & Equipment Armory (V5)
+  selectMech(id: MechId): void;
+  equipGear(id: GearId): void;
+  unequipGearSlot(slot: GearSlot): void;
+  setArmoryPreview(active: boolean): void;
+  equipToastGear(): void;
 
   dispose(): void;
 }
