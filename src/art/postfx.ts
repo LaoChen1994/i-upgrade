@@ -245,7 +245,16 @@ export class PostFXPipeline {
     quality: PostFXQuality
   ): THREE.WebGLRenderTarget {
     const isWebGL2 = this.renderer.capabilities.isWebGL2;
-    const maxSamples = isWebGL2 ? Math.min(4, this.renderer.capabilities.maxSamples) : 0;
+    let isSoftwareGpu = false;
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(rendererStr);
+    } catch {
+      isSoftwareGpu = false;
+    }
+    const maxSamples = isWebGL2 && !isSoftwareGpu ? Math.min(2, this.renderer.capabilities.maxSamples) : 0;
     const samples = quality === 'high' ? maxSamples : 0;
 
     return new THREE.WebGLRenderTarget(rtWidth, rtHeight, {

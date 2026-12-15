@@ -4,6 +4,7 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENT_LIST,
   BIOMES,
   FIELD_LOGS,
   INTRO_BRIEFING,
@@ -12,6 +13,7 @@ import {
   SYNERGY_BONUSES,
   SYNERGY_LIST,
   UPGRADES,
+  type AchievementConfig,
   type UpgradeId,
 } from '../data';
 import type {
@@ -31,7 +33,14 @@ import {
   formatTime,
 } from './icons';
 
-export type CodexTab = 'logs' | 'records' | 'controls';
+export type CodexTab = 'logs' | 'records' | 'controls' | 'medals';
+
+const ACHIEVEMENT_CATEGORY_LABELS: Record<AchievementConfig['category'], string> = {
+  combat: '歼敌作战',
+  engineering: '工程筑防',
+  exploration: '废土勘探',
+  mastery: '终极精通',
+};
 
 // ----------------------------------------------------------------------------
 // 1. Meta-Progression Hangar
@@ -133,6 +142,12 @@ export function renderHangarModalContent(profile: SaveProfile): string {
 export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTab): string {
   const unlockedSet = new Set(profile.unlockedLogIds);
   const unlockedCount = FIELD_LOGS.filter((l) => unlockedSet.has(l.id)).length;
+  const unlockedAchSet = new Set(profile.unlockedAchievementIds ?? []);
+  const unlockedAchCount = ACHIEVEMENT_LIST.filter((a) => unlockedAchSet.has(a.id)).length;
+  const unlockedAchChrono = ACHIEVEMENT_LIST.reduce(
+    (sum, a) => sum + (unlockedAchSet.has(a.id) ? a.rewardChronoShards : 0),
+    0
+  );
 
   let bodyContent = '';
 
@@ -226,6 +241,41 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
       </div>
       ${rowsHtml}
     `;
+  } else if (activeTab === 'medals') {
+    const medalsHtml = ACHIEVEMENT_LIST.map((ach) => {
+      const unlocked = unlockedAchSet.has(ach.id);
+      const catLabel = ACHIEVEMENT_CATEGORY_LABELS[ach.category];
+      return `
+        <article
+          class="medal-card ${unlocked ? 'unlocked' : 'locked'}"
+          style="--medal-accent: ${ach.accentColor}"
+          data-testid="medal-card-${ach.id}"
+        >
+          <div class="medal-emblem" aria-hidden="true">${escapeHtml(ach.iconGlyph)}</div>
+          <div class="medal-info">
+            <div class="medal-head">
+              <span class="medal-cat">${catLabel}</span>
+              <span class="medal-callsign mono">${escapeHtml(ach.callsign)}</span>
+              <span class="medal-status mono ${unlocked ? 'is-unlocked' : 'is-locked'}">${unlocked ? '已解锁' : '未解锁'}</span>
+            </div>
+            <h3 class="medal-title">${escapeHtml(ach.name)}</h3>
+            <p class="medal-desc">${escapeHtml(ach.description)}</p>
+            <div class="medal-reward mono">
+              <span class="inline-icon">${UI_ICONS.chrono}</span>
+              <span>${unlocked ? `+${ach.rewardChronoShards} 时空碎片已入账` : `奖励 +${ach.rewardChronoShards} 时空碎片`}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    bodyContent = `
+      <div class="codex-progress mono">
+        已解锁战地勋章：<strong>${unlockedAchCount}</strong> / ${ACHIEVEMENT_LIST.length}
+        · 累计勋章赏金 <strong class="text-amber">+${formatNum(unlockedAchChrono)}</strong> 时空碎片
+      </div>
+      <div class="medal-grid">${medalsHtml}</div>
+    `;
   } else {
     bodyContent = `
       <div class="briefing-box">
@@ -241,9 +291,11 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
         <div class="ctrl-item"><kbd>1 - 6</kbd><span>快速选择 6 种战术防御塔蓝图</span></div>
+        <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
+        <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
         <div class="ctrl-item"><kbd>Tab</kbd><span>切换自动索敌射击辅助</span></div>
-        <div class="ctrl-item"><kbd>滚轮</kbd><span>缩放俯视角战术视野距离</span></div>
+        <div class="ctrl-item"><kbd>滚轮 / ±</kbd><span>缩放俯视角战术视野距离</span></div>
       </div>
     `;
   }
@@ -260,6 +312,7 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
       <button type="button" role="tab" aria-selected="${activeTab === 'logs'}" class="codex-tab ${activeTab === 'logs' ? 'active' : ''}" data-action="codex-tab" data-tab="logs" data-testid="codex-tab-logs">外勤档案 (${unlockedCount}/${FIELD_LOGS.length})</button>
       <button type="button" role="tab" aria-selected="${activeTab === 'records'}" class="codex-tab ${activeTab === 'records' ? 'active' : ''}" data-action="codex-tab" data-tab="records" data-testid="codex-tab-records">作战记录</button>
       <button type="button" role="tab" aria-selected="${activeTab === 'controls'}" class="codex-tab ${activeTab === 'controls' ? 'active' : ''}" data-action="codex-tab" data-tab="controls" data-testid="codex-tab-controls">背景与操作指南</button>
+      <button type="button" role="tab" aria-selected="${activeTab === 'medals'}" class="codex-tab ${activeTab === 'medals' ? 'active' : ''}" data-action="codex-tab" data-tab="medals" data-testid="codex-tab-medals">战地勋章 (${unlockedAchCount}/${ACHIEVEMENT_LIST.length})</button>
     </div>
     <div class="modal-body">${bodyContent}</div>
   `;

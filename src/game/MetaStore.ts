@@ -4,8 +4,10 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENTS,
   DIFFICULTIES,
   META_UPGRADES,
+  type AchievementId,
   type DifficultyId,
   type MetaUpgradeId,
 } from '../data';
@@ -43,6 +45,7 @@ function createDefaultProfile(): SaveProfile {
     bestWave: 0,
     metaLevels: {},
     unlockedLogIds: [],
+    unlockedAchievementIds: [],
     highScores: [],
     graphicsQuality: 'high',
     audio: {
@@ -83,6 +86,7 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     bestWave: profile.bestWave,
     metaLevels: { ...profile.metaLevels },
     unlockedLogIds: [...profile.unlockedLogIds],
+    unlockedAchievementIds: [...profile.unlockedAchievementIds],
     highScores: profile.highScores.map((entry) => ({ ...entry })),
     graphicsQuality: profile.graphicsQuality,
     audio: { ...profile.audio },
@@ -118,6 +122,20 @@ function sanitizeProfile(raw: unknown): SaveProfile {
       if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
         seen.add(item);
         base.unlockedLogIds.push(item);
+      }
+    }
+  }
+
+  if (Array.isArray(obj.unlockedAchievementIds)) {
+    const seen = new Set<AchievementId>();
+    for (const item of obj.unlockedAchievementIds) {
+      if (
+        typeof item === 'string' &&
+        Object.prototype.hasOwnProperty.call(ACHIEVEMENTS, item) &&
+        !seen.has(item as AchievementId)
+      ) {
+        seen.add(item as AchievementId);
+        base.unlockedAchievementIds.push(item as AchievementId);
       }
     }
   }
@@ -287,6 +305,18 @@ export class MetaStore {
     this.profile.unlockedLogIds.push(logId);
     this.save();
     return true;
+  }
+
+  public unlockAchievement(id: AchievementId): { newlyUnlocked: boolean; rewardShards: number } {
+    const cfg = ACHIEVEMENTS[id];
+    if (!cfg || this.profile.unlockedAchievementIds.includes(id)) {
+      return { newlyUnlocked: false, rewardShards: 0 };
+    }
+    this.profile.unlockedAchievementIds.push(id);
+    this.profile.chronoShards += cfg.rewardChronoShards;
+    this.profile.totalChronoEarned += cfg.rewardChronoShards;
+    this.save();
+    return { newlyUnlocked: true, rewardShards: cfg.rewardChronoShards };
   }
 
   public setGraphicsQuality(q: GraphicsQuality): void {

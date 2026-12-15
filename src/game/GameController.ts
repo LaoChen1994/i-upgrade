@@ -25,14 +25,17 @@ export interface IGameController {
   cancelBuildOrSelection(): void;
   upgradeSelectedTower(): boolean;
   repairSelectedTower(): boolean;
+  repairAllTowers(): boolean;
   sellSelectedTower(): boolean;
   repairBeacon(): boolean;
 
   // Wave & Combat actions
   launchWaveEarly(): void;
   toggleAutoAim(): void;
+  triggerDashAction(): void;
   triggerOrbitalStrikeMode(): void;
   triggerOverclockPulse(): void;
+  adjustCameraZoom(delta: number): void;
 
   // Roguelike Draft
   pickDraftCard(index: number): boolean;

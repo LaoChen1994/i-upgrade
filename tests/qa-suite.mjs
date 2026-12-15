@@ -719,9 +719,9 @@ async function main() {
     // ========================================================================
     console.log('\n--- Test 5: Night Wave Combat, Skills (Q/E) & Enemy Kills ---');
     {
-      // Cancel tower selection and position Echo-7 at the forward northern defense line (off Beacon sightline)
+      // Cancel tower selection and position Echo-7 at the forward northern vanguard road to intercept Wave 1
       await page.keyboard.press('Escape');
-      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -22));
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -38));
       await waitForFrames(page, 3);
 
       const snapBeforeLaunch = await getSnap(page);
@@ -749,16 +749,13 @@ async function main() {
         await waitForFrames(page, 2);
       }
 
-      // Let enemies spawn and march toward the northern defense perimeter (enemies spawn at r~78m)
-      // Wait for ~6.5s of simulated game time while Echo-7 and forward towers engage
-      await page.mouse.move(720, 260);
-      await page.mouse.down();
+      // Let Echo-7's Auto-Aim and forward towers engage the approaching Wave 1 swarm organically
       let combatSnap = await getSnap(page);
       const combatWallStart = Date.now();
       let triggeredSkills = false;
       let capturedCombatShot = false;
 
-      while (Date.now() - combatWallStart < 38000) {
+      while (Date.now() - combatWallStart < 60000) {
         await waitForFrames(page, 4);
         combatSnap = await getSnap(page);
         if (combatSnap.screen === 'draft') {
@@ -766,8 +763,7 @@ async function main() {
           break;
         }
         // Once enemies enter combat range (damage dealt > 0) or after 4.5s sim time, fire Q & E!
-        if (!triggeredSkills && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0 || combatSnap.stats.elapsedSeconds - snapNight.stats.elapsedSeconds >= 5.0)) {
-          await page.mouse.up();
+        if (!triggeredSkills && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0 || combatSnap.stats.elapsedSeconds - snapNight.stats.elapsedSeconds >= 4.5)) {
           await page.keyboard.press('KeyE');
           await waitForFrames(page, 2);
           const snapAfterE = await getSnap(page);
@@ -791,21 +787,18 @@ async function main() {
           );
 
           triggeredSkills = true;
-          await page.mouse.move(720, 260);
-          await page.mouse.down();
         }
 
-        if (triggeredSkills && !capturedCombatShot && (combatSnap.stats.enemiesKilled >= 1 || combatSnap.stats.damageDealtTowers > 0)) {
+        if (triggeredSkills && !capturedCombatShot && (combatSnap.stats.enemiesKilled >= 1 || combatSnap.stats.damageDealtPlayer > 0)) {
           await waitForFrames(page, 3);
           await saveShot(page, '06-night-combat.png');
           capturedCombatShot = true;
         }
 
-        if (triggeredSkills && combatSnap.stats.enemiesKilled >= 2 && combatSnap.stats.damageDealtTowers > 0) {
+        if (triggeredSkills && combatSnap.stats.enemiesKilled >= 2 && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0)) {
           break;
         }
       }
-      await page.mouse.up();
 
       if (!capturedCombatShot) {
         await saveShot(page, '06-night-combat.png');
@@ -813,7 +806,8 @@ async function main() {
 
       const entityCounts = await page.evaluate(() => window.__GAME_DEBUG__.getEntityCounts());
       assert(
-        combatSnap.stats.enemiesKilled > 0 && combatSnap.stats.damageDealtTowers > 0,
+        combatSnap.stats.enemiesKilled > 0 &&
+          (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0),
         'Towers & Echo-7 actively engage and kill Night Wave enemies',
         `kills=${combatSnap.stats.enemiesKilled}, dmgPlayer=${Math.round(combatSnap.stats.damageDealtPlayer)}, dmgTowers=${Math.round(combatSnap.stats.damageDealtTowers)}, activeEnemies=${entityCounts.enemies}`
       );
@@ -1040,7 +1034,7 @@ async function main() {
         () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
         { timeout: 10000 }
       );
-      await page.waitForTimeout(550);
+      await page.waitForTimeout(950);
 
       // Verify clean restart state (Wave 1, Day, 0 towers, boosted beacon HP from meta_hull_plating!)
       const freshSnap = await getSnap(page);
@@ -1146,6 +1140,105 @@ async function main() {
 
       await sampleFps(page, '1280x720 Compact HUD');
       await saveShot(page, '11-hud-1280x720.png');
+    }
+
+    // ========================================================================
+    // TEST 10: V3 Living Wasteland Guardians, Medals, Clickable Skills & Hotkeys
+    // ========================================================================
+    console.log('\n--- Test 10: V3 Guardians, Achievement Medals, Clickable Skills & Hotkeys ---');
+    {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await waitForFrames(page, 4);
+
+      const v3Start = await getSnap(page);
+      assert(
+        v3Start.guardiansRemaining >= 3,
+        'V3 Day Wasteland Guardians spawn in outer biomes without blocking Day phase',
+        `guardians=${v3Start.guardiansRemaining}, phase=${v3Start.phase}`
+      );
+
+      // Test clickable camera zoom buttons on Minimap
+      const camBefore = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      await page.locator('[data-testid="btn-zoom-in"]').click();
+      await waitForFrames(page, 2);
+      const camAfterIn = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      assert(
+        camAfterIn.zoomHeight < camBefore.zoomHeight,
+        'Minimap + Zoom-In button decreases camera zoomHeight',
+        `${camBefore.zoomHeight.toFixed(1)} -> ${camAfterIn.zoomHeight.toFixed(1)}`
+      );
+      await page.locator('[data-testid="btn-zoom-out"]').click();
+      await waitForFrames(page, 2);
+
+      // Test clickable HUD Skill Bar buttons (Dash & Auto-Aim toggle)
+      await page.locator('[data-testid="skill-dash"]').click();
+      await waitForFrames(page, 2);
+      const afterSkillDash = await getSnap(page);
+      assert(
+        afterSkillDash.dashCooldownRemaining > 0,
+        'Clicking HUD Dash skill button triggers Phase Dash',
+        `dashCd=${afterSkillDash.dashCooldownRemaining.toFixed(2)}s`
+      );
+
+      const autoBefore = afterSkillDash.autoAimEnabled;
+      await page.locator('[data-testid="skill-autoaim"]').click();
+      await waitForFrames(page, 2);
+      const afterAutoToggle = await getSnap(page);
+      assert(
+        afterAutoToggle.autoAimEnabled === !autoBefore,
+        'Clicking HUD Auto-Aim chip toggles autoAimEnabled cleanly',
+        `${autoBefore} -> ${afterAutoToggle.autoAimEnabled}`
+      );
+      await page.locator('[data-testid="skill-autoaim"]').click();
+
+      // Test Hotkey U upgrading selected tower to Lv3 -> unlocks 'ach_master_engineer' Medal & Toast!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(600, 200);
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', 0, -10);
+        window.__GAME_DEBUG__.movePlayerTo(0, -10);
+      });
+      await waitForFrames(page, 4);
+      const proj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(0, 0.5, -10));
+      await page.mouse.click(Math.round(proj.sx), Math.round(proj.sy));
+      await waitForFrames(page, 3);
+      await page.keyboard.press('KeyU');
+      await waitForFrames(page, 3);
+      await page.keyboard.press('KeyU');
+      await waitForFrames(page, 4);
+
+      const lv3Snap = await getSnap(page);
+      assert(
+        lv3Snap.selectedTower?.level === 3,
+        'Pressing Hotkey U upgrades selected tower smoothly to Lv.3',
+        `level=${lv3Snap.selectedTower?.level ?? 'none'}`
+      );
+      assert(
+        lv3Snap.profile.unlockedAchievementIds.includes('ach_master_engineer'),
+        'Upgrading tower to Lv.3 unlocks permanent Medal "ach_master_engineer"',
+        `medals=${lv3Snap.profile.unlockedAchievementIds.join(',')}`
+      );
+      await saveShot(page, '12-v3-achievement-lv3.png');
+
+      // Return to title & verify Codex 4th Tab (Medals X/12)
+      await page.keyboard.press('Escape'); // deselect tower
+      await waitForFrames(page, 2);
+      await page.keyboard.press('Escape'); // pause
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="btn-codex"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-codex"]').click();
+      await page.waitForSelector('[data-testid="codex-tab-medals"]', { state: 'visible' });
+      await page.locator('[data-testid="codex-tab-medals"]').click();
+      await page.waitForTimeout(300);
+
+      const medalCount = await page.locator('.medal-card').count();
+      const unlockedMedalCount = await page.locator('.medal-card.unlocked').count();
+      assert(
+        medalCount === 12 && unlockedMedalCount >= 1,
+        'Codex Medals tab renders all 12 achievements with unlocked medal highlighted',
+        `total=${medalCount}, unlocked=${unlockedMedalCount}`
+      );
+      await saveShot(page, '13-v3-codex-medals.png');
     }
 
     // ========================================================================

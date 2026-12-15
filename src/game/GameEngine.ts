@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import {
+  ACHIEVEMENTS,
   BIOME_LIST,
   DIFFICULTIES,
   ENEMIES,
@@ -18,6 +19,8 @@ import {
   TOWER_SELL_REFUND_PREP,
   getWaveConfig,
   getXpForNextLevel,
+  type AchievementConfig,
+  type AchievementId,
   type BiomeId,
   type DifficultyId,
   type EnemyId,
@@ -94,6 +97,11 @@ const BEACON_BUILD_CLEARANCE = 5.2;
 const PLAYER_RADIUS = 0.65;
 const MAX_FLOATING_TEXTS = 40;
 const SNAPSHOT_BROADCAST_INTERVAL = 1 / 18; // ~18Hz smooth HUD updates
+const COMBO_DURATION = 4.0;
+const GUARDIAN_SAFE_RADIUS = 34;
+const GUARDIAN_AGGRO_RADIUS = 16;
+const GUARDIAN_LEASH_RADIUS = 38;
+const WAVE_WARNING_RADIUS = 25.5;
 
 const DAY_SKY = new THREE.Color('#3b2c25');
 const NIGHT_SKY = new THREE.Color('#131124');
@@ -151,6 +159,13 @@ export class GameEngine implements IGameController {
   private readonly vfx: VFXSystem;
   private readonly entitiesRoot: THREE.Group;
   private readonly dioramaGroup: THREE.Group;
+  private readonly waveWarningGroup: THREE.Group;
+  private waveWarningChevrons: Array<{
+    group: THREE.Group;
+    dirX: number;
+    dirZ: number;
+    materials: THREE.MeshBasicMaterial[];
+  }> = [];
   private readonly dustPoints: THREE.Points;
   private readonly dustBasePositions: Float32Array;
 
@@ -273,6 +288,19 @@ export class GameEngine implements IGameController {
   private bannerSubtext: string | null = null;
   private bannerAccent = '#38bdf8';
   private bannerTimer = 0;
+
+  // Combat Combo, Adrenaline & Micro-Hitstop (V3)
+  private comboCount = 0;
+  private comboTimer = 0;
+  private hitStopTimer = 0;
+  private isDebugKill = false;
+
+  // Permanent Achievement Medals & Toast Queue (V3)
+  private achievementToastQueue: AchievementConfig[] = [];
+  private activeAchievementToast: AchievementConfig | null = null;
+  private achievementToastTimer = 0;
+  private earlyLaunchScrapEarnedThisRun = 0;
+  private lastOrbitalStrikeKills = 0;
 
   // World Entities
   private towers: TowerEntity[] = [];
@@ -416,6 +444,10 @@ export class GameEngine implements IGameController {
     this.dioramaGroup.name = 'TitleDioramaGroup';
     this.scene.add(this.dioramaGroup);
 
+    this.waveWarningGroup = new THREE.Group();
+    this.waveWarningGroup.name = 'WaveWarningGroup';
+    this.scene.add(this.waveWarningGroup);
+
     this.vfx = new VFXSystem(this.scene);
 
     // Orbital Aim Reticle
@@ -527,6 +559,14 @@ export class GameEngine implements IGameController {
     this.runStats = createEmptyRunStats();
     this.campaignResultRecorded = false;
     this.chronoAlreadyCommitted = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.hitStopTimer = 0;
+    this.earlyLaunchScrapEarnedThisRun = 0;
+    this.lastOrbitalStrikeKills = 0;
+    this.achievementToastQueue = [];
+    this.activeAchievementToast = null;
+    this.achievementToastTimer = 0;
 
     // Beacon
     this.beaconMaxHp = stats.beaconMaxHp;
@@ -583,8 +623,9 @@ export class GameEngine implements IGameController {
     );
     this.camera.lookAt(this.cameraTarget);
 
-    // Populate Wasteland Biomes (Scrap, Crystal, Relics, 8 Field Logs)
+    // Populate Wasteland Biomes (Scrap, Crystal, Relics, 8 Field Logs, Day Guardians)
     this.populateWastelandNodes();
+    this.rebuildWaveWarningChevrons();
 
     // Audio & Intro Narrative
     audioEngine.setGameIntensity('day');
@@ -636,6 +677,14 @@ export class GameEngine implements IGameController {
     this.pendingDraftQueue = [];
     this.bannerText = null;
     this.bannerSubtext = null;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.hitStopTimer = 0;
+    this.earlyLaunchScrapEarnedThisRun = 0;
+    this.lastOrbitalStrikeKills = 0;
+    this.achievementToastQueue = [];
+    this.activeAchievementToast = null;
+    this.achievementToastTimer = 0;
     this.narrative.reset();
 
     this.screen = 'title';
@@ -761,6 +810,9 @@ export class GameEngine implements IGameController {
     this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.2, tower.z), 3.6, cfg.accentColor, 0.45);
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.4, tower.z), cfg.accentColor, 14, 7, 0.24);
     this.spawnFloatingText(tower.x, 2.5, tower.z, `LV.${tower.level} 升级!`, '#fde047', 1.15);
+    if (tower.level === 3) {
+      this.tryUnlockAchievement('ach_master_engineer');
+    }
     this.broadcastSnapshot();
     return true;
   }
@@ -782,6 +834,58 @@ export class GameEngine implements IGameController {
     audioEngine.playBuild();
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
     this.spawnFloatingText(tower.x, 2.2, tower.z, '已修复', '#4ade80', 1.0);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public repairAllTowers(): boolean {
+    if (this.screen !== 'playing') return false;
+    const damaged = this.towers
+      .filter((t) => t.hp < t.maxHp)
+      .sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp));
+    if (damaged.length === 0) return false;
+
+    let totalCost = 0;
+    for (const t of damaged) {
+      totalCost += this.computeTowerRepairCost(t);
+    }
+
+    let repairedCount = 0;
+    if (this.scrap >= totalCost) {
+      this.scrap -= totalCost;
+      for (const tower of damaged) {
+        tower.hp = tower.maxHp;
+        tower.rig.setHealthRatio(1);
+        this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
+        repairedCount++;
+      }
+    } else {
+      for (const tower of damaged) {
+        const cost = this.computeTowerRepairCost(tower);
+        if (this.scrap >= cost) {
+          this.scrap -= cost;
+          tower.hp = tower.maxHp;
+          tower.rig.setHealthRatio(1);
+          this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
+          repairedCount++;
+        }
+      }
+    }
+
+    if (repairedCount === 0) {
+      audioEngine.playError();
+      return false;
+    }
+
+    audioEngine.playUpgrade();
+    this.spawnFloatingText(
+      this.playerX,
+      2.5,
+      this.playerZ,
+      `+REPAIRED (${repairedCount}座)`,
+      '#4ade80',
+      1.15
+    );
     this.broadcastSnapshot();
     return true;
   }
@@ -845,6 +949,7 @@ export class GameEngine implements IGameController {
     if (bonus > 0) {
       this.scrap += bonus;
       this.runStats.scrapHarvested += bonus;
+      this.earlyLaunchScrapEarnedThisRun += bonus;
       this.spawnFloatingText(
         this.playerX,
         2.5,
@@ -854,6 +959,9 @@ export class GameEngine implements IGameController {
         1.2
       );
       audioEngine.playPickup('scrap');
+      if (this.earlyLaunchScrapEarnedThisRun >= 120) {
+        this.tryUnlockAchievement('ach_vanguard_rush');
+      }
     }
     this.startNightWave();
   }
@@ -872,6 +980,14 @@ export class GameEngine implements IGameController {
       );
     }
     this.broadcastSnapshot();
+  }
+
+  public triggerDashAction(): void {
+    this.triggerDash();
+  }
+
+  public adjustCameraZoom(delta: number): void {
+    this.zoomHeight = clamp(this.zoomHeight + delta, 15, 36);
   }
 
   public triggerOrbitalStrikeMode(): void {
@@ -1030,6 +1146,12 @@ export class GameEngine implements IGameController {
         this.spawnFloatingText(this.playerX, 3.1, this.playerZ, `SYNERGY! ${synCfg.name}`, synCfg.accentColor, 1.35);
         this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.playerX, 0, this.playerZ));
         audioEngine.playUpgrade();
+      }
+      if (syn.activeTier >= 2) {
+        this.tryUnlockAchievement('ach_synergy_awakened');
+      }
+      if (syn.activeTier >= 4) {
+        this.tryUnlockAchievement('ach_legendary_evolution');
       }
     }
 
@@ -1199,6 +1321,7 @@ export class GameEngine implements IGameController {
     if (this.screen === 'victory' || this.screen === 'defeat') {
       this.simTime += dt;
       this.narrative.update(dt);
+      this.updateAchievementToasts(dt);
       this.vfx.update(dt);
       this.updateAtmosphere(dt, this.screen === 'victory' ? 0.0 : 0.9, false);
       this.updateAmbientDust(dt);
@@ -1237,11 +1360,21 @@ export class GameEngine implements IGameController {
     }
 
     this.narrative.update(dt);
+    this.updateAchievementToasts(dt);
+
+    // Combo decay timer
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+      }
+    }
 
     const isBossAlive = this.enemies.some((e) => ENEMIES[e.enemyId].isBoss);
     const targetNight = this.phase === 'night' ? (isBossAlive ? 1.0 : 0.92) : 0.0;
     this.updateAtmosphere(dt, targetNight, isBossAlive);
     this.updateAmbientDust(dt);
+    this.updateWaveWarningChevrons();
     this.environment.update(this.simTime, dt, this.nightFactor);
     this.beaconRig.update(
       this.simTime,
@@ -1249,6 +1382,20 @@ export class GameEngine implements IGameController {
       this.beaconHp / Math.max(1, this.beaconMaxHp),
       this.nightFactor
     );
+
+    // Micro-Hitstop: brief crisp impact freeze of sim movement while VFX & camera shake keep ticking
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.updateCamera(dt);
+      this.vfx.update(dt);
+      this.updateFloatingTexts(dt);
+      this.broadcastAccum += dt;
+      if (this.broadcastAccum >= SNAPSHOT_BROADCAST_INTERVAL) {
+        this.broadcastAccum = 0;
+        this.broadcastSnapshot();
+      }
+      return;
+    }
 
     this.updateWaveDirector(dt);
     this.updatePlayer(dt);
@@ -1503,8 +1650,9 @@ export class GameEngine implements IGameController {
       remainingToSpawn += grp.remaining;
     }
 
-    // Check Wave Clear
-    if (remainingToSpawn === 0 && this.enemies.length === 0) {
+    // Check Wave Clear (ignore Living Wasteland Day Guardians)
+    const hasWaveEnemiesAlive = this.enemies.some((e) => !e.isGuardian);
+    if (remainingToSpawn === 0 && !hasWaveEnemiesAlive) {
       this.handleWaveCleared();
     }
   }
@@ -1515,6 +1663,9 @@ export class GameEngine implements IGameController {
     const stats = this.upgradeSystem.getStats();
 
     this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, this.waveNumber);
+    if (this.waveNumber >= 1) {
+      this.tryUnlockAchievement('ach_first_wave');
+    }
 
     // Base wave clear rewards
     const waveScrap = Math.round(cfg.rewardScrap * stats.scrapGainMult * diffCfg.resourceDropMult);
@@ -1579,6 +1730,9 @@ export class GameEngine implements IGameController {
 
   private advanceToNextDayWave(): void {
     this.waveNumber += 1;
+    if (this.waveNumber >= 12) {
+      this.tryUnlockAchievement('ach_endless_sentinel');
+    }
     this.currentWaveConfig = getWaveConfig(this.waveNumber);
     const diffCfg = DIFFICULTIES[this.difficulty];
 
@@ -1588,8 +1742,10 @@ export class GameEngine implements IGameController {
     this.activeSpawnGroups = [];
     this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
 
-    // Replenish outer resource nodes & spawn a fresh Relic Drop Pod each new Day
+    // Replenish outer resource nodes, Day Guardians & update perimeter wave warning chevrons
     this.replenishWastelandNodes();
+    this.spawnWastelandGuardians();
+    this.rebuildWaveWarningChevrons();
 
     audioEngine.setGameIntensity('day');
     this.showBanner(
@@ -1613,6 +1769,7 @@ export class GameEngine implements IGameController {
     this.runStats.chronoShardsEarned += victoryBonusChrono;
     this.runStats.score += 5000 + Math.round(this.beaconHp * 3);
 
+    this.tryUnlockAchievement('ach_dawn_of_terra');
     this.commitRunResultToMeta(true);
     audioEngine.playVictory();
     audioEngine.setGameIntensity('day');
@@ -1949,7 +2106,8 @@ export class GameEngine implements IGameController {
     const stats = this.upgradeSystem.getStats();
     const pCfg = GAME_CONSTANTS.player;
 
-    this.playerFireCooldown = 1 / Math.max(0.5, stats.playerFireRate);
+    const adrenalineMult = this.getComboFireRateMultiplier();
+    this.playerFireCooldown = 1 / Math.max(0.5, stats.playerFireRate * adrenalineMult);
     this.playerRecoil = 1.0;
     this.playerShotCounter += 1;
 
@@ -2160,7 +2318,9 @@ export class GameEngine implements IGameController {
         this.vfx.spawnOrbitalBeam(pos, strike.radius);
         audioEngine.playOrbitalStrike();
         this.addCameraShake(1.15);
+        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
 
+        const killsBefore = this.runStats.enemiesKilled;
         const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
@@ -2168,6 +2328,10 @@ export class GameEngine implements IGameController {
             this.applyBurnToEnemy(enemy, burnDps, pCfg.orbitalBurnDurationSec);
             this.damageEnemy(enemy, strike.damage, 'player', true, undefined, '#38bdf8');
           }
+        }
+        this.lastOrbitalStrikeKills = this.runStats.enemiesKilled - killsBefore;
+        if (this.lastOrbitalStrikeKills >= 5) {
+          this.tryUnlockAchievement('ach_orbital_wipe');
         }
 
         if ((stats.flags['explosions_leave_napalm'] ?? 0) > 0) {
@@ -2402,6 +2566,9 @@ export class GameEngine implements IGameController {
     this.vfx.spawnShockwave(new THREE.Vector3(snapped.x, 0.15, snapped.z), 2.8, cfg.accentColor, 0.4);
     this.vfx.spawnBurst(new THREE.Vector3(snapped.x, 1.0, snapped.z), cfg.accentColor, 12, 6, 0.22);
     this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    if (this.towers.length >= 8) {
+      this.tryUnlockAchievement('ach_iron_perimeter');
+    }
     this.broadcastSnapshot();
     return true;
   }
@@ -2584,6 +2751,7 @@ export class GameEngine implements IGameController {
     const maxSq = maxRange * maxRange;
 
     for (const enemy of this.enemies) {
+      if (enemy.isGuardian && !enemy.guardianAggro) continue;
       const dSq = distSq2D(tower.x, tower.z, enemy.x, enemy.z);
       if (dSq > maxSq || dSq < minSq) continue;
       // Prefer enemies closest to the Ark Beacon so towers defend the core smartly!
@@ -2971,6 +3139,65 @@ export class GameEngine implements IGameController {
         continue;
       }
 
+      // Living Wasteland Day Guardian AI (dormant orbit / proximity aggro / home leash)
+      if (enemy.isGuardian) {
+        const homeX = enemy.guardianHomeX ?? enemy.x;
+        const homeZ = enemy.guardianHomeZ ?? enemy.z;
+        const distPlayerToEnemy = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
+        const distPlayerToHome = dist2D(homeX, homeZ, this.playerX, this.playerZ);
+
+        if (!enemy.guardianAggro) {
+          if (distPlayerToEnemy <= GUARDIAN_AGGRO_RADIUS) {
+            this.aggroGuardian(enemy);
+          }
+        } else if (distPlayerToHome > GUARDIAN_LEASH_RADIUS) {
+          enemy.guardianAggro = false;
+        }
+
+        if (!enemy.guardianAggro) {
+          const orbitRadius = 3.2;
+          const orbitAngle = this.simTime * 0.65 + enemy.uid * 1.37;
+          const goalX = homeX + Math.cos(orbitAngle) * orbitRadius;
+          const goalZ = homeZ + Math.sin(orbitAngle) * orbitRadius;
+          const gdx = goalX - enemy.x;
+          const gdz = goalZ - enemy.z;
+          const gDist = Math.hypot(gdx, gdz);
+          const distFromHome = dist2D(enemy.x, enemy.z, homeX, homeZ);
+          const moveSpeed =
+            enemy.speed * (1 - enemy.chillStrength) * (distFromHome > 5.0 ? 0.9 : 0.42);
+          let currentSpeed = 0;
+
+          if (gDist > 0.25) {
+            const step = Math.min(gDist, moveSpeed * dt);
+            enemy.x += (gdx / gDist) * step;
+            enemy.z += (gdz / gDist) * step;
+            enemy.yaw = lerpAngle(enemy.yaw, Math.atan2(gdx, gdz), 1 - Math.exp(-8 * dt));
+            currentSpeed = moveSpeed;
+
+            const pos = { x: enemy.x, z: enemy.z };
+            if (!cfg.isFlying) {
+              resolveCircleCollisions(
+                pos,
+                cfg.collisionRadius,
+                ARENA_PLAYABLE_LIMIT,
+                this.environment.obstacles,
+                [{ x: 0, z: 0, radius: BEACON_COLLISION_RADIUS }]
+              );
+            } else {
+              pos.x = clamp(pos.x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+              pos.z = clamp(pos.z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            }
+            enemy.x = pos.x;
+            enemy.z = pos.z;
+          }
+
+          enemy.rig.group.position.set(enemy.x, enemy.y, enemy.z);
+          enemy.rig.group.rotation.y = enemy.yaw;
+          enemy.rig.update(this.simTime, dt, currentSpeed);
+          continue;
+        }
+      }
+
       // Boss Special Attacks
       if (cfg.isBoss && cfg.specialAttacks) {
         const handled = this.updateBossSpecials(enemy, dt);
@@ -3099,6 +3326,11 @@ export class GameEngine implements IGameController {
     radius: number;
     tower?: TowerEntity;
   } {
+    // Aggroed Wasteland Guardians always chase & engage Echo-7
+    if (enemy.isGuardian) {
+      return { kind: 'player', x: this.playerX, z: this.playerZ, radius: PLAYER_RADIUS };
+    }
+
     const cfg = ENEMIES[enemy.enemyId];
     const distPlayer = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
 
@@ -3490,6 +3722,11 @@ export class GameEngine implements IGameController {
   ): void {
     if (enemy.hp <= 0) return;
 
+    // Taking any damage immediately awakens a dormant Wasteland Guardian
+    if (enemy.isGuardian && !enemy.guardianAggro) {
+      this.aggroGuardian(enemy);
+    }
+
     const cfg = ENEMIES[enemy.enemyId];
     const stats = this.upgradeSystem.getStats();
 
@@ -3539,9 +3776,9 @@ export class GameEngine implements IGameController {
       if (displayDmg >= 2) {
         const col = isCrit ? '#fde047' : textColor ?? '#f8fafc';
         this.spawnFloatingText(
-          enemy.x + (Math.random() - 0.5) * 0.6,
+          enemy.x + (Math.random() - 0.5) * 1.1,
           enemy.y + (cfg.isBoss ? 3.2 : 1.5),
-          enemy.z,
+          enemy.z + (Math.random() - 0.5) * 1.1,
           isCrit ? `${displayDmg}!` : `${displayDmg}`,
           col,
           isCrit ? 1.25 : 0.92
@@ -3573,12 +3810,25 @@ export class GameEngine implements IGameController {
     disposeObject3D(enemy.rig.group);
 
     this.runStats.enemiesKilled += 1;
-    this.runStats.score += cfg.isBoss ? 2500 : cfg.xpDrop * 4;
+    if (!this.isDebugKill) {
+      this.comboCount += 1;
+      this.comboTimer = COMBO_DURATION;
+    }
+    const baseKillScore = cfg.isBoss ? 2500 : cfg.xpDrop * 4;
+    this.runStats.score += Math.round(baseKillScore * this.getComboScoreMultiplier());
     if (cfg.isBoss) {
       this.runStats.bossesKilled += 1;
+      if (!this.isDebugKill) {
+        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+      }
       const bossChrono = Math.round(cfg.chronoShardDrop * diffCfg.chronoShardMult);
       this.runStats.chronoShardsEarned += bossChrono;
       this.spawnFloatingText(enemy.x, 3.6, enemy.z, `+${bossChrono} 时空碎片!`, '#fde047', 1.45);
+      if (enemy.enemyId === 'rift_behemoth') {
+        this.tryUnlockAchievement('ach_titan_slayer');
+      } else if (enemy.enemyId === 'overlord_leviathan') {
+        this.tryUnlockAchievement('ach_dawn_of_terra');
+      }
       // Drop music back to night if no other boss remains
       if (!this.enemies.some((e) => ENEMIES[e.enemyId].isBoss)) {
         audioEngine.setGameIntensity('night');
@@ -3659,6 +3909,14 @@ export class GameEngine implements IGameController {
     }
     if (this.playerHp < this.playerMaxHp * 0.78 && Math.random() < (cfg.isBoss ? 1.0 : 0.08)) {
       this.spawnPickup('heal', enemy.x, enemy.z, Math.round(this.playerMaxHp * 0.16));
+    }
+
+    // Living Wasteland Guardian bonus bounty (+12 Scrap, +4 Crystal, +25 XP)
+    if (enemy.isGuardian) {
+      this.spawnPickup('scrap', enemy.x, enemy.z, 12);
+      this.spawnPickup('crystal', enemy.x, enemy.z, 4);
+      this.spawnPickup('xp', enemy.x, enemy.z, 25);
+      this.spawnFloatingText(enemy.x, 2.6, enemy.z, '守卫击破! +12废料 +4晶核', '#f59e0b', 1.15);
     }
   }
 
@@ -3908,6 +4166,8 @@ export class GameEngine implements IGameController {
 
     // 2. Populate Scrap Wrecks, Aether Crystal Clusters, and 5 Relic Drop Pods across the 4 Biomes
     this.spawnBiomeResourceBatch(24, 18, 5);
+    // 3. Populate Living Wasteland Day Guardians near outer-biome Relics & Crystal clusters
+    this.spawnWastelandGuardians();
   }
 
   private replenishWastelandNodes(): void {
@@ -4025,6 +4285,9 @@ export class GameEngine implements IGameController {
     if (node.kind === 'relic') {
       this.runStats.relicsOpened += 1;
       this.runStats.score += 350;
+      if (this.runStats.relicsOpened >= 3) {
+        this.tryUnlockAchievement('ach_relic_hunter');
+      }
       const bonusScrap = Math.round(node.scrapAmount * stats.scrapGainMult * diffCfg.resourceDropMult);
       const bonusCrystal = Math.round(node.crystalAmount * stats.crystalGainMult * diffCfg.resourceDropMult);
       if (bonusScrap > 0) this.spawnPickup('scrap', node.x, node.z, bonusScrap);
@@ -4077,6 +4340,9 @@ export class GameEngine implements IGameController {
         disposeObject3D(node.rig.group);
 
         metaStore.unlockFieldLog(log.id);
+        if (metaStore.getProfile().unlockedLogIds.length >= 4) {
+          this.tryUnlockAchievement('ach_wasteland_archivist');
+        }
         this.scrap += log.rewardScrap;
         this.crystal += log.rewardCrystal;
         this.runStats.scrapHarvested += log.rewardScrap;
@@ -4352,16 +4618,275 @@ export class GameEngine implements IGameController {
   }
 
   // ==========================================================================
+  // Living Wasteland Day Guardians, Wave Warning Chevrons, Combo & Medals (V3)
+  // ==========================================================================
+
+  private spawnWastelandGuardians(): void {
+    const existingGuardians = this.enemies.filter((e) => e.isGuardian);
+    const maxGuardians = 6;
+    if (existingGuardians.length >= maxGuardians) return;
+
+    const targetTotal = 5;
+    let remainingSlots = Math.max(0, targetTotal - existingGuardians.length);
+    if (remainingSlots === 0) return;
+
+    // Prioritize outer-biome Relic Drop Pods, then rare Crystal clusters (strictly r >= 34m)
+    const relicNodes = this.resourceNodes.filter(
+      (n) => n.kind === 'relic' && dist2D(0, 0, n.x, n.z) >= GUARDIAN_SAFE_RADIUS
+    );
+    const crystalNodes = this.resourceNodes.filter(
+      (n) => n.kind === 'crystal' && dist2D(0, 0, n.x, n.z) >= GUARDIAN_SAFE_RADIUS
+    );
+    const candidateNodes = [...relicNodes, ...crystalNodes];
+
+    for (const node of candidateNodes) {
+      if (remainingSlots <= 0) break;
+      // Avoid spawning right on top of Echo-7 or on a node already guarded
+      if (dist2D(node.x, node.z, this.playerX, this.playerZ) < 18) continue;
+      const alreadyGuarded = this.enemies.some(
+        (e) =>
+          e.isGuardian &&
+          dist2D(e.guardianHomeX ?? e.x, e.guardianHomeZ ?? e.z, node.x, node.z) < 9.0
+      );
+      if (alreadyGuarded) continue;
+
+      const biome = getBiomeAt(node.x, node.z);
+      let enemyId: EnemyId = 'skitterling';
+      let spawnCount = 1;
+
+      if (biome === 'sunken_relay') {
+        enemyId = 'spore_spitter';
+        spawnCount = 1;
+      } else if (biome === 'obsidian_rift') {
+        enemyId = 'phase_stalker';
+        spawnCount = 1;
+      } else {
+        // crystal_crater / ashen_flats -> 1-2 skitterlings
+        enemyId = 'skitterling';
+        spawnCount = node.kind === 'relic' && remainingSlots >= 2 ? 2 : 1;
+      }
+
+      for (let k = 0; k < spawnCount && remainingSlots > 0; k++) {
+        this.spawnGuardianNear(enemyId, node.x, node.z, k);
+        remainingSlots--;
+      }
+    }
+  }
+
+  private spawnGuardianNear(enemyId: EnemyId, homeX: number, homeZ: number, slotIndex: number): void {
+    const angle = slotIndex * Math.PI + Math.random() * 1.4;
+    const offset = 3.0;
+    let gx = clamp(homeX + Math.cos(angle) * offset, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    let gz = clamp(homeZ + Math.sin(angle) * offset, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+
+    // Ensure spawned position also respects Outpost Dawn safe radius (r >= 34m)
+    const r = Math.hypot(gx, gz);
+    if (r < GUARDIAN_SAFE_RADIUS && r > 0.01) {
+      gx = (gx / r) * GUARDIAN_SAFE_RADIUS;
+      gz = (gz / r) * GUARDIAN_SAFE_RADIUS;
+    }
+
+    const guardian = this.spawnEnemyAt(enemyId, gx, gz, 1.0);
+    guardian.isGuardian = true;
+    guardian.guardianHomeX = homeX;
+    guardian.guardianHomeZ = homeZ;
+    guardian.guardianAggro = false;
+  }
+
+  private aggroGuardian(enemy: EnemyEntity): void {
+    if (enemy.guardianAggro) return;
+    enemy.guardianAggro = true;
+    this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.25, enemy.z), 4.5, '#f59e0b', 0.45);
+    audioEngine.playAlert();
+    this.spawnFloatingText(enemy.x, enemy.y + 2.0, enemy.z, '警戒!', '#f59e0b', 1.05);
+  }
+
+  private clearWaveWarningChevrons(): void {
+    while (this.waveWarningGroup.children.length > 0) {
+      const child = this.waveWarningGroup.children[0];
+      this.waveWarningGroup.remove(child);
+      disposeObject3D(child);
+    }
+    this.waveWarningChevrons = [];
+  }
+
+  private rebuildWaveWarningChevrons(): void {
+    this.clearWaveWarningChevrons();
+    if (this.screen === 'title') return;
+
+    // Double-chevron decal shape (tip at -Y -> points along +Z after rotateX(-PI/2))
+    const shape = new THREE.Shape();
+    shape.moveTo(0, -1.35);
+    shape.lineTo(1.75, 0.35);
+    shape.lineTo(1.22, 0.85);
+    shape.lineTo(0, -0.32);
+    shape.lineTo(-1.22, 0.85);
+    shape.lineTo(-1.75, 0.35);
+    shape.closePath();
+
+    const baseGeo = new THREE.ShapeGeometry(shape);
+    baseGeo.rotateX(-Math.PI / 2);
+
+    const crimsonHdr = new THREE.Color('#ef4444').multiplyScalar(1.65);
+
+    for (const dir of this.currentWaveConfig.directions) {
+      const dirVec = directionToVector(dir);
+      const dirGroup = new THREE.Group();
+      dirGroup.position.set(
+        dirVec.x * WAVE_WARNING_RADIUS,
+        0.09,
+        dirVec.z * WAVE_WARNING_RADIUS
+      );
+      // Point INWARD toward (0, 0)
+      dirGroup.rotation.y = Math.atan2(-dirVec.x, -dirVec.z);
+
+      const materials: THREE.MeshBasicMaterial[] = [];
+      const offsets = [0.95, -0.95];
+      for (const localZ of offsets) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: crimsonHdr.clone(),
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const mesh = new THREE.Mesh(baseGeo.clone(), mat);
+        mesh.position.set(0, 0, localZ);
+        dirGroup.add(mesh);
+        materials.push(mat);
+      }
+
+      this.waveWarningGroup.add(dirGroup);
+      this.waveWarningChevrons.push({
+        group: dirGroup,
+        dirX: dirVec.x,
+        dirZ: dirVec.z,
+        materials,
+      });
+    }
+
+    baseGeo.dispose();
+    this.updateWaveWarningChevrons();
+  }
+
+  private updateWaveWarningChevrons(): void {
+    if (this.waveWarningChevrons.length === 0) return;
+
+    const isDay = this.phase === 'day';
+    const glide = isDay ? ((this.simTime * 0.95) % 1) * 1.6 - 0.8 : 0;
+
+    for (let i = 0; i < this.waveWarningChevrons.length; i++) {
+      const entry = this.waveWarningChevrons[i];
+      const radius = WAVE_WARNING_RADIUS - glide;
+      entry.group.position.set(entry.dirX * radius, 0.09, entry.dirZ * radius);
+
+      for (let mIdx = 0; mIdx < entry.materials.length; mIdx++) {
+        const mat = entry.materials[mIdx];
+        if (isDay) {
+          const wave = 0.5 + 0.5 * Math.sin(this.simTime * 5.0 + mIdx * 0.85 - i * 0.4);
+          mat.opacity = 0.32 + wave * 0.52;
+        } else {
+          const wave = 0.5 + 0.5 * Math.sin(this.simTime * 2.4 + mIdx * 0.6);
+          mat.opacity = 0.14 + wave * 0.14;
+        }
+      }
+    }
+  }
+
+  private getComboFireRateMultiplier(): number {
+    if (this.comboCount >= 30) return 1.15;
+    if (this.comboCount >= 15) return 1.1;
+    if (this.comboCount >= 5) return 1.05;
+    return 1.0;
+  }
+
+  private getComboScoreMultiplier(): number {
+    if (this.comboCount >= 30) return 1.4;
+    if (this.comboCount >= 15) return 1.25;
+    if (this.comboCount >= 5) return 1.1;
+    return 1.0;
+  }
+
+  private getComboTierLabel(): string | null {
+    if (this.comboCount >= 30) return '虚空屠戮者';
+    if (this.comboCount >= 15) return '势不可挡';
+    if (this.comboCount >= 5) return '连杀热潮';
+    return null;
+  }
+
+  private tryUnlockAchievement(id: AchievementId): void {
+    const { newlyUnlocked, rewardShards } = metaStore.unlockAchievement(id);
+    if (!newlyUnlocked) return;
+
+    const cfg = ACHIEVEMENTS[id];
+    this.runStats.chronoShardsEarned += rewardShards;
+    this.chronoAlreadyCommitted += rewardShards;
+    audioEngine.playLevelUp();
+
+    this.achievementToastQueue.push(cfg);
+    if (!this.activeAchievementToast) {
+      this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+      this.achievementToastTimer = 4.5;
+    }
+
+    this.spawnFloatingText(
+      this.playerX,
+      3.3,
+      this.playerZ,
+      `勋章解锁 · ${cfg.name} (+${rewardShards}碎片)`,
+      '#fde047',
+      1.35
+    );
+    this.broadcastSnapshot();
+  }
+
+  private updateAchievementToasts(dt: number): void {
+    if (!this.activeAchievementToast) {
+      if (this.achievementToastQueue.length > 0) {
+        this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+        this.achievementToastTimer = 4.5;
+      }
+      return;
+    }
+    this.achievementToastTimer -= dt;
+    if (this.achievementToastTimer <= 0) {
+      this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+      this.achievementToastTimer = this.activeAchievementToast ? 4.5 : 0;
+    }
+  }
+
+  // ==========================================================================
   // Snapshot Generation & Broadcast
   // ==========================================================================
 
   private buildSnapshot(): GameStateSnapshot {
     const stats = this.upgradeSystem.getStats();
 
-    // Remaining enemies count (unspawned + alive)
+    // Remaining wave enemies count (unspawned + alive non-guardian wave enemies)
     let unspawned = 0;
     for (const g of this.activeSpawnGroups) unspawned += g.remaining;
-    const enemiesRemaining = this.phase === 'night' ? unspawned + this.enemies.length : 0;
+    let aliveWaveEnemies = 0;
+    let guardiansRemaining = 0;
+    for (const e of this.enemies) {
+      if (e.isGuardian) {
+        guardiansRemaining++;
+      } else {
+        aliveWaveEnemies++;
+      }
+    }
+    const enemiesRemaining = this.phase === 'night' ? unspawned + aliveWaveEnemies : 0;
+
+    // Damaged towers summary for Repair All (KeyF)
+    let damagedTowerCount = 0;
+    let repairAllTowersCost = 0;
+    for (const t of this.towers) {
+      if (t.hp < t.maxHp) {
+        damagedTowerCount++;
+        repairAllTowersCost += this.computeTowerRepairCost(t);
+      }
+    }
 
     // Selected tower snapshot
     let selectedTower: SelectedTowerSnapshot | null = null;
@@ -4426,7 +4951,7 @@ export class GameEngine implements IGameController {
         x: e.x,
         z: e.z,
         kind: isBoss ? 'boss' : 'enemy',
-        color: isBoss ? '#ef4444' : '#f43f5e',
+        color: isBoss ? '#ef4444' : e.isGuardian && !e.guardianAggro ? '#f59e0b' : '#f43f5e',
       });
     }
     for (const n of this.resourceNodes) {
@@ -4494,6 +5019,13 @@ export class GameEngine implements IGameController {
       buildModeTowerId: this.buildModeTowerId,
       selectedTower,
       towerCount: this.towers.length,
+      damagedTowerCount,
+      repairAllTowersCost,
+
+      comboCount: this.comboCount,
+      comboTimerRatio: this.comboCount > 0 ? clamp(this.comboTimer / COMBO_DURATION, 0, 1) : 0,
+      comboTierLabel: this.getComboTierLabel(),
+      guardiansRemaining,
 
       draft: this.activeDraft,
       ownedUpgrades: this.upgradeSystem.getOwnedList(),
@@ -4502,6 +5034,7 @@ export class GameEngine implements IGameController {
       activeBoss,
       activeTransmission: this.narrative.getActiveTransmission(),
       discoveredLogToast: this.narrative.getActiveLogToast(),
+      activeAchievementToast: this.activeAchievementToast,
       bannerText: this.bannerText,
       bannerSubtext: this.bannerSubtext,
       bannerAccent: this.bannerAccent,
@@ -4564,6 +5097,7 @@ export class GameEngine implements IGameController {
     this.pendingOrbitalStrikes = [];
     this.floatingTexts = [];
     this.activeSpawnGroups = [];
+    this.clearWaveWarningChevrons();
   }
 
   private applyGraphicsQuality(q: GraphicsQuality): void {
@@ -4657,7 +5191,7 @@ export class GameEngine implements IGameController {
   private readonly onWheel = (e: WheelEvent): void => {
     if (this.screen !== 'playing') return;
     e.preventDefault();
-    this.zoomHeight = clamp(this.zoomHeight + Math.sign(e.deltaY) * 2.0, 16, 36);
+    this.adjustCameraZoom(Math.sign(e.deltaY) * 2.0);
   };
 
   private updateMouseWorldFromEvent(e: PointerEvent): void {
@@ -4798,6 +5332,26 @@ export class GameEngine implements IGameController {
       return;
     }
 
+    if (e.code === 'KeyF') {
+      this.repairAllTowers();
+      return;
+    }
+
+    if (this.selectedTowerUid !== null) {
+      if (e.code === 'KeyU') {
+        this.upgradeSelectedTower();
+        return;
+      }
+      if (e.code === 'KeyR') {
+        this.repairSelectedTower();
+        return;
+      }
+      if (e.code === 'KeyX') {
+        this.sellSelectedTower();
+        return;
+      }
+    }
+
     if (e.code === 'KeyB') {
       this.selectBuildTower(this.buildModeTowerId ? null : this.lastBuildTowerId);
       return;
@@ -4862,11 +5416,16 @@ export class GameEngine implements IGameController {
       },
       killAllEnemies: () => {
         for (const g of this.activeSpawnGroups) g.remaining = 0;
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-          const e = this.enemies[i];
-          e.shield = 0;
-          const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
-          this.damageEnemy(e, exactKillDmg, 'player', false);
+        this.isDebugKill = true;
+        try {
+          for (let i = this.enemies.length - 1; i >= 0; i--) {
+            const e = this.enemies[i];
+            e.shield = 0;
+            const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
+            this.damageEnemy(e, exactKillDmg, 'player', false);
+          }
+        } finally {
+          this.isDebugKill = false;
         }
         this.broadcastSnapshot();
       },

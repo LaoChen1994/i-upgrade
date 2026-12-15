@@ -4,6 +4,8 @@
 // ============================================================================
 
 import type {
+  AchievementConfig,
+  AchievementId,
   BiomeId,
   DifficultyId,
   EnemyId,
@@ -48,6 +50,7 @@ export interface SaveProfile {
   bestWave: number;
   metaLevels: Partial<Record<MetaUpgradeId, number>>;
   unlockedLogIds: string[];
+  unlockedAchievementIds: AchievementId[];
   highScores: HighScoreEntry[];
   graphicsQuality: GraphicsQuality;
   audio: AudioSettings;
@@ -246,6 +249,14 @@ export interface GameStateSnapshot {
   buildModeTowerId: TowerId | null;
   selectedTower: SelectedTowerSnapshot | null;
   towerCount: number;
+  damagedTowerCount: number;
+  repairAllTowersCost: number;
+
+  // Combat Combo & Living Wasteland (V3)
+  comboCount: number;
+  comboTimerRatio: number;
+  comboTierLabel: string | null;
+  guardiansRemaining: number;
 
   // Roguelike
   draft: DraftState | null;
@@ -256,6 +267,7 @@ export interface GameStateSnapshot {
   activeBoss: BossHudSnapshot | null;
   activeTransmission: NarrativeTransmission | null;
   discoveredLogToast: FieldLogEntry | null;
+  activeAchievementToast: AchievementConfig | null;
   bannerText: string | null;
   bannerSubtext: string | null;
   bannerAccent: string;

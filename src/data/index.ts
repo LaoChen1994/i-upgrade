@@ -10,3 +10,4 @@ export * from './waves';
 export * from './upgrades';
 export * from './metaUpgrades';
 export * from './narrative';
+export * from './achievements';

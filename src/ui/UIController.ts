@@ -4,8 +4,10 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENT_LIST,
   BIOMES,
   DIFFICULTY_LIST,
+  FIELD_LOGS,
   SYNERGY_BONUSES,
   TOWERS,
   TOWER_LIST,
@@ -76,6 +78,7 @@ export class UIController {
   private lastSummaryKey = '';
   private lastTransmissionId = '';
   private lastLogToastId = '';
+  private lastAchievementToastId = '';
   private lastBannerKey = '';
   private lastInspectorMetaKey = '';
   private lastSpawnDirKey = '';
@@ -111,6 +114,7 @@ export class UIController {
   private phoenixBadge!: HTMLElement;
   private biomeBadge!: HTMLElement;
   private biomeNameEl!: HTMLElement;
+  private biomeGuardiansEl!: HTMLElement;
   private biomeHazardEl!: HTMLElement;
   private hudSynergiesEl!: HTMLElement;
 
@@ -123,6 +127,10 @@ export class UIController {
   private spawnDirEl!: HTMLElement;
   private launchWaveBtn!: HTMLButtonElement;
   private launchWaveBonusEl!: HTMLElement;
+  private comboBadgeEl!: HTMLElement;
+  private comboCountEl!: HTMLElement;
+  private comboTierEl!: HTMLElement;
+  private comboBarFillEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossCallsignEl!: HTMLElement;
@@ -138,6 +146,8 @@ export class UIController {
   private beaconCardEl!: HTMLElement;
   private beaconHpBar!: HTMLElement;
   private beaconHpText!: HTMLElement;
+  private repairAllBtn!: HTMLButtonElement;
+  private repairAllTextEl!: HTMLElement;
   private repairBeaconBtn!: HTMLButtonElement;
   private repairBeaconCostEl!: HTMLElement;
   private muteBtn!: HTMLButtonElement;
@@ -145,6 +155,7 @@ export class UIController {
   // HUD Bottom-Center refs
   private modeBannerEl!: HTMLElement;
   private towerTooltipEl!: HTMLElement;
+  private skillDashBtn!: HTMLButtonElement;
   private skillDashFill!: HTMLElement;
   private skillDashCd!: HTMLElement;
   private skillOrbitalBtn!: HTMLButtonElement;
@@ -169,8 +180,10 @@ export class UIController {
   private inspDamageEl!: HTMLElement;
   private inspNextNoteEl!: HTMLElement;
   private inspUpgradeBtn!: HTMLButtonElement;
+  private inspUpgradeLabelEl!: HTMLElement;
   private inspRepairBtn!: HTMLButtonElement;
-  private inspSellBtn!: HTMLButtonElement;
+  private inspRepairLabelEl!: HTMLElement;
+  private inspSellLabelEl!: HTMLElement;
   private tutorialCardEl!: HTMLElement;
 
   // Overlays & Toasts refs
@@ -183,6 +196,11 @@ export class UIController {
   private logToastCodeEl!: HTMLElement;
   private logToastTitleEl!: HTMLElement;
   private logToastRewardsEl!: HTMLElement;
+  private achToastEl!: HTMLElement;
+  private achToastGlyphEl!: HTMLElement;
+  private achToastKickerEl!: HTMLElement;
+  private achToastTitleEl!: HTMLElement;
+  private achToastRewardEl!: HTMLElement;
   private centerBannerEl!: HTMLElement;
   private centerBannerTitleEl!: HTMLElement;
   private centerBannerSubEl!: HTMLElement;
@@ -383,6 +401,7 @@ export class UIController {
             <div class="biome-row" id="hud-biome">
               <span class="biome-dot"></span>
               <span class="biome-name" id="hud-biome-name">灰烬平原</span>
+              <span class="biome-guardians hidden mono" id="hud-biome-guardians">废土守卫 0</span>
               <span class="biome-hazard mono" id="hud-biome-hazard">危级 I</span>
             </div>
           </div>
@@ -430,6 +449,17 @@ export class UIController {
                 <span class="mono" id="hud-launch-bonus">+25</span>
                 <kbd>G</kbd>
               </button>
+            </div>
+          </div>
+
+          <!-- Kill-Streak Combo Counter Badge (Flow-stacked cleanly above Boss Bar) -->
+          <div class="combo-badge hidden" id="hud-combo-badge" data-testid="hud-combo-badge" aria-live="polite">
+            <div class="combo-content">
+              <span class="combo-count mono" id="hud-combo-count">3× COMBO</span>
+              <span class="combo-tier hidden" id="hud-combo-tier">连杀热潮</span>
+            </div>
+            <div class="combo-decay-track">
+              <div class="combo-decay-fill" id="hud-combo-bar"></div>
             </div>
           </div>
 
@@ -485,17 +515,30 @@ export class UIController {
                   <span>方舟信标</span>
                   <span class="mono beacon-hp-num" id="hud-beacon-hp">1000 / 1000</span>
                 </div>
-                <button
-                  type="button"
-                  class="btn-beacon-repair"
-                  id="btn-repair-beacon"
-                  data-action="repair-beacon"
-                  data-testid="btn-repair-beacon"
-                  title="消耗废料立即修复方舟信标耐久"
-                >
-                  <span>紧急修复</span>
-                  <span class="mono" id="hud-beacon-repair-cost">-20</span>
-                </button>
+                <div class="beacon-actions">
+                  <button
+                    type="button"
+                    class="btn-repair-all hidden"
+                    id="btn-repair-all"
+                    data-action="repair-all-towers"
+                    data-testid="btn-repair-all"
+                    title="全体维修所有受损防御塔 (F)"
+                  >
+                    <span class="mono" id="hud-repair-all-text">修塔×0 -0</span>
+                    <kbd>F</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-beacon-repair"
+                    id="btn-repair-beacon"
+                    data-action="repair-beacon"
+                    data-testid="btn-repair-beacon"
+                    title="消耗废料立即修复方舟信标耐久"
+                  >
+                    <span>紧急修复</span>
+                    <span class="mono" id="hud-beacon-repair-cost">-20</span>
+                  </button>
+                </div>
               </div>
               <div class="bar-track bar-beacon-track">
                 <div class="bar-fill bar-beacon-fill" id="hud-beacon-bar"></div>
@@ -509,6 +552,16 @@ export class UIController {
             <div class="log-toast-info">
               <div class="log-toast-title" id="log-toast-title">外勤日志已归档</div>
               <div class="log-toast-rewards mono" id="log-toast-rewards"></div>
+            </div>
+          </div>
+
+          <!-- Achievement Medal Unlocked Toast (Flow-stacked below Field Log Toast) -->
+          <div class="achievement-toast hidden" id="achievement-toast" data-testid="achievement-toast" aria-live="polite">
+            <div class="ach-toast-emblem" id="ach-toast-glyph" aria-hidden="true">★</div>
+            <div class="ach-toast-body">
+              <div class="ach-toast-kicker mono" id="ach-toast-kicker">战地勋章解锁 · FIRST DAWN</div>
+              <div class="ach-toast-title" id="ach-toast-title">《初火守望》</div>
+              <div class="ach-toast-reward mono" id="ach-toast-reward">奖励 +25 时空碎片</div>
             </div>
           </div>
         </div>
@@ -525,11 +578,15 @@ export class UIController {
         <div class="hud-bottom-left">
           <div class="tac-panel minimap-panel interactive">
             <div class="minimap-head mono">
-              <span>SECTOR RADAR</span>
+              <span class="minimap-title"><span class="minimap-sector-word">SECTOR </span>RADAR</span>
               <span class="minimap-legend">
                 <i class="dot dot-enemy" title="敌军"></i>
                 <i class="dot dot-relic" title="遗物"></i>
                 <i class="dot dot-log" title="日志"></i>
+              </span>
+              <span class="minimap-zoom-group">
+                <button type="button" class="minimap-zoom-btn" data-action="zoom-in" data-testid="btn-zoom-in" title="拉近视野 (+)" aria-label="拉近视野">+</button>
+                <button type="button" class="minimap-zoom-btn" data-action="zoom-out" data-testid="btn-zoom-out" title="拉远视野 (-)" aria-label="拉远视野">-</button>
               </span>
             </div>
             <canvas class="minimap-canvas" id="minimap-canvas" width="148" height="148"></canvas>
@@ -542,15 +599,15 @@ export class UIController {
           <div class="tower-tooltip hidden" id="hud-tower-tooltip"></div>
 
           <div class="skill-bar interactive">
-            <div class="skill-chip passive-key" title="相位冲刺 (Space)：高速位移并获得短暂无敌">
+            <button type="button" class="skill-chip" id="btn-skill-dash" data-action="skill-dash" data-testid="skill-dash" title="相位冲刺 (Space)：高速位移并获得短暂无敌">
               <div class="skill-cd-fill" id="skill-dash-fill"></div>
-              <span class="skill-icon">${UI_ICONS.dash}</span>
+              <span class="skill-icon text-cyan">${UI_ICONS.dash}</span>
               <span class="skill-name">冲刺</span>
               <span class="skill-cd mono" id="skill-dash-cd">READY</span>
               <kbd>Space</kbd>
-            </div>
+            </button>
 
-            <button type="button" class="skill-chip" id="btn-skill-orbital" data-action="skill-orbital" data-testid="btn-skill-orbital" title="轨道打击 (Q)：点击战场目标召唤高伤轨道轰炸">
+            <button type="button" class="skill-chip" id="btn-skill-orbital" data-action="skill-orbital" data-testid="skill-orbital" title="轨道打击 (Q)：点击战场目标召唤高伤轨道轰炸">
               <div class="skill-cd-fill" id="skill-orbital-fill"></div>
               <span class="skill-icon text-amber">${UI_ICONS.orbital}</span>
               <span class="skill-name">轨道打击</span>
@@ -558,7 +615,7 @@ export class UIController {
               <kbd>Q</kbd>
             </button>
 
-            <button type="button" class="skill-chip" id="btn-skill-overclock" data-action="skill-overclock" data-testid="btn-skill-overclock" title="脉冲超频 (E)：修复周边建筑与信标并大幅提升炮塔射速">
+            <button type="button" class="skill-chip" id="btn-skill-overclock" data-action="skill-overclock" data-testid="skill-overclock" title="脉冲超频 (E)：修复周边建筑与信标并大幅提升炮塔射速">
               <div class="skill-cd-fill" id="skill-overclock-fill"></div>
               <span class="skill-icon text-emerald">${UI_ICONS.overclock}</span>
               <span class="skill-name">脉冲超频</span>
@@ -566,7 +623,7 @@ export class UIController {
               <kbd>E</kbd>
             </button>
 
-            <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="btn-skill-autoaim" title="自动索敌开关 (Tab)">
+            <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="skill-autoaim" title="自动索敌开关 (Tab)">
               <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
               <span class="skill-name">自动瞄准</span>
               <span class="skill-cd mono" id="skill-autoaim-state">OFF</span>
@@ -637,14 +694,17 @@ export class UIController {
             <div class="insp-next-note" id="insp-next-note"></div>
 
             <div class="insp-actions">
-              <button type="button" class="btn btn-cyan btn-sm" id="btn-upgrade-tower" data-action="upgrade-tower" data-testid="btn-upgrade-tower">
-                升级炮塔
+              <button type="button" class="btn btn-cyan btn-sm insp-action-btn" id="btn-upgrade-tower" data-action="upgrade-tower" data-testid="btn-upgrade-tower">
+                <span id="insp-upgrade-label">升级炮塔</span>
+                <kbd>U</kbd>
               </button>
-              <button type="button" class="btn btn-emerald-outline btn-sm" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
-                维修
+              <button type="button" class="btn btn-emerald-outline btn-sm insp-action-btn" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
+                <span id="insp-repair-label">维修</span>
+                <kbd>R</kbd>
               </button>
-              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
-                拆除回收
+              <button type="button" class="btn btn-danger-outline btn-sm insp-action-btn" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
+                <span id="insp-sell-label">拆除回收</span>
+                <kbd>X</kbd>
               </button>
             </div>
           </div>
@@ -759,6 +819,7 @@ export class UIController {
     this.phoenixBadge = q('#hud-phoenix');
     this.biomeBadge = q('#hud-biome');
     this.biomeNameEl = q('#hud-biome-name');
+    this.biomeGuardiansEl = q('#hud-biome-guardians');
     this.biomeHazardEl = q('#hud-biome-hazard');
     this.hudSynergiesEl = q('#hud-synergies');
 
@@ -771,6 +832,10 @@ export class UIController {
     this.spawnDirEl = q('#hud-spawn-dir');
     this.launchWaveBtn = q('#btn-launch-wave');
     this.launchWaveBonusEl = q('#hud-launch-bonus');
+    this.comboBadgeEl = q('#hud-combo-badge');
+    this.comboCountEl = q('#hud-combo-count');
+    this.comboTierEl = q('#hud-combo-tier');
+    this.comboBarFillEl = q('#hud-combo-bar');
     this.bossBarWrap = q('#hud-boss-wrap');
     this.bossNameEl = q('#hud-boss-name');
     this.bossCallsignEl = q('#hud-boss-callsign');
@@ -786,6 +851,8 @@ export class UIController {
     this.beaconCardEl = q('#hud-beacon-card');
     this.beaconHpBar = q('#hud-beacon-bar');
     this.beaconHpText = q('#hud-beacon-hp');
+    this.repairAllBtn = q('#btn-repair-all');
+    this.repairAllTextEl = q('#hud-repair-all-text');
     this.repairBeaconBtn = q('#btn-repair-beacon');
     this.repairBeaconCostEl = q('#hud-beacon-repair-cost');
     this.muteBtn = q('#btn-mute');
@@ -793,6 +860,7 @@ export class UIController {
     // Bottom-Center
     this.modeBannerEl = q('#hud-mode-banner');
     this.towerTooltipEl = q('#hud-tower-tooltip');
+    this.skillDashBtn = q('#btn-skill-dash');
     this.skillDashFill = q('#skill-dash-fill');
     this.skillDashCd = q('#skill-dash-cd');
     this.skillOrbitalBtn = q('#btn-skill-orbital');
@@ -827,8 +895,10 @@ export class UIController {
     this.inspDamageEl = q('#insp-damage');
     this.inspNextNoteEl = q('#insp-next-note');
     this.inspUpgradeBtn = q('#btn-upgrade-tower');
+    this.inspUpgradeLabelEl = q('#insp-upgrade-label');
     this.inspRepairBtn = q('#btn-repair-tower');
-    this.inspSellBtn = q('#btn-sell-tower');
+    this.inspRepairLabelEl = q('#insp-repair-label');
+    this.inspSellLabelEl = q('#insp-sell-label');
     this.tutorialCardEl = q('#tutorial-card');
 
     // Toasts & Banners
@@ -841,6 +911,11 @@ export class UIController {
     this.logToastCodeEl = q('#log-toast-code');
     this.logToastTitleEl = q('#log-toast-title');
     this.logToastRewardsEl = q('#log-toast-rewards');
+    this.achToastEl = q('#achievement-toast');
+    this.achToastGlyphEl = q('#ach-toast-glyph');
+    this.achToastKickerEl = q('#ach-toast-kicker');
+    this.achToastTitleEl = q('#ach-toast-title');
+    this.achToastRewardEl = q('#ach-toast-reward');
     this.centerBannerEl = q('#center-banner');
     this.centerBannerTitleEl = q('#center-banner-title');
     this.centerBannerSubEl = q('#center-banner-sub');
@@ -1023,6 +1098,14 @@ export class UIController {
         this.controller.repairBeacon();
         break;
 
+      case 'repair-all-towers':
+        this.controller.repairAllTowers();
+        break;
+
+      case 'skill-dash':
+        this.controller.triggerDashAction();
+        break;
+
       case 'skill-orbital':
         this.controller.triggerOrbitalStrikeMode();
         break;
@@ -1033,6 +1116,14 @@ export class UIController {
 
       case 'toggle-autoaim':
         this.controller.toggleAutoAim();
+        break;
+
+      case 'zoom-in':
+        this.controller.adjustCameraZoom(-2.5);
+        break;
+
+      case 'zoom-out':
+        this.controller.adjustCameraZoom(2.5);
         break;
 
       case 'select-tower': {
@@ -1208,8 +1299,9 @@ export class UIController {
 
   private renderTitle(snapshot: GameStateSnapshot): void {
     const p = snapshot.profile;
+    const medalCount = p.unlockedAchievementIds?.length ?? 0;
     this.titleChronoVal.textContent = formatNum(p.chronoShards);
-    this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/8`;
+    this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/${FIELD_LOGS.length} · 勋章 ${medalCount}/${ACHIEVEMENT_LIST.length}`;
     this.syncDifficultySelection();
   }
 
@@ -1235,7 +1327,7 @@ export class UIController {
       this.titleDrawer === 'hangar'
         ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
         : this.titleDrawer === 'codex'
-          ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${p.highScores.length}|${p.runsPlayed}`
+          ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${(p.unlockedAchievementIds ?? []).join(',')}|${p.highScores.length}|${p.runsPlayed}`
           : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
 
     if (key === this.lastTitleDrawerKey) return;
@@ -1303,11 +1395,17 @@ export class UIController {
       this.biomeBadge.style.setProperty('--biome-accent', '#38bdf8');
       this.biomeNameEl.textContent = '曙光前哨';
       this.biomeHazardEl.textContent = '安全防区';
+      this.biomeGuardiansEl.classList.add('hidden');
     } else {
       const biome = BIOMES[snapshot.currentBiome];
       this.biomeBadge.style.setProperty('--biome-accent', biome.accentColor);
       this.biomeNameEl.textContent = biome.name;
       this.biomeHazardEl.textContent = BIOME_HAZARD_TEXT[snapshot.currentBiome];
+      const showGuardians = snapshot.guardiansRemaining > 0;
+      this.biomeGuardiansEl.classList.toggle('hidden', !showGuardians);
+      if (showGuardians) {
+        this.biomeGuardiansEl.textContent = `废土守卫 ${snapshot.guardiansRemaining}`;
+      }
     }
 
     // Active Synergies (diffed)
@@ -1363,6 +1461,22 @@ export class UIController {
       this.spawnDirEl.textContent = dirs ? `来袭：${dirs}` : '';
     }
 
+    // Kill-Streak Combo Counter Badge (hidden when comboCount < 3)
+    const showCombo = snapshot.comboCount >= 3;
+    this.comboBadgeEl.classList.toggle('hidden', !showCombo);
+    if (showCombo) {
+      this.comboCountEl.textContent = `${snapshot.comboCount}× COMBO`;
+      const tier = snapshot.comboTierLabel;
+      this.comboTierEl.classList.toggle('hidden', !tier);
+      if (tier) {
+        this.comboTierEl.textContent = tier;
+      }
+      this.comboBadgeEl.classList.toggle('is-tier', Boolean(tier));
+      this.comboBadgeEl.classList.toggle('is-crimson', snapshot.comboCount >= 10);
+      const comboPct = Math.max(0, Math.min(100, snapshot.comboTimerRatio * 100));
+      this.comboBarFillEl.style.width = `${comboPct.toFixed(1)}%`;
+    }
+
     // Boss Health Bar
     const boss = snapshot.activeBoss;
     this.bossBarWrap.classList.toggle('hidden', !boss);
@@ -1394,6 +1508,13 @@ export class UIController {
     this.repairBeaconBtn.disabled = !canRepairBeacon;
     this.repairBeaconCostEl.textContent = `-${snapshot.beaconRepairCost}`;
 
+    const hasDamagedTowers = snapshot.damagedTowerCount > 0;
+    this.repairAllBtn.classList.toggle('hidden', !hasDamagedTowers);
+    if (hasDamagedTowers) {
+      this.repairAllBtn.disabled = snapshot.scrap < snapshot.repairAllTowersCost;
+      this.repairAllTextEl.textContent = `修塔×${snapshot.damagedTowerCount} -${snapshot.repairAllTowersCost}`;
+    }
+
     const isMuted = snapshot.profile.audio.muted;
     this.muteBtn.innerHTML = isMuted ? UI_ICONS.soundOff : UI_ICONS.soundOn;
     this.muteBtn.classList.toggle('is-muted', isMuted);
@@ -1403,6 +1524,7 @@ export class UIController {
 
     // 5. Bottom-Center: Skills & 6-Tower Hotbar
     this.updateSkillCooldown(this.skillDashFill, this.skillDashCd, snapshot.dashCooldownRemaining, snapshot.dashCooldownMax);
+    this.skillDashBtn.classList.toggle('is-ready', snapshot.dashCooldownRemaining <= 0.05);
     this.updateSkillCooldown(this.skillOrbitalFill, this.skillOrbitalCd, snapshot.orbitalCooldownRemaining, snapshot.orbitalCooldownMax);
     this.skillOrbitalBtn.classList.toggle('is-aiming', snapshot.orbitalAiming);
     this.skillOrbitalBtn.classList.toggle('is-ready', snapshot.orbitalCooldownRemaining <= 0.05);
@@ -1566,17 +1688,17 @@ export class UIController {
     this.inspKillsEl.textContent = formatNum(selected.kills);
     this.inspDamageEl.textContent = formatNum(selected.totalDamage);
 
-    // Action button states (mutated in-place so clicks never drop!)
+    // Action button states (mutated in-place on label spans so clicks & hotkey kbd badges never drop!)
     if (selected.level >= 3) {
       this.inspUpgradeBtn.disabled = true;
-      this.inspUpgradeBtn.textContent = '已满级 MAX';
+      this.inspUpgradeLabelEl.textContent = '已满级 MAX';
     } else {
       const canAffordUpgrade =
         selected.canUpgrade &&
         scrap >= selected.upgradeScrapCost &&
         crystal >= selected.upgradeCrystalCost;
       this.inspUpgradeBtn.disabled = !canAffordUpgrade;
-      this.inspUpgradeBtn.textContent =
+      this.inspUpgradeLabelEl.textContent =
         selected.upgradeCrystalCost > 0
           ? `升级 (${selected.upgradeScrapCost}废/${selected.upgradeCrystalCost}晶)`
           : `升级 (${selected.upgradeScrapCost}废料)`;
@@ -1584,13 +1706,13 @@ export class UIController {
 
     const needsRepair = selected.hp < selected.maxHp - 0.5 && selected.repairScrapCost > 0;
     this.inspRepairBtn.disabled = !needsRepair || scrap < selected.repairScrapCost;
-    this.inspRepairBtn.textContent = needsRepair ? `维修 (${selected.repairScrapCost})` : '完好';
+    this.inspRepairLabelEl.textContent = needsRepair ? `维修 (${selected.repairScrapCost})` : '完好';
 
     const sellRefundLabel =
       selected.sellCrystalRefund > 0
         ? `拆除 (+${selected.sellScrapRefund}/${selected.sellCrystalRefund}晶)`
         : `拆除 (+${selected.sellScrapRefund})`;
-    this.inspSellBtn.textContent = sellRefundLabel;
+    this.inspSellLabelEl.textContent = sellRefundLabel;
   }
 
   private renderToastsAndBanner(snapshot: GameStateSnapshot): void {
@@ -1626,6 +1748,23 @@ export class UIController {
       this.logToastTitleEl.textContent = `《${log.title}》`;
       this.logToastRewardsEl.textContent = `+${log.rewardScrap}废料 · +${log.rewardCrystal}晶核 · +${log.rewardChronoShards}时空碎片`;
       this.logToastEl.classList.remove('hidden');
+    }
+
+    // Achievement Medal Unlocked Toast
+    const ach = snapshot.activeAchievementToast;
+    if (!ach) {
+      if (this.lastAchievementToastId !== '') {
+        this.lastAchievementToastId = '';
+        this.achToastEl.classList.add('hidden');
+      }
+    } else if (ach.id !== this.lastAchievementToastId) {
+      this.lastAchievementToastId = ach.id;
+      this.achToastEl.style.setProperty('--ach-accent', ach.accentColor);
+      this.achToastGlyphEl.textContent = ach.iconGlyph;
+      this.achToastKickerEl.textContent = `战地勋章解锁 · ${ach.callsign}`;
+      this.achToastTitleEl.textContent = `《${ach.name}》`;
+      this.achToastRewardEl.textContent = `奖励 +${ach.rewardChronoShards} 时空碎片`;
+      this.achToastEl.classList.remove('hidden');
     }
 
     // Center Wave / Boss Alert Banner (hidden when modals cover the screen)

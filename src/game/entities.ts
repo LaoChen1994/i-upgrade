@@ -90,6 +90,11 @@ export interface EnemyEntity {
   blinkTimer: number;
   spawnTimer: number;
   spawnedCount: number;
+  // Guardian state (Living Wasteland)
+  isGuardian?: boolean;
+  guardianHomeX?: number;
+  guardianHomeZ?: number;
+  guardianAggro?: boolean;
   // Boss state
   skillCooldowns: Record<string, number>;
   activeSkill: BossActiveSkill | null;
