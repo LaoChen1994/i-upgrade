@@ -1,0 +1,215 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// Crisp Tactical SVG Icons & UI Formatting Helpers
+// ============================================================================
+
+import type {
+  BiomeId,
+  DifficultyId,
+  SpawnDirection,
+  SynergyTag,
+  TowerConfig,
+  TowerId,
+} from '../data';
+
+export function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function formatNum(n: number): string {
+  const rounded = Math.round(n);
+  if (Math.abs(rounded) >= 1_000_000) {
+    return `${(rounded / 1_000_000).toFixed(1)}M`;
+  }
+  if (Math.abs(rounded) >= 100_000) {
+    return `${(rounded / 1_000).toFixed(1)}K`;
+  }
+  return rounded.toLocaleString('en-US');
+}
+
+export function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export const TOWER_ROLE_LABELS: Record<TowerConfig['role'], string> = {
+  dps: '动能连射',
+  aoe: '范围爆破',
+  control: '寒霜控场',
+  chain: '连锁雷击',
+  defense: '重装壁垒',
+  economy: '后勤增幅',
+};
+
+export const TAG_LABELS: Record<SynergyTag, string> = {
+  weapon: '武器模组',
+  tower: '炮塔协议',
+  economy: '后勤经济',
+  survival: '生存装甲',
+};
+
+export const DIRECTION_LABELS: Record<SpawnDirection, string> = {
+  north: '北',
+  south: '南',
+  east: '东',
+  west: '西',
+  northeast: '东北',
+  northwest: '西北',
+  southeast: '东南',
+  southwest: '西南',
+};
+
+export const DIFFICULTY_BADGES: Record<DifficultyId, string> = {
+  normal: '标准协议',
+  veteran: '绝境老兵',
+  endless_rush: '余烬狂潮',
+};
+
+export const BIOME_HAZARD_TEXT: Record<BiomeId, string> = {
+  ashen_flats: '危级 I',
+  crystal_crater: '危级 II',
+  sunken_relay: '危级 III',
+  obsidian_rift: '危级 IV',
+};
+
+export const META_CATEGORY_LABELS: Record<'defense' | 'offense' | 'mobility' | 'logistics', string> = {
+  defense: '防御',
+  offense: '火力',
+  mobility: '机动',
+  logistics: '后勤',
+};
+
+export const TOWER_ICONS: Record<TowerId, string> = {
+  pulse_turret: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 19h14"/>
+    <path d="M8 19l1.5-6h5L16 19"/>
+    <rect x="8" y="8" width="8" height="5" rx="1"/>
+    <path d="M12 8V3"/>
+    <path d="M16 10.5h5"/>
+  </svg>`,
+
+  plasma_mortar: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 20h16"/>
+    <path d="M7 20l2-5h6l2 5"/>
+    <path d="M10 15l5-9 3 1.8-5 7.2"/>
+    <circle cx="18" cy="4.5" r="1.5" fill="currentColor"/>
+  </svg>`,
+
+  cryo_pylon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 2v20"/>
+    <path d="M4.5 6.5l15 11"/>
+    <path d="M19.5 6.5l-15 11"/>
+    <path d="M9.5 4.5L12 7l2.5-2.5"/>
+    <path d="M9.5 19.5L12 17l2.5 2.5"/>
+    <circle cx="12" cy="12" r="2.2"/>
+  </svg>`,
+
+  arc_tesla: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M13 2L6 13h5l-1 9 8-12h-5l0-8z"/>
+  </svg>`,
+
+  alloy_wall: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3l8 3.5v6c0 4.6-3.3 7.8-8 9-4.7-1.2-8-4.4-8-9v-6L12 3z"/>
+    <path d="M12 7v10"/>
+    <path d="M8 11h8"/>
+  </svg>`,
+
+  solar_collector: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="10" r="3.5"/>
+    <path d="M12 3v2"/>
+    <path d="M5 10H3"/>
+    <path d="M21 10h-2"/>
+    <path d="M7 5L5.6 3.6"/>
+    <path d="M17 5l1.4-1.4"/>
+    <path d="M6 17h12l-2 4H8l-2-4z"/>
+  </svg>`,
+};
+
+export const UI_ICONS = {
+  scrap: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <polygon points="10,2 17,6 17,14 10,18 3,14 3,6"/>
+    <circle cx="10" cy="10" r="2.8"/>
+  </svg>`,
+
+  crystal: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <polygon points="10,1.5 16.5,7.5 10,18.5 3.5,7.5"/>
+    <path d="M3.5 7.5h13"/>
+    <path d="M10 1.5v17"/>
+  </svg>`,
+
+  chrono: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <path d="M5 2.5h10"/>
+    <path d="M5 17.5h10"/>
+    <path d="M6.5 2.5c0 4 3.5 5 3.5 7.5s-3.5 3.5-3.5 7.5"/>
+    <path d="M13.5 2.5c0 4-3.5 5-3.5 7.5s3.5 3.5 3.5 7.5"/>
+  </svg>`,
+
+  beacon: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+    <path d="M10 2l5.5 7.5L10 18 4.5 9.5 10 2z"/>
+    <circle cx="10" cy="9.5" r="2" fill="currentColor"/>
+  </svg>`,
+
+  dash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 12h11"/>
+    <path d="M12 6l7 6-7 6"/>
+    <path d="M3 7h5"/>
+    <path d="M3 17h5"/>
+  </svg>`,
+
+  orbital: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="7"/>
+    <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+    <path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
+  </svg>`,
+
+  overclock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M13 3L5 14h6l-1 7 9-11h-6l0-7z"/>
+  </svg>`,
+
+  autoaim: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+    <path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/>
+    <circle cx="12" cy="12" r="3"/>
+  </svg>`,
+
+  pause: `<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+    <rect x="4.5" y="3.5" width="3.8" height="13" rx="1"/>
+    <rect x="11.7" y="3.5" width="3.8" height="13" rx="1"/>
+  </svg>`,
+
+  soundOn: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3.5 7.5H7l4-3.5v12L7 12.5H3.5v-5z"/>
+    <path d="M14 7.2a4.2 4.2 0 010 5.6"/>
+    <path d="M16.2 5a7 7 0 010 10"/>
+  </svg>`,
+
+  soundOff: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3.5 7.5H7l4-3.5v12L7 12.5H3.5v-5z"/>
+    <path d="M14 7.5l4 5"/>
+    <path d="M18 7.5l-4 5"/>
+  </svg>`,
+
+  wrench: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12.7 3.8a4.2 4.2 0 00-4.9 5.5L3.3 13.8a1.6 1.6 0 002.3 2.3l4.5-4.5a4.2 4.2 0 005.5-4.9l-2.3 2.3-2-2 2.4-2.2z"/>
+  </svg>`,
+
+  codex: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 3.5h9.5A2.5 2.5 0 0116 6v10.5H6.5A2.5 2.5 0 004 19V3.5z"/>
+    <path d="M7.5 7.5h5M7.5 11h5"/>
+  </svg>`,
+
+  settings: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="10" cy="10" r="2.8"/>
+    <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>
+  </svg>`,
+
+  phoenix: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 3c2.5 2.5 6 3.5 7 7-2.2.2-3.8 1.2-5 2.5 0 1.8-.8 3.5-2 4.5-1.2-1-2-2.7-2-4.5-1.2-1.3-2.8-2.3-5-2.5 1-3.5 4.5-4.5 7-7z"/>
+  </svg>`,
+} as const;

@@ -1,0 +1,1191 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// Phase 6: Full-Lifecycle Headless Playwright QA & Visual Audit Suite
+// Strictly headless: true + SwiftShader WebGL (ZERO visible windows!)
+// ============================================================================
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { chromium } from 'playwright';
+
+const ROOT_DIR = process.cwd();
+const ARTIFACTS_DIR = path.join(ROOT_DIR, 'qa-artifacts');
+const PREVIEW_PORT = 4177;
+const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}/`;
+
+const LAUNCH_ARGS = [
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-webgl',
+  '--ignore-gpu-blocklist',
+  '--no-sandbox',
+];
+
+fs.mkdirSync(ARTIFACTS_DIR, { recursive: true });
+
+// ----------------------------------------------------------------------------
+// Assertion & Reporting Harness
+// ----------------------------------------------------------------------------
+
+const results = [];
+const consoleErrors = [];
+const pageErrors = [];
+const failedRequests = [];
+const generatedScreenshots = [];
+const fpsSamples = [];
+
+function recordPass(name, detail = '') {
+  results.push({ status: 'PASS', name, detail });
+  console.log(`  [PASS] ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+function recordFail(name, detail = '') {
+  results.push({ status: 'FAIL', name, detail });
+  console.error(`  [FAIL] ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+function assert(condition, name, detail = '') {
+  if (condition) {
+    recordPass(name, detail);
+    return true;
+  }
+  recordFail(name, detail);
+  return false;
+}
+
+// ----------------------------------------------------------------------------
+// Pure-Node PNG Decoder for Real WebGL Pixel Verification
+// ----------------------------------------------------------------------------
+
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+function decodePngMetrics(pngBuffer) {
+  // Parse IHDR and IDAT chunks
+  let offset = 8; // skip 8-byte PNG signature
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idatChunks = [];
+
+  while (offset < pngBuffer.length) {
+    const length = pngBuffer.readUInt32BE(offset);
+    const type = pngBuffer.toString('ascii', offset + 4, offset + 8);
+    const dataStart = offset + 8;
+    const dataEnd = dataStart + length;
+    if (type === 'IHDR') {
+      width = pngBuffer.readUInt32BE(dataStart);
+      height = pngBuffer.readUInt32BE(dataStart + 4);
+      bitDepth = pngBuffer[dataStart + 8];
+      colorType = pngBuffer[dataStart + 9];
+    } else if (type === 'IDAT') {
+      idatChunks.push(pngBuffer.subarray(dataStart, dataEnd));
+    } else if (type === 'IEND') {
+      break;
+    }
+    offset = dataEnd + 4; // skip CRC
+  }
+
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
+    throw new Error(`Unsupported PNG format: bitDepth=${bitDepth}, colorType=${colorType}`);
+  }
+
+  const bpp = colorType === 6 ? 4 : 3;
+  const stride = width * bpp;
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
+  const recon = Buffer.alloc(height * stride);
+
+  let inPos = 0;
+  for (let y = 0; y < height; y++) {
+    const filter = raw[inPos++];
+    const rowStart = y * stride;
+    for (let x = 0; x < stride; x++) {
+      const val = raw[inPos++];
+      const left = x >= bpp ? recon[rowStart + x - bpp] : 0;
+      const up = y > 0 ? recon[rowStart - stride + x] : 0;
+      const upLeft = y > 0 && x >= bpp ? recon[rowStart - stride + x - bpp] : 0;
+      let out = val;
+      if (filter === 1) out = (val + left) & 0xff;
+      else if (filter === 2) out = (val + up) & 0xff;
+      else if (filter === 3) out = (val + ((left + up) >> 1)) & 0xff;
+      else if (filter === 4) out = (val + paethPredictor(left, up, upLeft)) & 0xff;
+      recon[rowStart + x] = out;
+    }
+  }
+
+  // Sample a 24x16 grid across the image
+  let sumLum = 0;
+  let sumLumSq = 0;
+  let nonDarkPixels = 0;
+  let colorfulPixels = 0;
+  const colorBuckets = new Set();
+  const sampleCols = 24;
+  const sampleRows = 16;
+  const totalSamples = sampleCols * sampleRows;
+
+  for (let r = 0; r < sampleRows; r++) {
+    const py = Math.floor(((r + 0.5) / sampleRows) * height);
+    for (let c = 0; c < sampleCols; c++) {
+      const px = Math.floor(((c + 0.5) / sampleCols) * width);
+      const idx = py * stride + px * bpp;
+      const R = recon[idx];
+      const G = recon[idx + 1];
+      const B = recon[idx + 2];
+      const lum = 0.299 * R + 0.587 * G + 0.114 * B;
+      sumLum += lum;
+      sumLumSq += lum * lum;
+      if (lum > 18) nonDarkPixels++;
+      if (Math.max(R, G, B) - Math.min(R, G, B) > 16) colorfulPixels++;
+      colorBuckets.add(`${R >> 4},${G >> 4},${B >> 4}`);
+    }
+  }
+
+  const meanLum = sumLum / totalSamples;
+  const variance = sumLumSq / totalSamples - meanLum * meanLum;
+  const stdDev = Math.sqrt(Math.max(0, variance));
+
+  return {
+    width,
+    height,
+    meanLum: Number(meanLum.toFixed(1)),
+    stdDev: Number(stdDev.toFixed(1)),
+    nonDarkRatio: Number((nonDarkPixels / totalSamples).toFixed(2)),
+    colorfulRatio: Number((colorfulPixels / totalSamples).toFixed(2)),
+    distinctColorBuckets: colorBuckets.size,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// Server & Browser Lifecycle Helpers
+// ----------------------------------------------------------------------------
+
+function startPreviewServer() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'npx',
+      ['vite', 'preview', '--port', String(PREVIEW_PORT), '--strictPort', '--host', '127.0.0.1'],
+      {
+        cwd: ROOT_DIR,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: false,
+      }
+    );
+
+    let stderrBuf = '';
+    child.stderr.on('data', (chunk) => {
+      stderrBuf += chunk.toString();
+    });
+
+    child.on('error', (err) => reject(err));
+
+    const startTime = Date.now();
+    const poll = async () => {
+      if (child.exitCode !== null) {
+        reject(new Error(`vite preview exited early (${child.exitCode}): ${stderrBuf}`));
+        return;
+      }
+      try {
+        const res = await fetch(BASE_URL);
+        if (res.ok) {
+          resolve(child);
+          return;
+        }
+      } catch {
+        // retry until ready
+      }
+      if (Date.now() - startTime > 20000) {
+        child.kill('SIGKILL');
+        reject(new Error(`Timed out waiting for vite preview on ${BASE_URL}. stderr: ${stderrBuf}`));
+        return;
+      }
+      setTimeout(poll, 200);
+    };
+
+    poll();
+  });
+}
+
+function findCachedChromiumExecutable() {
+  const cacheDir = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright');
+  if (!fs.existsSync(cacheDir)) return null;
+
+  const entries = fs.readdirSync(cacheDir).sort().reverse();
+  const candidates = [];
+
+  // Prefer headless shell first, then full chromium binary (still launched strictly headless: true)
+  for (const dir of entries) {
+    if (dir.startsWith('chromium_headless_shell-')) {
+      const base = path.join(cacheDir, dir);
+      candidates.push(
+        path.join(base, 'chrome-headless-shell-mac-arm64', 'chrome-headless-shell'),
+        path.join(base, 'chrome-headless-shell-mac-x64', 'chrome-headless-shell'),
+        path.join(base, 'chrome-mac', 'headless_shell')
+      );
+    }
+  }
+  for (const dir of entries) {
+    if (dir.startsWith('chromium-')) {
+      const base = path.join(cacheDir, dir);
+      candidates.push(
+        path.join(
+          base,
+          'chrome-mac-arm64',
+          'Google Chrome for Testing.app',
+          'Contents',
+          'MacOS',
+          'Google Chrome for Testing'
+        ),
+        path.join(base, 'chrome-mac-arm64', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'),
+        path.join(
+          base,
+          'chrome-mac-x64',
+          'Google Chrome for Testing.app',
+          'Contents',
+          'MacOS',
+          'Google Chrome for Testing'
+        )
+      );
+    }
+  }
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+async function launchHeadlessBrowser() {
+  try {
+    return await chromium.launch({
+      headless: true,
+      args: LAUNCH_ARGS,
+    });
+  } catch (err) {
+    const fallback = findCachedChromiumExecutable();
+    if (!fallback) throw err;
+    console.log(`  [INFO] Default Playwright binary unavailable; using cached headless executable: ${fallback}`);
+    return await chromium.launch({
+      headless: true,
+      executablePath: fallback,
+      args: LAUNCH_ARGS,
+    });
+  }
+}
+
+async function saveShot(page, filename) {
+  const outPath = path.join(ARTIFACTS_DIR, filename);
+  const buf = await page.screenshot({ path: outPath });
+  generatedScreenshots.push(outPath);
+  return buf;
+}
+
+async function getSnap(page) {
+  return await page.evaluate(() => window.__GAME_DEBUG__?.getSnapshot() ?? null);
+}
+
+async function sampleFps(page, label) {
+  const snap = await getSnap(page);
+  if (snap && typeof snap.fps === 'number') {
+    fpsSamples.push({ label, fps: snap.fps });
+  }
+  return snap?.fps ?? 0;
+}
+
+async function waitForFrames(page, frameCount = 4) {
+  await page.evaluate(
+    (n) =>
+      new Promise((resolve) => {
+        let left = n;
+        const step = () => {
+          if (--left <= 0) resolve();
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    frameCount
+  );
+}
+
+async function waitForSimTime(page, deltaSec, maxRealMs = 25000) {
+  const startSnap = await getSnap(page);
+  const startSim = startSnap?.stats?.elapsedSeconds ?? 0;
+  const wallStart = Date.now();
+  while (Date.now() - wallStart < maxRealMs) {
+    await waitForFrames(page, 2);
+    const snap = await getSnap(page);
+    if ((snap?.stats?.elapsedSeconds ?? 0) - startSim >= deltaSec) {
+      return snap;
+    }
+  }
+  return await getSnap(page);
+}
+
+// ----------------------------------------------------------------------------
+// Main QA Suite
+// ----------------------------------------------------------------------------
+
+async function main() {
+  let server = null;
+  let browser = null;
+
+  const cleanup = () => {
+    if (server && server.exitCode === null) {
+      try {
+        server.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+  };
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(130);
+  });
+  process.on('SIGTERM', () => {
+    cleanup();
+    process.exit(143);
+  });
+
+  try {
+    console.log('\n======================================================================');
+    console.log('LAST BEACON: ASHES OF TERRA — Phase 6 Automated QA & Visual Audit');
+    console.log('======================================================================\n');
+
+    console.log('Starting ephemeral Vite preview server on 127.0.0.1:4177...');
+    server = await startPreviewServer();
+    console.log('Vite preview server ready.\n');
+
+    browser = await launchHeadlessBrowser();
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') {
+        consoleErrors.push(msg.text());
+        console.error(`  [CONSOLE ERROR] ${msg.text()}`);
+      }
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err));
+      console.error(`  [PAGE ERROR] ${err}`);
+    });
+    page.on('requestfailed', (req) => {
+      const failure = req.failure()?.errorText ?? 'unknown';
+      if (!failure.includes('ERR_ABORTED')) {
+        failedRequests.push(`${req.url()} (${failure})`);
+      }
+    });
+
+    // Clear any leftover localStorage before Test 1
+    await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), { timeout: 15000 });
+    await page.waitForTimeout(900);
+
+    // ========================================================================
+    // TEST 1: Title Screen & Live 3D Diorama (1440x900)
+    // ========================================================================
+    console.log('--- Test 1: Title Screen & Live 3D Diorama (1440x900) ---');
+    {
+      const canvasBox = await page.locator('canvas#game-canvas, #app canvas').first().boundingBox();
+      assert(
+        Boolean(canvasBox && canvasBox.width >= 1400 && canvasBox.height >= 850),
+        'WebGL canvas exists and fills 1440x900 viewport',
+        canvasBox ? `${Math.round(canvasBox.width)}x${Math.round(canvasBox.height)}` : 'null'
+      );
+
+      // Verify animation loop is running (rAF ticks + camera orbits on title screen)
+      await waitForFrames(page, 3); // let initial SwiftShader shader compilation complete
+      const camBefore = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      await waitForFrames(page, 8);
+      const camAfter = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      const camDelta = Math.hypot(
+        camAfter.position.x - camBefore.position.x,
+        camAfter.position.z - camBefore.position.z
+      );
+      assert(
+        camDelta > 0.05,
+        'Title 3D diorama camera is actively orbiting/animating',
+        `delta=${camDelta.toFixed(2)}m`
+      );
+
+      const shot1 = await saveShot(page, '01-title.png');
+      const px = decodePngMetrics(shot1);
+      assert(
+        px.stdDev > 15 && px.nonDarkRatio > 0.3 && px.distinctColorBuckets >= 12,
+        'Title canvas renders non-blank colored 3D pixels',
+        `meanLum=${px.meanLum}, stdDev=${px.stdDev}, nonDark=${px.nonDarkRatio}, colors=${px.distinctColorBuckets}`
+      );
+      await sampleFps(page, 'Title 3D Diorama');
+
+      // Check zero horizontal overflow and visibility of all title UI controls
+      const titleLayout = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const selectors = [
+          '.title-logo',
+          '[data-testid="difficulty-normal"]',
+          '[data-testid="difficulty-veteran"]',
+          '[data-testid="difficulty-endless_rush"]',
+          '[data-testid="btn-deploy"]',
+          '[data-testid="btn-hangar"]',
+          '[data-testid="btn-codex"]',
+          '[data-testid="btn-settings"]',
+        ];
+        const items = selectors.map((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return { sel, found: false, inViewport: false };
+          const r = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          const visible = style.display !== 'none' && style.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+          const inViewport = r.left >= -1 && r.top >= -1 && r.right <= vw + 1 && r.bottom <= vh + 1;
+          return {
+            sel,
+            found: true,
+            visible,
+            inViewport,
+            rect: `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`,
+          };
+        });
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: vw,
+          items,
+        };
+      });
+
+      assert(
+        titleLayout.scrollWidth <= titleLayout.innerWidth,
+        'Title screen has zero horizontal scrollbar',
+        `scrollWidth=${titleLayout.scrollWidth} <= ${titleLayout.innerWidth}`
+      );
+      const badTitleItems = titleLayout.items.filter((i) => !i.found || !i.visible || !i.inViewport);
+      assert(
+        badTitleItems.length === 0,
+        'Title logo, 3 difficulty cards, Deploy/Hangar/Codex/Settings all visible in viewport',
+        badTitleItems.length === 0 ? '8/8 elements in bounds' : JSON.stringify(badTitleItems)
+      );
+    }
+
+    // ========================================================================
+    // TEST 2: Meta-Progression Hangar, Codex & Settings
+    // ========================================================================
+    console.log('\n--- Test 2: Meta-Progression Hangar, Codex & Settings ---');
+    {
+      // Hangar
+      await page.locator('[data-testid="btn-hangar"]').click();
+      await page.waitForSelector('.meta-card', { state: 'visible' });
+      await page.waitForTimeout(250);
+      const metaCardCount = await page.locator('.meta-card').count();
+      assert(metaCardCount === 8, 'Meta Hangar renders all 8 permanent upgrades', `count=${metaCardCount}`);
+      await saveShot(page, '02-hangar.png');
+      await page.locator('[data-testid="btn-close-modal"]').click();
+      await page.waitForTimeout(200);
+
+      // Codex
+      await page.locator('[data-testid="btn-codex"]').click();
+      await page.waitForSelector('.log-card', { state: 'visible' });
+      await page.waitForTimeout(250);
+      const logCount = await page.locator('.log-card').count();
+      assert(logCount >= 6, 'Codex renders field logs', `count=${logCount}`);
+      await saveShot(page, '03-codex.png');
+
+      await page.locator('[data-testid="codex-tab-controls"]').click();
+      await page.waitForSelector('.controls-grid .ctrl-item', { state: 'visible' });
+      const ctrlCount = await page.locator('.controls-grid .ctrl-item').count();
+      assert(ctrlCount >= 8, 'Codex controls & briefing tab renders cleanly', `ctrlItems=${ctrlCount}`);
+      await page.locator('[data-testid="btn-close-modal"]').click();
+      await page.waitForTimeout(200);
+
+      // Settings
+      await page.locator('[data-testid="btn-settings"]').click();
+      await page.waitForSelector('[data-testid="quality-medium"]', { state: 'visible' });
+      await page.locator('[data-testid="quality-medium"]').click();
+      await page.waitForTimeout(150);
+      let snap = await getSnap(page);
+      assert(snap.profile.graphicsQuality === 'medium', 'Settings quality toggles to medium', snap.profile.graphicsQuality);
+
+      await page.locator('[data-testid="btn-settings-mute"]').click();
+      await page.waitForTimeout(150);
+      snap = await getSnap(page);
+      assert(snap.profile.audio.muted === true, 'Settings mute toggles ON', `muted=${snap.profile.audio.muted}`);
+
+      // Restore high quality & unmuted
+      await page.locator('[data-testid="quality-high"]').click();
+      await page.locator('[data-testid="btn-settings-mute"]').click();
+      await page.waitForTimeout(150);
+      snap = await getSnap(page);
+      assert(
+        snap.profile.graphicsQuality === 'high' && snap.profile.audio.muted === false,
+        'Settings restored to high quality & unmuted'
+      );
+      await page.locator('[data-testid="btn-close-modal"]').click();
+      await page.waitForTimeout(200);
+    }
+
+    // ========================================================================
+    // TEST 3: Deploy into Day Exploration & Scavenging
+    // ========================================================================
+    console.log('\n--- Test 3: Deploy into Day Exploration & Scavenging ---');
+    {
+      await page.locator('[data-testid="difficulty-normal"]').click();
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await page.waitForTimeout(500);
+
+      const snapStart = await getSnap(page);
+      assert(snapStart.screen === 'playing' && snapStart.phase === 'day', 'Deployed into Day phase', `wave=${snapStart.waveNumber}, phase=${snapStart.phase}`);
+
+      // Verify core HUD elements
+      const hudCheck = await page.evaluate(() => {
+        const isVis = (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const s = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          return s.display !== 'none' && s.visibility !== 'hidden' && !el.classList.contains('hidden') && r.width > 0 && r.height > 0;
+        };
+        return {
+          hp: isVis('#hud-hp-text'),
+          shield: isVis('#hud-shield-text'),
+          scrap: isVis('[data-testid="hud-scrap"]'),
+          crystal: isVis('[data-testid="hud-crystal"]'),
+          beaconHp: isVis('#hud-beacon-hp'),
+          minimap: isVis('#minimap-canvas'),
+          towerSlots: document.querySelectorAll('.tower-slot').length,
+          commsToast: isVis('#comms-toast'),
+        };
+      });
+
+      assert(
+        hudCheck.hp && hudCheck.shield && hudCheck.scrap && hudCheck.crystal && hudCheck.beaconHp && hudCheck.minimap,
+        'HUD displays HP, Shield, Scrap, Crystal, Beacon HP, and Minimap canvas',
+        JSON.stringify(hudCheck)
+      );
+      assert(hudCheck.towerSlots === 6, 'Build hotbar displays all 6 tower slots', `slots=${hudCheck.towerSlots}`);
+      assert(hudCheck.commsToast, 'A.R.I.A. intro comm transmission is visible on Wave 1 deploy');
+
+      // Move Echo-7 with KeyD + KeyW for ~0.8s of simulated game time, then press Space to Dash
+      const posBefore = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo().playerPos);
+      await page.keyboard.down('KeyD');
+      await page.keyboard.down('KeyW');
+      await waitForSimTime(page, 0.75, 10000);
+      await page.keyboard.press('Space');
+      await waitForFrames(page, 4); // allow broadcastSnapshot() to flush dash cooldown
+      await page.keyboard.up('KeyD');
+      await page.keyboard.up('KeyW');
+
+      const posAfter = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo().playerPos);
+      const snapAfterMove = await getSnap(page);
+      const movedDist = Math.hypot(posAfter.x - posBefore.x, posAfter.z - posBefore.z);
+
+      assert(
+        movedDist > 2.5,
+        'Echo-7 moves smoothly under WASD + Dash input',
+        `from (${posBefore.x},${posBefore.z}) to (${posAfter.x},${posAfter.z}), dist=${movedDist.toFixed(2)}m`
+      );
+      assert(
+        snapAfterMove.dashCooldownRemaining > 0,
+        'Spacebar Dash triggered cooldown',
+        `dashCd=${snapAfterMove.dashCooldownRemaining.toFixed(2)}s`
+      );
+
+      await sampleFps(page, 'Day Exploration');
+      await saveShot(page, '04-day-explore.png');
+    }
+
+    // ========================================================================
+    // TEST 4: Base-Building All 6 Towers, Selection & Upgrading
+    // ========================================================================
+    console.log('\n--- Test 4: Base-Building All 6 Towers, Selection & Upgrading ---');
+    {
+      // Dismiss intro comm & tutorial card if desired? Keep tutorial or dismiss comm so view is clean
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1200, 300);
+        window.__GAME_DEBUG__.movePlayerTo(0, 8);
+      });
+      await page.waitForTimeout(550); // let camera settle on (0, 8)
+
+      // 1) UI click build slot + canvas click placement for Pulse Turret
+      await page.locator('[data-testid="tower-slot-pulse_turret"]').click();
+      await page.waitForTimeout(120);
+      let snap = await getSnap(page);
+      assert(
+        snap.buildModeTowerId === 'pulse_turret',
+        'Clicking Pulse Turret slot activates build mode',
+        `buildMode=${snap.buildModeTowerId}`
+      );
+
+      // Click center of canvas (projects onto camera target ~(0, 8), safe distance from beacon)
+      await page.mouse.move(720, 450);
+      await page.waitForTimeout(80);
+      await page.mouse.click(720, 450);
+      await page.waitForTimeout(200);
+
+      snap = await getSnap(page);
+      assert(
+        snap.towerCount >= 1,
+        'Canvas click places Pulse Turret onto Outpost Dawn build grid',
+        `towerCount=${snap.towerCount}`
+      );
+
+      // Cancel build mode via right-click, then click exact same spot to select the built tower
+      await page.mouse.click(720, 450, { button: 'right' });
+      await page.waitForTimeout(150);
+      await page.mouse.click(720, 450);
+      await page.waitForTimeout(200);
+
+      snap = await getSnap(page);
+      const inspectorVisible = await page.locator('#tower-inspector').isVisible();
+      assert(
+        inspectorVisible && snap.selectedTower !== null && snap.selectedTower.level === 1,
+        'Clicking built tower opens Selected Tower Inspector (Lv1)',
+        snap.selectedTower ? `${snap.selectedTower.towerId} Lv.${snap.selectedTower.level}` : 'none'
+      );
+
+      // Upgrade Lv1 -> Lv2 via UI button
+      await page.locator('[data-testid="btn-upgrade-tower"]').click();
+      await page.waitForTimeout(200);
+      snap = await getSnap(page);
+      assert(
+        snap.selectedTower !== null && snap.selectedTower.level === 2,
+        'Clicking Upgrade button upgrades tower Lv1 -> Lv2',
+        snap.selectedTower ? `Lv.${snap.selectedTower.level}` : 'none'
+      );
+
+      // Place the remaining 5 distinct tower types + forward northern perimeter defenses around Outpost Dawn
+      const placementReport = await page.evaluate(() => {
+        const plan = [
+          { id: 'plasma_mortar', candidates: [[-6, -6], [-8, -6], [-6, -8], [-8, -8]] },
+          { id: 'cryo_pylon', candidates: [[0, -10], [2, -10], [-2, -10], [0, -12]] },
+          { id: 'arc_tesla', candidates: [[6, -6], [8, -6], [6, -8], [8, -8]] },
+          { id: 'alloy_wall', candidates: [[-2, -12], [2, -12], [-4, -12], [4, -12]] },
+          { id: 'solar_collector', candidates: [[-8, 4], [-10, 4], [8, 4], [10, 4]] },
+          // Forward northern outpost defenses so Wave 1 enemies enter range quickly for combat visual audit
+          { id: 'pulse_turret', candidates: [[-4, -22], [-6, -22], [-4, -20], [-6, -20]] },
+          { id: 'arc_tesla', candidates: [[4, -22], [6, -22], [4, -20], [6, -20]] },
+          { id: 'cryo_pylon', candidates: [[0, -24], [2, -24], [-2, -24], [0, -22]] },
+        ];
+        const placed = [];
+        for (const item of plan) {
+          let ok = false;
+          for (const [x, z] of item.candidates) {
+            if (window.__GAME_DEBUG__.placeTowerAt(item.id, x, z)) {
+              placed.push({ id: item.id, x, z });
+              ok = true;
+              break;
+            }
+          }
+          if (!ok) placed.push({ id: item.id, failed: true });
+        }
+        return placed;
+      });
+
+      const failedBuilds = placementReport.filter((p) => p.failed);
+      const distinctTypes = new Set(['pulse_turret', ...placementReport.filter((p) => !p.failed).map((p) => p.id)]);
+      snap = await getSnap(page);
+      assert(
+        distinctTypes.size === 6 && snap.towerCount >= 6 && failedBuilds.length === 0,
+        'All 6 distinct tower types built cleanly around Outpost Dawn',
+        `distinctTypes=${distinctTypes.size}/6, towerCount=${snap.towerCount}`
+      );
+
+      // Frame beacon & towers nicely while keeping upgraded tower inspector visible
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(0, -1));
+      await page.waitForTimeout(450);
+      await saveShot(page, '05-building-towers.png');
+    }
+
+    // ========================================================================
+    // TEST 5: Night Wave Combat, Skills (Q/E) & Enemy Kills
+    // ========================================================================
+    console.log('\n--- Test 5: Night Wave Combat, Skills (Q/E) & Enemy Kills ---');
+    {
+      // Cancel tower selection and position Echo-7 at the forward northern defense line (off Beacon sightline)
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -22));
+      await waitForFrames(page, 3);
+
+      const snapBeforeLaunch = await getSnap(page);
+      const scrapBefore = snapBeforeLaunch.scrap;
+
+      // Click Early Launch button
+      await page.locator('[data-testid="btn-launch-wave"]').click();
+      await waitForFrames(page, 3);
+
+      const snapNight = await getSnap(page);
+      assert(
+        snapNight.phase === 'night',
+        'Early Launch button transitions Day -> Night wave',
+        `phase=${snapNight.phase}, wave=${snapNight.waveNumber}`
+      );
+      assert(
+        snapNight.scrap > scrapBefore,
+        'Early Launch awards bonus Scrap immediately',
+        `scrap ${scrapBefore} -> ${snapNight.scrap} (+${snapNight.scrap - scrapBefore})`
+      );
+
+      // Ensure Auto-Aim is ON (Note: autoAimEnabled defaults to true in GameEngine!)
+      if (!snapNight.autoAimEnabled) {
+        await page.keyboard.press('Tab');
+        await waitForFrames(page, 2);
+      }
+
+      // Let enemies spawn and march toward the northern defense perimeter (enemies spawn at r~78m)
+      // Wait for ~6.5s of simulated game time while Echo-7 and forward towers engage
+      await page.mouse.move(720, 260);
+      await page.mouse.down();
+      let combatSnap = await getSnap(page);
+      const combatWallStart = Date.now();
+      let triggeredSkills = false;
+      let capturedCombatShot = false;
+
+      while (Date.now() - combatWallStart < 38000) {
+        await waitForFrames(page, 4);
+        combatSnap = await getSnap(page);
+        if (combatSnap.screen === 'draft') {
+          // If kills already leveled us up, stop here so Test 6 handles draft!
+          break;
+        }
+        // Once enemies enter combat range (damage dealt > 0) or after 4.5s sim time, fire Q & E!
+        if (!triggeredSkills && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0 || combatSnap.stats.elapsedSeconds - snapNight.stats.elapsedSeconds >= 5.0)) {
+          await page.mouse.up();
+          await page.keyboard.press('KeyE');
+          await waitForFrames(page, 2);
+          const snapAfterE = await getSnap(page);
+          assert(
+            snapAfterE.overclockCooldownRemaining > 0,
+            'Overclock Pulse (KeyE) activated and triggered cooldown',
+            `cd=${snapAfterE.overclockCooldownRemaining.toFixed(1)}s`
+          );
+
+          await page.keyboard.press('KeyQ');
+          await waitForFrames(page, 2);
+          const snapOrbitalAim = await getSnap(page);
+          assert(snapOrbitalAim.orbitalAiming === true, 'Orbital Strike (KeyQ) enters targeting mode');
+          await page.mouse.click(700, 290);
+          await waitForFrames(page, 3);
+          const snapAfterQ = await getSnap(page);
+          assert(
+            snapAfterQ.orbitalCooldownRemaining > 0,
+            'Orbital Strike canvas click fired strike and triggered cooldown',
+            `cd=${snapAfterQ.orbitalCooldownRemaining.toFixed(1)}s`
+          );
+
+          triggeredSkills = true;
+          await page.mouse.move(720, 260);
+          await page.mouse.down();
+        }
+
+        if (triggeredSkills && !capturedCombatShot && (combatSnap.stats.enemiesKilled >= 1 || combatSnap.stats.damageDealtTowers > 0)) {
+          await waitForFrames(page, 3);
+          await saveShot(page, '06-night-combat.png');
+          capturedCombatShot = true;
+        }
+
+        if (triggeredSkills && combatSnap.stats.enemiesKilled >= 2 && combatSnap.stats.damageDealtTowers > 0) {
+          break;
+        }
+      }
+      await page.mouse.up();
+
+      if (!capturedCombatShot) {
+        await saveShot(page, '06-night-combat.png');
+      }
+
+      const entityCounts = await page.evaluate(() => window.__GAME_DEBUG__.getEntityCounts());
+      assert(
+        combatSnap.stats.enemiesKilled > 0 && combatSnap.stats.damageDealtTowers > 0,
+        'Towers & Echo-7 actively engage and kill Night Wave enemies',
+        `kills=${combatSnap.stats.enemiesKilled}, dmgPlayer=${Math.round(combatSnap.stats.damageDealtPlayer)}, dmgTowers=${Math.round(combatSnap.stats.damageDealtTowers)}, activeEnemies=${entityCounts.enemies}`
+      );
+      await sampleFps(page, 'Night Wave Combat');
+    }
+
+    // ========================================================================
+    // TEST 6: Roguelike 3-Card Draft, Reroll & Synergy Progression
+    // ========================================================================
+    console.log('\n--- Test 6: Roguelike 3-Card Draft, Reroll & Synergy Progression ---');
+    {
+      // Ensure we are on 'playing' (if XP from kills already triggered draft, use it; else grant XP)
+      let snap = await getSnap(page);
+      if (snap.screen !== 'draft') {
+        await page.evaluate(() => window.__GAME_DEBUG__.grantXp(150));
+        await page.waitForFunction(
+          () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'draft',
+          { timeout: 6000 }
+        );
+      }
+      await page.waitForTimeout(250);
+
+      snap = await getSnap(page);
+      assert(snap.screen === 'draft' && snap.draft !== null, 'Granting XP triggers Roguelike Level-Up Draft modal');
+
+      const draftInfo = await page.evaluate(() => {
+        const cards = [0, 1, 2].map((i) => document.querySelector(`[data-testid="draft-card-${i}"]`));
+        return cards.map((c) => {
+          if (!c) return null;
+          return {
+            name: c.querySelector('.draft-card-name')?.textContent?.trim() ?? '',
+            rarity: c.querySelector('.draft-rarity-badge')?.textContent?.trim() ?? '',
+            synergy: c.querySelector('.draft-syn-name')?.textContent?.trim() ?? '',
+          };
+        });
+      });
+
+      const validCards = draftInfo.filter((c) => c && c.name && c.rarity && c.synergy);
+      const uniqueNames = new Set(validCards.map((c) => c.name));
+      assert(
+        validCards.length === 3 && uniqueNames.size === 3,
+        '3 distinct Roguelike upgrade cards render with rarity badges & synergy tags',
+        validCards.map((c) => `${c.name}[${c.rarity}|${c.synergy}]`).join(', ')
+      );
+
+      await saveShot(page, '07-roguelike-draft.png');
+
+      // Test Reroll
+      const rerollsBefore = snap.draft.rerollsRemaining;
+      await page.locator('[data-testid="btn-reroll"]').click();
+      await page.waitForTimeout(200);
+      const snapAfterReroll = await getSnap(page);
+      assert(
+        snapAfterReroll.draft !== null && snapAfterReroll.draft.rerollsRemaining === rerollsBefore - 1,
+        'Reroll button decrements reroll count and refreshes draft choices',
+        `rerolls ${rerollsBefore} -> ${snapAfterReroll.draft?.rerollsRemaining}`
+      );
+
+      // Select Draft Card 0
+      await page.locator('[data-testid="draft-card-0"]').click();
+      await page.waitForTimeout(250);
+      const snapAfterPick = await getSnap(page);
+      assert(
+        snapAfterPick.screen === 'playing' && snapAfterPick.ownedUpgrades.length >= 1,
+        'Selecting Draft Card 0 resumes gameplay and adds upgrade to build',
+        `screen=${snapAfterPick.screen}, owned=${snapAfterPick.ownedUpgrades.map((u) => u.id).join(',')}`
+      );
+    }
+
+    // ========================================================================
+    // TEST 7: Boss Wave Encounter (Rift Behemoth)
+    // ========================================================================
+    console.log('\n--- Test 7: Boss Wave Encounter (Rift Behemoth) ---');
+    {
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(7, -19);
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+      });
+      await waitForSimTime(page, 1.2, 8000);
+
+      const bossSnap = await getSnap(page);
+      const bossBarVisible = await page.locator('#hud-boss-wrap').isVisible();
+      assert(
+        bossBarVisible && bossSnap.activeBoss !== null && bossSnap.activeBoss.enemyId === 'rift_behemoth',
+        'Rift Behemoth Boss spawns with live Boss Health Bar visible',
+        bossSnap.activeBoss
+          ? `${bossSnap.activeBoss.name} HP=${Math.round(bossSnap.activeBoss.hp)}/${Math.round(bossSnap.activeBoss.maxHp)}`
+          : 'null'
+      );
+
+      await sampleFps(page, 'Boss Fight');
+      await saveShot(page, '08-boss-fight.png');
+
+      // Defeat boss & wave enemies via debug hook so Boss Chrono Shards (>= 30) are legitimately awarded for Hangar purchase test
+      await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
+      await page.waitForTimeout(400);
+
+      // If XP pickup from boss kill opens a draft modal, pick card 0 to return to playing
+      let postBossSnap = await getSnap(page);
+      if (postBossSnap.screen === 'draft') {
+        await page.locator('[data-testid="draft-card-0"]').click();
+        await page.waitForTimeout(200);
+        postBossSnap = await getSnap(page);
+      }
+      assert(
+        postBossSnap.stats.bossesKilled >= 1 && postBossSnap.stats.chronoShardsEarned >= 30,
+        'Defeating Rift Behemoth awards Boss kill credit & Chrono Shards',
+        `bossesKilled=${postBossSnap.stats.bossesKilled}, chronoEarned=${postBossSnap.stats.chronoShardsEarned}`
+      );
+    }
+
+    // ========================================================================
+    // TEST 8: Pause Modal, Defeat Summary & Meta-Progression Persistence
+    // ========================================================================
+    console.log('\n--- Test 8: Pause Modal, Defeat Summary & Meta-Progression Persistence ---');
+    {
+      // Ensure clean playing state before pressing Escape to Pause
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+      let snap = await getSnap(page);
+      if (snap.screen !== 'paused') {
+        // First Escape may have cancelled selection/mode; press again
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(250);
+        snap = await getSnap(page);
+      }
+
+      const pauseVisible = await page.locator('#modal-pause').isVisible();
+      const buildSummaryHasUpgrade = (await page.locator('#pause-build-host .upgrade-chip').count()) >= 1;
+      assert(
+        snap.screen === 'paused' && pauseVisible && buildSummaryHasUpgrade,
+        'Pause modal opens via Escape and displays Build Summary with owned upgrades'
+      );
+      await saveShot(page, '09-pause.png');
+
+      // Resume
+      await page.locator('[data-testid="btn-resume"]').click();
+      await page.waitForTimeout(200);
+      snap = await getSnap(page);
+      assert(snap.screen === 'playing', 'Resume button returns cleanly to gameplay');
+
+      // Damage Beacon to 0 -> Defeat
+      await page.evaluate(() => window.__GAME_DEBUG__.damageBeacon(99999));
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'defeat',
+        { timeout: 6000 }
+      );
+      await page.waitForTimeout(300);
+
+      const defeatSnap = await getSnap(page);
+      const summaryVisible = await page.locator('#modal-summary').isVisible();
+      const persistedStorage = await page.evaluate(() => {
+        const keys = Object.keys(localStorage);
+        for (const k of keys) {
+          try {
+            const parsed = JSON.parse(localStorage.getItem(k) || 'null');
+            if (parsed && typeof parsed.chronoShards === 'number') {
+              return { key: k, chronoShards: parsed.chronoShards, runsPlayed: parsed.runsPlayed };
+            }
+          } catch {
+            // ignore non-JSON
+          }
+        }
+        return null;
+      });
+
+      assert(
+        defeatSnap.screen === 'defeat' && summaryVisible,
+        'Destroying Beacon transitions to Defeat Run Summary modal'
+      );
+      assert(
+        defeatSnap.stats.chronoShardsEarned > 0 && persistedStorage !== null && persistedStorage.chronoShards > 0,
+        'Chrono Shards earned > 0 and persisted to localStorage',
+        `earned=${defeatSnap.stats.chronoShardsEarned}, saved=${JSON.stringify(persistedStorage)}`
+      );
+      await saveShot(page, '10-defeat-summary.png');
+
+      // Click Goto Hangar -> verify Hangar opens
+      await page.locator('[data-testid="btn-goto-hangar"]').click();
+      await page.waitForSelector('[data-testid="hangar-chrono-count"]', { state: 'visible' });
+      const shardsBeforeReload = (await getSnap(page)).profile.chronoShards;
+      assert(shardsBeforeReload > 0, 'Goto Hangar opens Meta Hangar with earned Chrono Shards', `shards=${shardsBeforeReload}`);
+
+      // Reload page to verify true persistence across reloads
+      await page.reload({ waitUntil: 'networkidle' });
+      await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), { timeout: 15000 });
+      await page.waitForTimeout(400);
+
+      await page.locator('[data-testid="btn-hangar"]').click();
+      await page.waitForSelector('[data-testid="meta-upgrade-meta_hull_plating"]', { state: 'visible' });
+      const shardsAfterReload = (await getSnap(page)).profile.chronoShards;
+      assert(
+        shardsAfterReload === shardsBeforeReload,
+        'Chrono Shards persist identically across full page.reload()',
+        `before=${shardsBeforeReload}, after=${shardsAfterReload}`
+      );
+
+      // Purchase meta_hull_plating (Lv1 cost = 30)
+      await page.locator('[data-testid="meta-upgrade-meta_hull_plating"]').click();
+      await page.waitForTimeout(250);
+      const snapAfterBuy = await getSnap(page);
+      assert(
+        (snapAfterBuy.profile.metaLevels.meta_hull_plating ?? 0) === 1 &&
+          snapAfterBuy.profile.chronoShards === shardsAfterReload - 30,
+        'Purchasing meta_hull_plating succeeds and deducts 30 Chrono Shards',
+        `lv=${snapAfterBuy.profile.metaLevels.meta_hull_plating}, shards=${snapAfterBuy.profile.chronoShards}`
+      );
+
+      await page.locator('[data-testid="btn-close-modal"]').click();
+      await page.waitForTimeout(200);
+    }
+
+    // ========================================================================
+    // TEST 9: 1280x720 Compact Viewport Layout Audit & Clean Restart
+    // ========================================================================
+    console.log('\n--- Test 9: 1280x720 Compact Viewport Layout Audit ---');
+    {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.waitForTimeout(350);
+
+      await page.locator('[data-testid="difficulty-normal"]').click();
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await page.waitForTimeout(550);
+
+      // Verify clean restart state (Wave 1, Day, 0 towers, boosted beacon HP from meta_hull_plating!)
+      const freshSnap = await getSnap(page);
+      assert(
+        freshSnap.waveNumber === 1 && freshSnap.towerCount === 0 && freshSnap.beaconMaxHp >= 1100,
+        'Fresh restart has clean Wave 1 state and applies purchased meta_hull_plating (+100 Beacon HP)',
+        `wave=${freshSnap.waveNumber}, towers=${freshSnap.towerCount}, beaconMaxHp=${freshSnap.beaconMaxHp}`
+      );
+
+      // Check viewport bounds & pairwise non-overlap for all visible HUD panels at 1280x720
+      const layoutAudit = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const panelDefs = [
+          { name: 'survivor-panel', sel: '.survivor-panel' },
+          { name: 'comms-toast', sel: '#comms-toast' },
+          { name: 'wave-panel', sel: '.wave-panel' },
+          { name: 'resource-panel', sel: '.resource-panel' },
+          { name: 'minimap-panel', sel: '.minimap-panel' },
+          { name: 'skill-bar', sel: '.skill-bar' },
+          { name: 'build-hotbar', sel: '.build-hotbar' },
+          { name: 'tutorial-card', sel: '#tutorial-card' },
+        ];
+
+        const boxes = [];
+        const overflows = [];
+
+        for (const def of panelDefs) {
+          const el = document.querySelector(def.sel);
+          if (!el) continue;
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || el.classList.contains('hidden')) {
+            continue;
+          }
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+
+          const box = {
+            name: def.name,
+            left: Math.round(r.left),
+            top: Math.round(r.top),
+            right: Math.round(r.right),
+            bottom: Math.round(r.bottom),
+            width: Math.round(r.width),
+            height: Math.round(r.height),
+          };
+          boxes.push(box);
+
+          if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) {
+            overflows.push(box);
+          }
+        }
+
+        const overlaps = [];
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i];
+            const b = boxes[j];
+            const xOverlap = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (xOverlap > 2 && yOverlap > 2) {
+              overlaps.push({
+                a: a.name,
+                b: b.name,
+                overlapPx: `${xOverlap}x${yOverlap}`,
+                rectA: `${a.left},${a.top}-${a.right},${a.bottom}`,
+                rectB: `${b.left},${b.top}-${b.right},${b.bottom}`,
+              });
+            }
+          }
+        }
+
+        return {
+          vw,
+          vh,
+          scrollWidth: document.documentElement.scrollWidth,
+          scrollHeight: document.documentElement.scrollHeight,
+          boxes,
+          overflows,
+          overlaps,
+        };
+      });
+
+      assert(
+        layoutAudit.scrollWidth <= 1280 && layoutAudit.scrollHeight <= 720,
+        '1280x720 viewport has zero horizontal or vertical page overflow',
+        `scroll=${layoutAudit.scrollWidth}x${layoutAudit.scrollHeight}`
+      );
+      assert(
+        layoutAudit.overflows.length === 0,
+        'All visible HUD panels fit strictly inside 1280x720 bounds',
+        layoutAudit.overflows.length === 0
+          ? `${layoutAudit.boxes.length} panels checked`
+          : JSON.stringify(layoutAudit.overflows)
+      );
+      assert(
+        layoutAudit.overlaps.length === 0,
+        'Zero HUD panel overlaps at 1280x720',
+        layoutAudit.overlaps.length === 0
+          ? `0 overlaps across ${layoutAudit.boxes.length} panels`
+          : JSON.stringify(layoutAudit.overlaps)
+      );
+
+      await sampleFps(page, '1280x720 Compact HUD');
+      await saveShot(page, '11-hud-1280x720.png');
+    }
+
+    // ========================================================================
+    // FINAL RUNTIME ERROR CHECK
+    // ========================================================================
+    console.log('\n--- Runtime Health & Zero-Error Verification ---');
+    assert(consoleErrors.length === 0, 'Zero console.error messages', `count=${consoleErrors.length}`);
+    assert(pageErrors.length === 0, 'Zero uncaught pageerror exceptions', `count=${pageErrors.length}`);
+    assert(failedRequests.length === 0, 'Zero failed asset/network requests', `count=${failedRequests.length}`);
+  } finally {
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+    cleanup();
+  }
+
+  // Summary Report
+  const passed = results.filter((r) => r.status === 'PASS').length;
+  const failed = results.filter((r) => r.status === 'FAIL').length;
+
+  console.log('\n======================================================================');
+  console.log(`QA SUMMARY: ${passed} PASSED, ${failed} FAILED (Total: ${results.length})`);
+  console.log(`Console Errors: ${consoleErrors.length} | Page Errors: ${pageErrors.length} | Failed Requests: ${failedRequests.length}`);
+  console.log(
+    `Measured FPS (SwiftShader Software WebGL): ${fpsSamples
+      .map((s) => `${s.label}=${s.fps}`)
+      .join(' | ')}`
+  );
+  console.log(`Generated Screenshots (${generatedScreenshots.length}):`);
+  for (const shot of generatedScreenshots) {
+    console.log(`  - ${path.relative(ROOT_DIR, shot)}`);
+  }
+  console.log('======================================================================\n');
+
+  if (failed > 0 || consoleErrors.length > 0 || pageErrors.length > 0) {
+    process.exit(1);
+  }
+}
+
+main().catch((err) => {
+  console.error('\n[FATAL QA SUITE ERROR]', err);
+  process.exit(1);
+});

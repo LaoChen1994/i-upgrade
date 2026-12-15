@@ -1,0 +1,1735 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// Launch-Grade Tactical Sci-Fi UI Controller (Zero-Thrash Smart Diffing)
+// ============================================================================
+
+import {
+  BIOMES,
+  DIFFICULTY_LIST,
+  SYNERGY_BONUSES,
+  TOWERS,
+  TOWER_LIST,
+  UPGRADES,
+  type DifficultyId,
+  type MetaUpgradeId,
+  type TowerConfig,
+  type TowerId,
+} from '../data';
+import type { IGameController } from '../game/GameController';
+import type {
+  GameScreen,
+  GameStateSnapshot,
+  GraphicsQuality,
+  SelectedTowerSnapshot,
+} from '../game/types';
+import { MinimapRenderer } from './MinimapRenderer';
+import {
+  BIOME_HAZARD_TEXT,
+  DIRECTION_LABELS,
+  TOWER_ICONS,
+  TOWER_ROLE_LABELS,
+  UI_ICONS,
+  escapeHtml,
+  formatNum,
+} from './icons';
+import {
+  type CodexTab,
+  getSynergyTooltip,
+  renderBuildSummaryHtml,
+  renderCodexModalContent,
+  renderDraftCardsHtml,
+  renderHangarModalContent,
+  renderSettingsControls,
+  renderSummaryModalContent,
+  renderTitleSettingsModalContent,
+} from './modals';
+
+type TitleDrawer = 'hangar' | 'codex' | 'settings' | null;
+
+interface TowerSlotRefs {
+  button: HTMLButtonElement;
+  scrapVal: HTMLElement;
+  crystalWrap: HTMLElement;
+  crystalVal: HTMLElement;
+  discountBadge: HTMLElement;
+}
+
+export class UIController {
+  private readonly root: HTMLElement;
+  private readonly controller: IGameController;
+  private unsubscribe: (() => void) | null = null;
+  private minimap: MinimapRenderer | null = null;
+
+  private selectedDifficulty: DifficultyId = 'normal';
+  private titleDrawer: TitleDrawer = null;
+  private codexTab: CodexTab = 'logs';
+  private hoveredTowerId: TowerId | null = null;
+  private lastSnapshot: GameStateSnapshot | null = null;
+
+  // Smart diffing keys to prevent DOM thrashing
+  private lastScreen: GameScreen | null = null;
+  private lastTitleDrawerKey = '';
+  private lastSynergyKey = '';
+  private lastDraftKey = '';
+  private lastPauseBuildKey = '';
+  private lastPauseSettingsKey = '';
+  private lastSummaryKey = '';
+  private lastTransmissionId = '';
+  private lastLogToastId = '';
+  private lastBannerKey = '';
+  private lastInspectorMetaKey = '';
+  private lastSpawnDirKey = '';
+  private isDraggingSlider = false;
+
+  // Floating text pool keyed by event id
+  private readonly floatingNodes = new Map<number, HTMLDivElement>();
+
+  // Cached DOM references
+  private screenTitle!: HTMLElement;
+  private screenHud!: HTMLElement;
+  private titleDrawerBackdrop!: HTMLElement;
+  private titleDrawerPanel!: HTMLElement;
+  private modalDraft!: HTMLElement;
+  private modalPause!: HTMLElement;
+  private modalSummary!: HTMLElement;
+  private summaryPanel!: HTMLElement;
+
+  // Title refs
+  private titleChronoVal!: HTMLElement;
+  private titleRecordVal!: HTMLElement;
+  private difficultyButtons = new Map<DifficultyId, HTMLButtonElement>();
+
+  // HUD Top-Left refs
+  private playerHpBar!: HTMLElement;
+  private playerHpText!: HTMLElement;
+  private playerHpRow!: HTMLElement;
+  private playerShieldBar!: HTMLElement;
+  private playerShieldText!: HTMLElement;
+  private playerLevelBadge!: HTMLElement;
+  private playerXpBar!: HTMLElement;
+  private playerXpText!: HTMLElement;
+  private phoenixBadge!: HTMLElement;
+  private biomeBadge!: HTMLElement;
+  private biomeNameEl!: HTMLElement;
+  private biomeHazardEl!: HTMLElement;
+  private hudSynergiesEl!: HTMLElement;
+
+  // HUD Top-Center refs
+  private waveNumberEl!: HTMLElement;
+  private waveTitleEl!: HTMLElement;
+  private phaseTagEl!: HTMLElement;
+  private waveProgressBar!: HTMLElement;
+  private waveStatusText!: HTMLElement;
+  private spawnDirEl!: HTMLElement;
+  private launchWaveBtn!: HTMLButtonElement;
+  private launchWaveBonusEl!: HTMLElement;
+  private bossBarWrap!: HTMLElement;
+  private bossNameEl!: HTMLElement;
+  private bossCallsignEl!: HTMLElement;
+  private bossSkillEl!: HTMLElement;
+  private bossHpBar!: HTMLElement;
+  private bossHpText!: HTMLElement;
+
+  // HUD Top-Right refs
+  private resScrapEl!: HTMLElement;
+  private resCrystalEl!: HTMLElement;
+  private resScoreEl!: HTMLElement;
+  private fpsBadgeEl!: HTMLElement;
+  private beaconCardEl!: HTMLElement;
+  private beaconHpBar!: HTMLElement;
+  private beaconHpText!: HTMLElement;
+  private repairBeaconBtn!: HTMLButtonElement;
+  private repairBeaconCostEl!: HTMLElement;
+  private muteBtn!: HTMLButtonElement;
+
+  // HUD Bottom-Center refs
+  private modeBannerEl!: HTMLElement;
+  private towerTooltipEl!: HTMLElement;
+  private skillDashFill!: HTMLElement;
+  private skillDashCd!: HTMLElement;
+  private skillOrbitalBtn!: HTMLButtonElement;
+  private skillOrbitalFill!: HTMLElement;
+  private skillOrbitalCd!: HTMLElement;
+  private skillOverclockBtn!: HTMLButtonElement;
+  private skillOverclockFill!: HTMLElement;
+  private skillOverclockCd!: HTMLElement;
+  private skillAutoAimBtn!: HTMLButtonElement;
+  private skillAutoAimState!: HTMLElement;
+  private towerSlots = new Map<TowerId, TowerSlotRefs>();
+
+  // HUD Bottom-Right refs
+  private inspectorEl!: HTMLElement;
+  private inspTitleEl!: HTMLElement;
+  private inspCallsignEl!: HTMLElement;
+  private inspPipsEl!: HTMLElement;
+  private inspOverclockBadge!: HTMLElement;
+  private inspHpBar!: HTMLElement;
+  private inspHpText!: HTMLElement;
+  private inspKillsEl!: HTMLElement;
+  private inspDamageEl!: HTMLElement;
+  private inspNextNoteEl!: HTMLElement;
+  private inspUpgradeBtn!: HTMLButtonElement;
+  private inspRepairBtn!: HTMLButtonElement;
+  private inspSellBtn!: HTMLButtonElement;
+  private tutorialCardEl!: HTMLElement;
+
+  // Overlays & Toasts refs
+  private commsToastEl!: HTMLElement;
+  private commsAvatarEl!: HTMLElement;
+  private commsSpeakerEl!: HTMLElement;
+  private commsSubEl!: HTMLElement;
+  private commsTextEl!: HTMLElement;
+  private logToastEl!: HTMLElement;
+  private logToastCodeEl!: HTMLElement;
+  private logToastTitleEl!: HTMLElement;
+  private logToastRewardsEl!: HTMLElement;
+  private centerBannerEl!: HTMLElement;
+  private centerBannerTitleEl!: HTMLElement;
+  private centerBannerSubEl!: HTMLElement;
+  private floatingLayerEl!: HTMLElement;
+
+  // Draft refs
+  private draftKickerEl!: HTMLElement;
+  private draftTitleEl!: HTMLElement;
+  private draftSubEl!: HTMLElement;
+  private draftCardsEl!: HTMLElement;
+  private rerollBtn!: HTMLButtonElement;
+  private rerollCountEl!: HTMLElement;
+
+  // Pause refs
+  private pauseSettingsHost!: HTMLElement;
+  private pauseBuildHost!: HTMLElement;
+
+  // Event listeners for clean teardown
+  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
+  private readonly onRootClickBound: (e: MouseEvent) => void;
+  private readonly onRootInputBound: (e: Event) => void;
+  private readonly onRootPointerDownBound: (e: PointerEvent) => void;
+  private readonly onRootPointerUpBound: () => void;
+
+  constructor(root: HTMLElement, controller: IGameController) {
+    this.root = root;
+    this.controller = controller;
+
+    this.onKeyDownBound = (e) => this.handleKeyDown(e);
+    this.onRootClickBound = (e) => this.handleRootClick(e);
+    this.onRootInputBound = (e) => this.handleRootInput(e);
+    this.onRootPointerDownBound = (e) => this.handleRootPointerDown(e);
+    this.onRootPointerUpBound = () => {
+      this.isDraggingSlider = false;
+    };
+
+    this.mount();
+    this.bindEvents();
+
+    const initial = this.controller.getSnapshot();
+    this.selectedDifficulty = initial.difficulty;
+    this.render(initial);
+
+    this.unsubscribe = this.controller.subscribe((snapshot) => {
+      this.render(snapshot);
+    });
+  }
+
+  public dispose(): void {
+    if (this.unsubscribe) {
+      this.unsubscribe();
+      this.unsubscribe = null;
+    }
+    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('pointerup', this.onRootPointerUpBound);
+    this.root.removeEventListener('click', this.onRootClickBound);
+    this.root.removeEventListener('input', this.onRootInputBound);
+    this.root.removeEventListener('pointerdown', this.onRootPointerDownBound);
+    this.floatingNodes.clear();
+    this.root.innerHTML = '';
+  }
+
+  // --------------------------------------------------------------------------
+  // Initial DOM Mount (Created Once, Mutated In-Place)
+  // --------------------------------------------------------------------------
+
+  private mount(): void {
+    this.root.innerHTML = `
+      <!-- 1. LIVE-3D TITLE OVERLAY -->
+      <section class="screen-title" id="screen-title" aria-label="主菜单">
+        <div class="title-vignette"></div>
+        <div class="title-shell">
+          <header class="title-hero">
+            <div class="title-kicker mono">OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</div>
+            <h1 class="title-logo">最后信标：地球余烬</h1>
+            <div class="title-subtitle mono">LAST BEACON: ASHES OF TERRA</div>
+            <p class="title-tagline">白昼深入焦土搜寻遗物与晶核，黑夜依托钢铁防线迎战虚空虫潮——守住人类最后的曙光。</p>
+          </header>
+
+          <div class="title-difficulty-section">
+            <div class="section-micro-label mono">SELECT DEPLOYMENT PROTOCOL // 选择作战难度</div>
+            <div class="difficulty-grid" id="difficulty-grid">
+              ${DIFFICULTY_LIST.map((d) => {
+                const modChips = [
+                  `敌军血量 ${Math.round(d.enemyHpMult * 100)}%`,
+                  d.prepTimeOffsetSec !== 0
+                    ? `整备 ${d.prepTimeOffsetSec}s`
+                    : '标准整备',
+                  d.freeStartingDraft ? '开局三选一' : null,
+                  `时空碎片 ×${d.chronoShardMult.toFixed(1)}`,
+                ]
+                  .filter(Boolean)
+                  .map((txt) => `<span class="diff-mod mono">${txt}</span>`)
+                  .join('');
+
+                return `
+                  <button
+                    type="button"
+                    class="diff-card interactive"
+                    style="--diff-accent: ${d.accentColor}"
+                    data-action="select-difficulty"
+                    data-difficulty="${d.id}"
+                    data-testid="difficulty-${d.id}"
+                  >
+                    <div class="diff-card-head">
+                      <span class="diff-name">${escapeHtml(d.name)}</span>
+                      <span class="diff-callsign mono">${escapeHtml(d.callsign)}</span>
+                    </div>
+                    <p class="diff-desc">${escapeHtml(d.description)}</p>
+                    <div class="diff-mods">${modChips}</div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="title-actions">
+            <button type="button" class="btn btn-deploy interactive" data-action="deploy" data-testid="btn-deploy">
+              <span class="btn-deploy-main">部署至曙光前哨</span>
+              <span class="btn-deploy-sub mono">DEPLOY TO OUTPOST DAWN</span>
+            </button>
+
+            <div class="title-secondary-row">
+              <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="hangar" data-testid="btn-hangar">
+                <span class="inline-icon text-amber">${UI_ICONS.wrench}</span>
+                <span>时空机库</span>
+                <span class="btn-badge mono" id="title-chrono-val">0</span>
+              </button>
+              <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="codex" data-testid="btn-codex">
+                <span class="inline-icon text-cyan">${UI_ICONS.codex}</span>
+                <span>废土档案馆</span>
+              </button>
+              <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="settings" data-testid="btn-settings">
+                <span class="inline-icon">${UI_ICONS.settings}</span>
+                <span>系统设置</span>
+              </button>
+            </div>
+          </div>
+
+          <footer class="title-footer mono">
+            <span id="title-record-val">最高纪录：WAVE 0 · 0 胜</span>
+            <span>WASD 移动 · 左键射击/建造 · 1-6 炮塔 · Q 轨道打击 · E 脉冲超频</span>
+          </footer>
+        </div>
+      </section>
+
+      <!-- 2. IN-GAME TACTICAL HUD -->
+      <section class="screen-hud hidden" id="screen-hud" aria-label="战术抬头显示">
+        <!-- Floating Damage & Pickup Numbers -->
+        <div class="floating-layer" id="floating-layer" aria-hidden="true"></div>
+
+        <!-- TOP-LEFT: Survivor Status + Biome + Synergies + Comms Toast -->
+        <div class="hud-top-left">
+          <div class="tac-panel survivor-panel interactive">
+            <div class="survivor-head">
+              <div class="survivor-id">
+                <span class="survivor-callsign mono">ECHO-7</span>
+                <span class="survivor-name">回声七号</span>
+              </div>
+              <div class="survivor-badges">
+                <span class="phoenix-badge hidden" id="hud-phoenix" title="涅槃协议已就绪：致命伤时满血重生并冰冻周围敌军">
+                  ${UI_ICONS.phoenix}
+                </span>
+                <span class="level-badge mono" id="hud-level">LV.1</span>
+              </div>
+            </div>
+
+            <div class="bar-group" id="hud-hp-row">
+              <div class="bar-label-row">
+                <span class="bar-tag">生命 HP</span>
+                <span class="bar-num mono" id="hud-hp-text">120 / 120</span>
+              </div>
+              <div class="bar-track bar-hp-track">
+                <div class="bar-fill bar-hp-fill" id="hud-hp-bar"></div>
+              </div>
+            </div>
+
+            <div class="bar-group">
+              <div class="bar-label-row">
+                <span class="bar-tag">护盾 SHD</span>
+                <span class="bar-num mono" id="hud-shield-text">40 / 40</span>
+              </div>
+              <div class="bar-track bar-shield-track">
+                <div class="bar-fill bar-shield-fill" id="hud-shield-bar"></div>
+              </div>
+            </div>
+
+            <div class="bar-group xp-group">
+              <div class="bar-label-row">
+                <span class="bar-tag">神经经验 XP</span>
+                <span class="bar-num mono" id="hud-xp-text">0 / 100</span>
+              </div>
+              <div class="bar-track bar-xp-track">
+                <div class="bar-fill bar-xp-fill" id="hud-xp-bar"></div>
+              </div>
+            </div>
+
+            <div class="biome-row" id="hud-biome">
+              <span class="biome-dot"></span>
+              <span class="biome-name" id="hud-biome-name">灰烬平原</span>
+              <span class="biome-hazard mono" id="hud-biome-hazard">危级 I</span>
+            </div>
+          </div>
+
+          <div class="hud-synergies" id="hud-synergies"></div>
+
+          <!-- A.R.I.A. Comms Toast (Flow-stacked below synergies so it never overlaps) -->
+          <aside class="comms-toast hidden interactive" id="comms-toast" data-action="dismiss-transmission" data-testid="btn-dismiss-transmission" aria-live="polite">
+            <div class="comms-avatar mono" id="comms-avatar">A.R.I.A.</div>
+            <div class="comms-body">
+              <div class="comms-head">
+                <span class="comms-speaker" id="comms-speaker">A.R.I.A.</span>
+                <span class="comms-sub" id="comms-sub">曙光前哨战术人工智能</span>
+                <span class="comms-dismiss mono">点击关闭</span>
+              </div>
+              <p class="comms-text" id="comms-text"></p>
+            </div>
+          </aside>
+        </div>
+
+        <!-- TOP-CENTER: Wave / Phase + Boss Health Bar -->
+        <div class="hud-top-center">
+          <div class="tac-panel wave-panel interactive">
+            <div class="wave-top-row">
+              <span class="wave-number mono" id="hud-wave-number">WAVE 1 / 10</span>
+              <span class="wave-title" id="hud-wave-title">初临焦土</span>
+              <span class="phase-pill mono" id="hud-phase-tag">白昼整备</span>
+            </div>
+
+            <div class="wave-progress-track">
+              <div class="wave-progress-fill" id="hud-wave-bar"></div>
+            </div>
+
+            <div class="wave-bottom-row">
+              <span class="wave-status mono" id="hud-wave-status">整备倒计时 25.0s</span>
+              <span class="spawn-dir mono" id="hud-spawn-dir">来袭：北</span>
+              <button
+                type="button"
+                class="btn-launch-wave"
+                id="btn-launch-wave"
+                data-action="launch-wave"
+                data-testid="btn-launch-wave"
+              >
+                <span>提前迎战</span>
+                <span class="mono" id="hud-launch-bonus">+25</span>
+                <kbd>G</kbd>
+              </button>
+            </div>
+          </div>
+
+          <div class="tac-panel boss-panel hidden" id="hud-boss-wrap">
+            <div class="boss-head">
+              <div class="boss-id">
+                <span class="boss-tag mono">BOSS THREAT</span>
+                <span class="boss-name" id="hud-boss-name">裂隙巨兽</span>
+                <span class="boss-callsign mono" id="hud-boss-callsign">RIFT BEHEMOTH</span>
+              </div>
+              <span class="boss-skill hidden" id="hud-boss-skill"></span>
+            </div>
+            <div class="boss-bar-track">
+              <div class="boss-bar-fill" id="hud-boss-bar"></div>
+              <span class="boss-hp-text mono" id="hud-boss-hp">0 / 0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TOP-RIGHT: Resources + Ark Beacon + Quick Controls -->
+        <div class="hud-top-right">
+          <div class="tac-panel resource-panel interactive">
+            <div class="res-top-row">
+              <div class="res-item" title="废金属：用于建造与维修防御塔">
+                <span class="inline-icon text-amber">${UI_ICONS.scrap}</span>
+                <span class="res-label">废料</span>
+                <span class="res-val mono text-amber" id="hud-scrap" data-testid="hud-scrap">160</span>
+              </div>
+              <div class="res-item" title="以太晶核：用于建造高阶炮塔与升级">
+                <span class="inline-icon text-cyan">${UI_ICONS.crystal}</span>
+                <span class="res-label">晶核</span>
+                <span class="res-val mono text-cyan" id="hud-crystal" data-testid="hud-crystal">25</span>
+              </div>
+              <div class="res-item score-item" title="本局战绩积分">
+                <span class="res-label">积分</span>
+                <span class="res-val mono" id="hud-score">0</span>
+              </div>
+              <div class="quick-actions">
+                <span class="fps-badge mono" id="hud-fps">60 FPS</span>
+                <button type="button" class="hud-icon-btn" id="btn-mute" data-action="toggle-mute" data-testid="btn-mute" title="静音切换" aria-label="静音切换">
+                  ${UI_ICONS.soundOn}
+                </button>
+                <button type="button" class="hud-icon-btn" id="btn-pause" data-action="toggle-pause" data-testid="btn-pause" title="暂停 / 设置 (ESC)" aria-label="暂停游戏">
+                  ${UI_ICONS.pause}
+                </button>
+              </div>
+            </div>
+
+            <div class="beacon-row" id="hud-beacon-card">
+              <div class="beacon-head">
+                <div class="beacon-label">
+                  <span class="inline-icon text-cyan">${UI_ICONS.beacon}</span>
+                  <span>方舟信标</span>
+                  <span class="mono beacon-hp-num" id="hud-beacon-hp">1000 / 1000</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn-beacon-repair"
+                  id="btn-repair-beacon"
+                  data-action="repair-beacon"
+                  data-testid="btn-repair-beacon"
+                  title="消耗废料立即修复方舟信标耐久"
+                >
+                  <span>紧急修复</span>
+                  <span class="mono" id="hud-beacon-repair-cost">-20</span>
+                </button>
+              </div>
+              <div class="bar-track bar-beacon-track">
+                <div class="bar-fill bar-beacon-fill" id="hud-beacon-bar"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Field Log Discovered Toast (Flow-stacked below resource panel) -->
+          <div class="log-toast hidden" id="log-toast" aria-live="polite">
+            <span class="log-toast-badge mono" id="log-toast-code">LOG-AF-01</span>
+            <div class="log-toast-info">
+              <div class="log-toast-title" id="log-toast-title">外勤日志已归档</div>
+              <div class="log-toast-rewards mono" id="log-toast-rewards"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- CENTER CINEMATIC WAVE / ALERT BANNER -->
+        <div class="center-banner hidden" id="center-banner" aria-live="assertive">
+          <div class="center-banner-line"></div>
+          <div class="center-banner-title" id="center-banner-title"></div>
+          <div class="center-banner-sub" id="center-banner-sub"></div>
+          <div class="center-banner-line"></div>
+        </div>
+
+        <!-- BOTTOM-LEFT: Live Minimap Radar -->
+        <div class="hud-bottom-left">
+          <div class="tac-panel minimap-panel interactive">
+            <div class="minimap-head mono">
+              <span>SECTOR RADAR</span>
+              <span class="minimap-legend">
+                <i class="dot dot-enemy" title="敌军"></i>
+                <i class="dot dot-relic" title="遗物"></i>
+                <i class="dot dot-log" title="日志"></i>
+              </span>
+            </div>
+            <canvas class="minimap-canvas" id="minimap-canvas" width="148" height="148"></canvas>
+          </div>
+        </div>
+
+        <!-- BOTTOM-CENTER: Mode Hint + Tooltip + Skill Bar + 6-Tower Build Hotbar -->
+        <div class="hud-bottom-center">
+          <div class="mode-banner hidden mono" id="hud-mode-banner"></div>
+          <div class="tower-tooltip hidden" id="hud-tower-tooltip"></div>
+
+          <div class="skill-bar interactive">
+            <div class="skill-chip passive-key" title="相位冲刺 (Space)：高速位移并获得短暂无敌">
+              <div class="skill-cd-fill" id="skill-dash-fill"></div>
+              <span class="skill-icon">${UI_ICONS.dash}</span>
+              <span class="skill-name">冲刺</span>
+              <span class="skill-cd mono" id="skill-dash-cd">READY</span>
+              <kbd>Space</kbd>
+            </div>
+
+            <button type="button" class="skill-chip" id="btn-skill-orbital" data-action="skill-orbital" data-testid="btn-skill-orbital" title="轨道打击 (Q)：点击战场目标召唤高伤轨道轰炸">
+              <div class="skill-cd-fill" id="skill-orbital-fill"></div>
+              <span class="skill-icon text-amber">${UI_ICONS.orbital}</span>
+              <span class="skill-name">轨道打击</span>
+              <span class="skill-cd mono" id="skill-orbital-cd">READY</span>
+              <kbd>Q</kbd>
+            </button>
+
+            <button type="button" class="skill-chip" id="btn-skill-overclock" data-action="skill-overclock" data-testid="btn-skill-overclock" title="脉冲超频 (E)：修复周边建筑与信标并大幅提升炮塔射速">
+              <div class="skill-cd-fill" id="skill-overclock-fill"></div>
+              <span class="skill-icon text-emerald">${UI_ICONS.overclock}</span>
+              <span class="skill-name">脉冲超频</span>
+              <span class="skill-cd mono" id="skill-overclock-cd">READY</span>
+              <kbd>E</kbd>
+            </button>
+
+            <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="btn-skill-autoaim" title="自动索敌开关 (Tab)">
+              <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
+              <span class="skill-name">自动瞄准</span>
+              <span class="skill-cd mono" id="skill-autoaim-state">OFF</span>
+              <kbd>Tab</kbd>
+            </button>
+          </div>
+
+          <div class="tac-panel build-hotbar interactive" id="build-hotbar">
+            ${TOWER_LIST.map((t) => {
+              const lv1 = t.levels[0];
+              return `
+                <button
+                  type="button"
+                  class="tower-slot"
+                  style="--tower-accent: ${t.accentColor}"
+                  data-action="select-tower"
+                  data-tower-id="${t.id}"
+                  data-testid="tower-slot-${t.id}"
+                >
+                  <span class="slot-hotkey mono">${t.hotkey}</span>
+                  <span class="slot-discount hidden mono" data-role="discount"></span>
+                  <span class="slot-icon">${TOWER_ICONS[t.id]}</span>
+                  <span class="slot-name">${escapeHtml(t.name.replace('能量壁垒', '壁垒').replace('聚能阵列塔', '聚能阵列'))}</span>
+                  <span class="slot-costs mono">
+                    <span class="cost-scrap" data-role="scrap">${lv1.scrapCost}</span>
+                    <span class="cost-crystal ${lv1.crystalCost <= 0 ? 'hidden' : ''}" data-role="crystal-wrap">
+                      /<em data-role="crystal">${lv1.crystalCost}</em>
+                    </span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- BOTTOM-RIGHT: Selected Tower Inspector & Wave-1 Onboarding Card -->
+        <div class="hud-bottom-right">
+          <div class="tac-panel inspector-panel hidden interactive" id="tower-inspector">
+            <div class="insp-head">
+              <div>
+                <div class="insp-title-row">
+                  <span class="insp-title" id="insp-title">脉冲哨戒炮</span>
+                  <span class="insp-overclock hidden mono" id="insp-overclock">超频中</span>
+                </div>
+                <div class="insp-meta-row">
+                  <span class="insp-callsign mono" id="insp-callsign">SENTINEL-I</span>
+                  <span class="insp-pips" id="insp-pips"></span>
+                </div>
+              </div>
+              <button type="button" class="icon-close-btn sm" data-action="close-inspector" data-testid="btn-close-inspector" aria-label="关闭面板">✕</button>
+            </div>
+
+            <div class="insp-hp">
+              <div class="bar-label-row">
+                <span class="bar-tag">结构耐久</span>
+                <span class="bar-num mono" id="insp-hp-text">180 / 180</span>
+              </div>
+              <div class="bar-track bar-hp-track">
+                <div class="bar-fill bar-hp-fill" id="insp-hp-bar"></div>
+              </div>
+            </div>
+
+            <div class="insp-stats mono">
+              <span>击杀 <strong id="insp-kills">0</strong></span>
+              <span>总伤 <strong id="insp-damage">0</strong></span>
+            </div>
+
+            <div class="insp-next-note" id="insp-next-note"></div>
+
+            <div class="insp-actions">
+              <button type="button" class="btn btn-cyan btn-sm" id="btn-upgrade-tower" data-action="upgrade-tower" data-testid="btn-upgrade-tower">
+                升级炮塔
+              </button>
+              <button type="button" class="btn btn-emerald-outline btn-sm" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
+                维修
+              </button>
+              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
+                拆除回收
+              </button>
+            </div>
+          </div>
+
+          <div class="tac-panel tutorial-card hidden interactive" id="tutorial-card">
+            <div class="tutorial-head">
+              <span class="mono text-cyan">TACTICAL BRIEF // 快速上手</span>
+              <button type="button" class="icon-close-btn sm" data-action="dismiss-tutorial" data-testid="btn-dismiss-tutorial" aria-label="收起提示">✕</button>
+            </div>
+            <ul class="tutorial-list">
+              <li><kbd>WASD</kbd> 离开平台探索四大废土，自动磁吸废料、晶核与外勤日志</li>
+              <li><kbd>1-6</kbd> 选择炮塔蓝图并在信标高台左键部署防线，点击已建炮塔可升级</li>
+              <li><kbd>左键</kbd> 射击 · <kbd>Space</kbd> 冲刺 · <kbd>Q</kbd> 轨道炮 · <kbd>E</kbd> 脉冲超频</li>
+              <li><kbd>G</kbd> 提前开启夜战可立即赢取额外废金属奖励</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. TITLE DRAWER MODAL (Hangar / Codex / Settings) -->
+      <div class="modal-backdrop hidden interactive" id="modal-title-drawer" role="dialog" aria-modal="true">
+        <div class="modal-shell modal-lg" id="title-drawer-panel"></div>
+      </div>
+
+      <!-- 4. ROGUELIKE 3-CARD DRAFT MODAL -->
+      <div class="modal-backdrop hidden interactive" id="modal-draft" role="dialog" aria-modal="true" aria-label="战术强化三选一">
+        <div class="draft-shell">
+          <div class="draft-header">
+            <div class="draft-kicker mono" id="draft-kicker">TACTICAL AUGMENTATION</div>
+            <h2 class="draft-title" id="draft-title">神经矩阵升级</h2>
+            <p class="draft-sub" id="draft-sub">选择 1 项战术强化模组 · 凑齐同系 2 / 4 件激活羁绊进化</p>
+          </div>
+          <div class="draft-cards-grid" id="draft-cards-grid"></div>
+          <div class="draft-footer">
+            <button type="button" class="btn btn-amber-outline" id="btn-reroll" data-action="reroll-draft" data-testid="btn-reroll">
+              <span>战术重抽 REROLL</span>
+              <span class="mono reroll-count" id="draft-reroll-count">(1)</span>
+              <kbd>R</kbd>
+            </button>
+            <span class="draft-key-hint mono">快捷键 [1] [2] [3] 快速装配强化</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. PAUSE & SETTINGS MODAL -->
+      <div class="modal-backdrop hidden interactive" id="modal-pause" role="dialog" aria-modal="true" aria-label="战术暂停">
+        <div class="modal-shell modal-md">
+          <div class="modal-header">
+            <div>
+              <div class="modal-kicker mono">TACTICAL PAUSE // OUTPOST STANDBY</div>
+              <h2 class="modal-title">战术暂停与系统设置</h2>
+            </div>
+            <button type="button" class="icon-close-btn" data-action="resume-game" aria-label="继续游戏">✕</button>
+          </div>
+          <div class="modal-body pause-body">
+            <div id="pause-settings-host"></div>
+            <div class="pause-divider"></div>
+            <div id="pause-build-host"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" data-action="resume-game" data-testid="btn-resume">继续作战 (ESC)</button>
+            <button type="button" class="btn btn-ghost" data-action="restart-run" data-testid="btn-restart-pause">重新开始本局</button>
+            <button type="button" class="btn btn-danger-outline" data-action="return-title" data-testid="btn-return-title-pause">返回主菜单</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. VICTORY / DEFEAT RUN SUMMARY MODAL -->
+      <div class="modal-backdrop hidden interactive" id="modal-summary" role="dialog" aria-modal="true" aria-label="战役结算">
+        <div class="modal-shell modal-lg summary-shell" id="summary-panel"></div>
+      </div>
+    `;
+
+    this.cacheRefs();
+    const minimapCanvas = this.root.querySelector<HTMLCanvasElement>('#minimap-canvas');
+    if (minimapCanvas) {
+      this.minimap = new MinimapRenderer(minimapCanvas);
+    }
+  }
+
+  private cacheRefs(): void {
+    const q = <T extends HTMLElement>(sel: string): T => {
+      const el = this.root.querySelector<T>(sel);
+      if (!el) throw new Error(`UIController: missing required element "${sel}"`);
+      return el;
+    };
+
+    this.screenTitle = q('#screen-title');
+    this.screenHud = q('#screen-hud');
+    this.titleDrawerBackdrop = q('#modal-title-drawer');
+    this.titleDrawerPanel = q('#title-drawer-panel');
+    this.modalDraft = q('#modal-draft');
+    this.modalPause = q('#modal-pause');
+    this.modalSummary = q('#modal-summary');
+    this.summaryPanel = q('#summary-panel');
+
+    this.titleChronoVal = q('#title-chrono-val');
+    this.titleRecordVal = q('#title-record-val');
+    for (const d of DIFFICULTY_LIST) {
+      this.difficultyButtons.set(d.id, q(`[data-difficulty="${d.id}"]`));
+    }
+
+    // Top-Left
+    this.playerHpBar = q('#hud-hp-bar');
+    this.playerHpText = q('#hud-hp-text');
+    this.playerHpRow = q('#hud-hp-row');
+    this.playerShieldBar = q('#hud-shield-bar');
+    this.playerShieldText = q('#hud-shield-text');
+    this.playerLevelBadge = q('#hud-level');
+    this.playerXpBar = q('#hud-xp-bar');
+    this.playerXpText = q('#hud-xp-text');
+    this.phoenixBadge = q('#hud-phoenix');
+    this.biomeBadge = q('#hud-biome');
+    this.biomeNameEl = q('#hud-biome-name');
+    this.biomeHazardEl = q('#hud-biome-hazard');
+    this.hudSynergiesEl = q('#hud-synergies');
+
+    // Top-Center
+    this.waveNumberEl = q('#hud-wave-number');
+    this.waveTitleEl = q('#hud-wave-title');
+    this.phaseTagEl = q('#hud-phase-tag');
+    this.waveProgressBar = q('#hud-wave-bar');
+    this.waveStatusText = q('#hud-wave-status');
+    this.spawnDirEl = q('#hud-spawn-dir');
+    this.launchWaveBtn = q('#btn-launch-wave');
+    this.launchWaveBonusEl = q('#hud-launch-bonus');
+    this.bossBarWrap = q('#hud-boss-wrap');
+    this.bossNameEl = q('#hud-boss-name');
+    this.bossCallsignEl = q('#hud-boss-callsign');
+    this.bossSkillEl = q('#hud-boss-skill');
+    this.bossHpBar = q('#hud-boss-bar');
+    this.bossHpText = q('#hud-boss-hp');
+
+    // Top-Right
+    this.resScrapEl = q('#hud-scrap');
+    this.resCrystalEl = q('#hud-crystal');
+    this.resScoreEl = q('#hud-score');
+    this.fpsBadgeEl = q('#hud-fps');
+    this.beaconCardEl = q('#hud-beacon-card');
+    this.beaconHpBar = q('#hud-beacon-bar');
+    this.beaconHpText = q('#hud-beacon-hp');
+    this.repairBeaconBtn = q('#btn-repair-beacon');
+    this.repairBeaconCostEl = q('#hud-beacon-repair-cost');
+    this.muteBtn = q('#btn-mute');
+
+    // Bottom-Center
+    this.modeBannerEl = q('#hud-mode-banner');
+    this.towerTooltipEl = q('#hud-tower-tooltip');
+    this.skillDashFill = q('#skill-dash-fill');
+    this.skillDashCd = q('#skill-dash-cd');
+    this.skillOrbitalBtn = q('#btn-skill-orbital');
+    this.skillOrbitalFill = q('#skill-orbital-fill');
+    this.skillOrbitalCd = q('#skill-orbital-cd');
+    this.skillOverclockBtn = q('#btn-skill-overclock');
+    this.skillOverclockFill = q('#skill-overclock-fill');
+    this.skillOverclockCd = q('#skill-overclock-cd');
+    this.skillAutoAimBtn = q('#btn-skill-autoaim');
+    this.skillAutoAimState = q('#skill-autoaim-state');
+
+    for (const t of TOWER_LIST) {
+      const btn = q<HTMLButtonElement>(`[data-tower-id="${t.id}"]`);
+      this.towerSlots.set(t.id, {
+        button: btn,
+        scrapVal: btn.querySelector<HTMLElement>('[data-role="scrap"]')!,
+        crystalWrap: btn.querySelector<HTMLElement>('[data-role="crystal-wrap"]')!,
+        crystalVal: btn.querySelector<HTMLElement>('[data-role="crystal"]')!,
+        discountBadge: btn.querySelector<HTMLElement>('[data-role="discount"]')!,
+      });
+    }
+
+    // Bottom-Right
+    this.inspectorEl = q('#tower-inspector');
+    this.inspTitleEl = q('#insp-title');
+    this.inspCallsignEl = q('#insp-callsign');
+    this.inspPipsEl = q('#insp-pips');
+    this.inspOverclockBadge = q('#insp-overclock');
+    this.inspHpBar = q('#insp-hp-bar');
+    this.inspHpText = q('#insp-hp-text');
+    this.inspKillsEl = q('#insp-kills');
+    this.inspDamageEl = q('#insp-damage');
+    this.inspNextNoteEl = q('#insp-next-note');
+    this.inspUpgradeBtn = q('#btn-upgrade-tower');
+    this.inspRepairBtn = q('#btn-repair-tower');
+    this.inspSellBtn = q('#btn-sell-tower');
+    this.tutorialCardEl = q('#tutorial-card');
+
+    // Toasts & Banners
+    this.commsToastEl = q('#comms-toast');
+    this.commsAvatarEl = q('#comms-avatar');
+    this.commsSpeakerEl = q('#comms-speaker');
+    this.commsSubEl = q('#comms-sub');
+    this.commsTextEl = q('#comms-text');
+    this.logToastEl = q('#log-toast');
+    this.logToastCodeEl = q('#log-toast-code');
+    this.logToastTitleEl = q('#log-toast-title');
+    this.logToastRewardsEl = q('#log-toast-rewards');
+    this.centerBannerEl = q('#center-banner');
+    this.centerBannerTitleEl = q('#center-banner-title');
+    this.centerBannerSubEl = q('#center-banner-sub');
+    this.floatingLayerEl = q('#floating-layer');
+
+    // Draft
+    this.draftKickerEl = q('#draft-kicker');
+    this.draftTitleEl = q('#draft-title');
+    this.draftSubEl = q('#draft-sub');
+    this.draftCardsEl = q('#draft-cards-grid');
+    this.rerollBtn = q('#btn-reroll');
+    this.rerollCountEl = q('#draft-reroll-count');
+
+    // Pause
+    this.pauseSettingsHost = q('#pause-settings-host');
+    this.pauseBuildHost = q('#pause-build-host');
+  }
+
+  // --------------------------------------------------------------------------
+  // Event Binding & Pointer Isolation
+  // --------------------------------------------------------------------------
+
+  private bindEvents(): void {
+    this.root.addEventListener('click', this.onRootClickBound);
+    this.root.addEventListener('input', this.onRootInputBound);
+    this.root.addEventListener('pointerdown', this.onRootPointerDownBound);
+    window.addEventListener('pointerup', this.onRootPointerUpBound);
+    window.addEventListener('keydown', this.onKeyDownBound);
+
+    // Prevent mouse wheel on modals from zooming the 3D camera underneath
+    this.root.addEventListener(
+      'wheel',
+      (e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('.interactive, .modal-backdrop')) {
+          e.stopPropagation();
+        }
+      },
+      { passive: true }
+    );
+
+    // Hover tooltips on the 6 tower hotbar slots
+    for (const [towerId, refs] of this.towerSlots.entries()) {
+      refs.button.addEventListener('mouseenter', () => {
+        this.hoveredTowerId = towerId;
+        this.updateTowerTooltip();
+      });
+      refs.button.addEventListener('mouseleave', () => {
+        if (this.hoveredTowerId === towerId) {
+          this.hoveredTowerId = null;
+          this.updateTowerTooltip();
+        }
+      });
+      refs.button.addEventListener('focus', () => {
+        this.hoveredTowerId = towerId;
+        this.updateTowerTooltip();
+      });
+      refs.button.addEventListener('blur', () => {
+        if (this.hoveredTowerId === towerId) {
+          this.hoveredTowerId = null;
+          this.updateTowerTooltip();
+        }
+      });
+    }
+  }
+
+  private handleRootPointerDown(e: PointerEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    if (target.matches('input[type="range"]')) {
+      this.isDraggingSlider = true;
+    }
+
+    // Never let clicks on interactive HUD panels or modals leak through to the 3D canvas
+    if (target.closest('.interactive, .modal-backdrop, button')) {
+      e.stopPropagation();
+    }
+  }
+
+  private handleRootClick(e: MouseEvent): void {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+
+    // Close title drawer when clicking dimmed backdrop directly
+    if (target === this.titleDrawerBackdrop && this.titleDrawer !== null) {
+      e.stopPropagation();
+      this.titleDrawer = null;
+      this.syncTitleDrawer();
+      return;
+    }
+
+    const actionEl = target.closest<HTMLElement>('[data-action]');
+    if (!actionEl) {
+      if (target.closest('.interactive, .modal-backdrop')) {
+        e.stopPropagation();
+      }
+      return;
+    }
+
+    e.stopPropagation();
+    const action = actionEl.dataset.action;
+
+    switch (action) {
+      case 'select-difficulty': {
+        const diff = actionEl.dataset.difficulty as DifficultyId | undefined;
+        if (diff) {
+          this.selectedDifficulty = diff;
+          this.syncDifficultySelection();
+        }
+        break;
+      }
+
+      case 'deploy':
+        this.titleDrawer = null;
+        this.syncTitleDrawer();
+        this.controller.startRun(this.selectedDifficulty);
+        break;
+
+      case 'open-drawer': {
+        const drawer = actionEl.dataset.drawer as TitleDrawer | undefined;
+        this.titleDrawer = drawer ?? null;
+        this.syncTitleDrawer();
+        break;
+      }
+
+      case 'close-title-modal':
+        this.titleDrawer = null;
+        this.syncTitleDrawer();
+        break;
+
+      case 'codex-tab': {
+        const tab = actionEl.dataset.tab as CodexTab | undefined;
+        if (tab && tab !== this.codexTab) {
+          this.codexTab = tab;
+          this.syncTitleDrawer();
+        }
+        break;
+      }
+
+      case 'buy-meta': {
+        const metaId = actionEl.dataset.metaId as MetaUpgradeId | undefined;
+        if (metaId) {
+          this.controller.purchaseMetaUpgrade(metaId);
+        }
+        break;
+      }
+
+      case 'refund-meta':
+        this.controller.refundAllMetaUpgrades();
+        break;
+
+      case 'toggle-mute': {
+        const cur = this.lastSnapshot?.profile.audio.muted ?? false;
+        this.controller.setAudioSettings({ muted: !cur });
+        break;
+      }
+
+      case 'set-quality': {
+        const q = actionEl.dataset.quality as GraphicsQuality | undefined;
+        if (q) {
+          this.controller.setGraphicsQuality(q);
+        }
+        break;
+      }
+
+      case 'launch-wave':
+        this.controller.launchWaveEarly();
+        break;
+
+      case 'toggle-pause':
+        this.controller.togglePause();
+        break;
+
+      case 'resume-game':
+        this.controller.setPaused(false);
+        break;
+
+      case 'repair-beacon':
+        this.controller.repairBeacon();
+        break;
+
+      case 'skill-orbital':
+        this.controller.triggerOrbitalStrikeMode();
+        break;
+
+      case 'skill-overclock':
+        this.controller.triggerOverclockPulse();
+        break;
+
+      case 'toggle-autoaim':
+        this.controller.toggleAutoAim();
+        break;
+
+      case 'select-tower': {
+        const towerId = actionEl.dataset.towerId as TowerId | undefined;
+        if (towerId) {
+          const isSame = this.lastSnapshot?.buildModeTowerId === towerId;
+          this.controller.selectBuildTower(isSame ? null : towerId);
+        }
+        break;
+      }
+
+      case 'upgrade-tower':
+        this.controller.upgradeSelectedTower();
+        break;
+
+      case 'repair-tower':
+        this.controller.repairSelectedTower();
+        break;
+
+      case 'sell-tower':
+        this.controller.sellSelectedTower();
+        break;
+
+      case 'close-inspector':
+        this.controller.cancelBuildOrSelection();
+        break;
+
+      case 'dismiss-tutorial':
+        this.controller.dismissTutorial();
+        break;
+
+      case 'dismiss-transmission':
+        this.controller.dismissTransmission();
+        break;
+
+      case 'pick-draft': {
+        const idx = Number(actionEl.dataset.draftIndex);
+        if (Number.isInteger(idx) && idx >= 0) {
+          this.controller.pickDraftCard(idx);
+        }
+        break;
+      }
+
+      case 'reroll-draft':
+        this.controller.rerollDraft();
+        break;
+
+      case 'continue-endless':
+        this.controller.continueEndless();
+        break;
+
+      case 'restart-run':
+        this.controller.restartRun();
+        break;
+
+      case 'return-title':
+        this.titleDrawer = null;
+        this.controller.returnToTitle();
+        break;
+
+      case 'goto-hangar':
+        this.titleDrawer = 'hangar';
+        this.controller.returnToTitle();
+        this.syncTitleDrawer();
+        break;
+    }
+  }
+
+  private handleRootInput(e: Event): void {
+    const target = e.target as HTMLInputElement | null;
+    if (!target || target.type !== 'range') return;
+    const key = target.dataset.audioSlider as
+      | 'masterVolume'
+      | 'sfxVolume'
+      | 'musicVolume'
+      | undefined;
+    if (!key) return;
+
+    const pct = Math.max(0, Math.min(100, Number(target.value)));
+    const valSpan = target.parentElement?.querySelector<HTMLElement>('.slider-val');
+    if (valSpan) {
+      valSpan.textContent = `${pct}%`;
+    }
+    this.controller.setAudioSettings({ [key]: pct / 100 });
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (e.defaultPrevented) return;
+    const snap = this.lastSnapshot;
+    if (!snap) return;
+
+    if (snap.screen === 'title' && this.titleDrawer !== null && e.key === 'Escape') {
+      e.preventDefault();
+      this.titleDrawer = null;
+      this.syncTitleDrawer();
+      return;
+    }
+
+    if (snap.screen === 'draft' && snap.draft) {
+      if (e.key === '1' || e.key === '2' || e.key === '3') {
+        const idx = Number(e.key) - 1;
+        if (idx < snap.draft.choices.length) {
+          e.preventDefault();
+          this.controller.pickDraftCard(idx);
+        }
+      } else if ((e.key === 'r' || e.key === 'R') && snap.draft.rerollsRemaining > 0) {
+        e.preventDefault();
+        this.controller.rerollDraft();
+      }
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Core Render Dispatcher (Targeted In-Place Updates)
+  // --------------------------------------------------------------------------
+
+  private render(snapshot: GameStateSnapshot): void {
+    this.lastSnapshot = snapshot;
+
+    // 1. Toggle top-level screen shells only on screen change
+    if (snapshot.screen !== this.lastScreen) {
+      const isTitle = snapshot.screen === 'title';
+      const isDraft = snapshot.screen === 'draft';
+      const isPaused = snapshot.screen === 'paused';
+      const isEnd = snapshot.screen === 'victory' || snapshot.screen === 'defeat';
+
+      this.screenTitle.classList.toggle('hidden', !isTitle);
+      this.screenHud.classList.toggle('hidden', isTitle);
+      this.modalDraft.classList.toggle('hidden', !isDraft);
+      this.modalPause.classList.toggle('hidden', !isPaused);
+      this.modalSummary.classList.toggle('hidden', !isEnd);
+
+      if (!isTitle && this.titleDrawer !== null) {
+        this.titleDrawer = null;
+        this.syncTitleDrawer();
+      }
+      if (!isDraft && this.lastDraftKey !== '') {
+        this.lastDraftKey = '';
+        this.draftCardsEl.innerHTML = '';
+      }
+      if (!isEnd && this.lastSummaryKey !== '') {
+        this.lastSummaryKey = '';
+        this.summaryPanel.innerHTML = '';
+      }
+      if (isTitle) {
+        this.clearFloatingNodes();
+      }
+
+      this.lastScreen = snapshot.screen;
+    }
+
+    // 2. Render active screen(s)
+    if (snapshot.screen === 'title') {
+      this.renderTitle(snapshot);
+      this.syncTitleDrawer();
+      return;
+    }
+
+    this.renderHud(snapshot);
+
+    if (snapshot.screen === 'draft') {
+      this.renderDraftModal(snapshot);
+    } else if (snapshot.screen === 'paused') {
+      this.renderPauseModal(snapshot);
+    } else if (snapshot.screen === 'victory' || snapshot.screen === 'defeat') {
+      this.renderSummaryModal(snapshot);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // Title Screen & Title Drawers
+  // --------------------------------------------------------------------------
+
+  private renderTitle(snapshot: GameStateSnapshot): void {
+    const p = snapshot.profile;
+    this.titleChronoVal.textContent = formatNum(p.chronoShards);
+    this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/8`;
+    this.syncDifficultySelection();
+  }
+
+  private syncDifficultySelection(): void {
+    for (const [id, btn] of this.difficultyButtons.entries()) {
+      const active = id === this.selectedDifficulty;
+      btn.classList.toggle('selected', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  private syncTitleDrawer(): void {
+    const snap = this.lastSnapshot;
+    const isVisible = snap?.screen === 'title' && this.titleDrawer !== null;
+    this.titleDrawerBackdrop.classList.toggle('hidden', !isVisible);
+    if (!isVisible || !snap) {
+      this.lastTitleDrawerKey = '';
+      return;
+    }
+
+    const p = snap.profile;
+    const key =
+      this.titleDrawer === 'hangar'
+        ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
+        : this.titleDrawer === 'codex'
+          ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${p.highScores.length}|${p.runsPlayed}`
+          : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
+
+    if (key === this.lastTitleDrawerKey) return;
+    // Don't rebuild settings DOM while the user is actively dragging a range slider
+    if (this.titleDrawer === 'settings' && this.isDraggingSlider && this.lastTitleDrawerKey.startsWith('settings|')) {
+      return;
+    }
+
+    this.lastTitleDrawerKey = key;
+
+    if (this.titleDrawer === 'hangar') {
+      this.titleDrawerPanel.innerHTML = renderHangarModalContent(p);
+    } else if (this.titleDrawer === 'codex') {
+      this.titleDrawerPanel.innerHTML = renderCodexModalContent(p, this.codexTab);
+    } else if (this.titleDrawer === 'settings') {
+      this.titleDrawerPanel.innerHTML = renderTitleSettingsModalContent(p);
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // In-Game Tactical HUD
+  // --------------------------------------------------------------------------
+
+  private computeTowerDiscount(snapshot: GameStateSnapshot): number {
+    let discount = 0;
+    for (const owned of snapshot.ownedUpgrades) {
+      const cfg = UPGRADES[owned.id];
+      if (!cfg) continue;
+      for (const eff of cfg.effects) {
+        if (eff.stat === 'tower_cost_discount') {
+          discount += eff.value * owned.stacks;
+        }
+      }
+    }
+    return Math.max(0, Math.min(0.45, discount));
+  }
+
+  private getDiscountedCost(baseScrap: number, baseCrystal: number, discount: number): { scrap: number; crystal: number } {
+    const factor = 1 - discount;
+    return {
+      scrap: baseScrap > 0 ? Math.max(1, Math.round(baseScrap * factor)) : 0,
+      crystal: baseCrystal > 0 ? Math.max(1, Math.round(baseCrystal * factor)) : 0,
+    };
+  }
+
+  private renderHud(snapshot: GameStateSnapshot): void {
+    // 1. Top-Left: Survivor Status
+    const hpPct = snapshot.playerMaxHp > 0 ? Math.max(0, Math.min(100, (snapshot.playerHp / snapshot.playerMaxHp) * 100)) : 0;
+    this.playerHpBar.style.width = `${hpPct.toFixed(1)}%`;
+    this.playerHpText.textContent = `${Math.ceil(snapshot.playerHp)} / ${Math.round(snapshot.playerMaxHp)}`;
+    this.playerHpRow.classList.toggle('is-danger', hpPct > 0 && hpPct < 32);
+
+    const shdPct = snapshot.playerMaxShield > 0 ? Math.max(0, Math.min(100, (snapshot.playerShield / snapshot.playerMaxShield) * 100)) : 0;
+    this.playerShieldBar.style.width = `${shdPct.toFixed(1)}%`;
+    this.playerShieldText.textContent = `${Math.ceil(snapshot.playerShield)} / ${Math.round(snapshot.playerMaxShield)}`;
+
+    const xpPct = snapshot.xpToNext > 0 ? Math.max(0, Math.min(100, (snapshot.xp / snapshot.xpToNext) * 100)) : 0;
+    this.playerLevelBadge.textContent = `LV.${snapshot.level}`;
+    this.playerXpBar.style.width = `${xpPct.toFixed(1)}%`;
+    this.playerXpText.textContent = `${Math.floor(snapshot.xp)} / ${Math.round(snapshot.xpToNext)}`;
+
+    this.phoenixBadge.classList.toggle('hidden', !snapshot.phoenixAvailable);
+
+    if (snapshot.inOutpostSafeZone) {
+      this.biomeBadge.style.setProperty('--biome-accent', '#38bdf8');
+      this.biomeNameEl.textContent = '曙光前哨';
+      this.biomeHazardEl.textContent = '安全防区';
+    } else {
+      const biome = BIOMES[snapshot.currentBiome];
+      this.biomeBadge.style.setProperty('--biome-accent', biome.accentColor);
+      this.biomeNameEl.textContent = biome.name;
+      this.biomeHazardEl.textContent = BIOME_HAZARD_TEXT[snapshot.currentBiome];
+    }
+
+    // Active Synergies (diffed)
+    const synKey = snapshot.synergies.map((s) => `${s.id}:${s.count}:${s.activeTier}`).join('|');
+    if (synKey !== this.lastSynergyKey) {
+      this.lastSynergyKey = synKey;
+      const visibleSyns = snapshot.synergies.filter((s) => s.count > 0);
+      this.hudSynergiesEl.innerHTML = visibleSyns
+        .map((s) => {
+          const cfg = SYNERGY_BONUSES[s.id];
+          const tierClass = s.activeTier === 4 ? 'tier-4' : s.activeTier === 2 ? 'tier-2' : 'tier-0';
+          return `
+            <div class="hud-syn-pill interactive ${tierClass}" style="--syn-color: ${cfg.accentColor}" title="${escapeHtml(getSynergyTooltip(s.id, s.count))}">
+              <span class="syn-glyph">${cfg.iconGlyph}</span>
+              <span class="syn-name">${escapeHtml(cfg.name)}</span>
+              <span class="syn-count mono">${s.count >= 4 ? `★${s.count}` : `${s.count}/4`}</span>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // 2. Top-Center: Wave & Phase Banner
+    this.waveNumberEl.textContent = snapshot.isEndless
+      ? `ENDLESS · WAVE ${snapshot.waveNumber}`
+      : `WAVE ${snapshot.waveNumber} / 10`;
+    this.waveTitleEl.textContent = snapshot.waveTitle;
+
+    const isNight = snapshot.phase === 'night';
+    this.phaseTagEl.textContent = isNight ? '夜袭来袭 NIGHT' : '白昼整备 DAY';
+    this.phaseTagEl.classList.toggle('is-night', isNight);
+    this.phaseTagEl.classList.toggle('is-day', !isNight);
+
+    if (!isNight) {
+      const pct = snapshot.prepTimeTotal > 0 ? Math.max(0, Math.min(100, (snapshot.prepTimeRemaining / snapshot.prepTimeTotal) * 100)) : 0;
+      this.waveProgressBar.style.width = `${pct.toFixed(1)}%`;
+      this.waveProgressBar.classList.remove('is-night');
+      this.waveStatusText.textContent = `整备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
+      this.launchWaveBtn.classList.remove('hidden');
+      this.launchWaveBonusEl.textContent = `+${Math.round(snapshot.earlyLaunchScrapBonus)}废料`;
+    } else {
+      const pct = snapshot.enemiesTotalInWave > 0 ? Math.max(0, Math.min(100, (snapshot.enemiesRemaining / snapshot.enemiesTotalInWave) * 100)) : 0;
+      this.waveProgressBar.style.width = `${pct.toFixed(1)}%`;
+      this.waveProgressBar.classList.add('is-night');
+      this.waveStatusText.textContent = `剩余敌军 ${snapshot.enemiesRemaining} / ${snapshot.enemiesTotalInWave}`;
+      this.launchWaveBtn.classList.add('hidden');
+    }
+
+    const dirKey = snapshot.spawnDirections.join(',');
+    if (dirKey !== this.lastSpawnDirKey) {
+      this.lastSpawnDirKey = dirKey;
+      const dirs = snapshot.spawnDirections.map((d) => DIRECTION_LABELS[d]).join('·');
+      this.spawnDirEl.textContent = dirs ? `来袭：${dirs}` : '';
+    }
+
+    // Boss Health Bar
+    const boss = snapshot.activeBoss;
+    this.bossBarWrap.classList.toggle('hidden', !boss);
+    if (boss) {
+      const bPct = boss.maxHp > 0 ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100)) : 0;
+      this.bossNameEl.textContent = boss.name;
+      this.bossCallsignEl.textContent = boss.callsign;
+      this.bossHpBar.style.width = `${bPct.toFixed(1)}%`;
+      this.bossHpText.textContent = `${formatNum(Math.ceil(boss.hp))} / ${formatNum(Math.round(boss.maxHp))}`;
+      this.bossSkillEl.classList.toggle('hidden', !boss.activeSkillName);
+      if (boss.activeSkillName) {
+        this.bossSkillEl.textContent = `⚠ 蓄力：${boss.activeSkillName}`;
+      }
+    }
+
+    // 3. Top-Right: Resources & Beacon
+    this.resScrapEl.textContent = formatNum(Math.floor(snapshot.scrap));
+    this.resCrystalEl.textContent = formatNum(Math.floor(snapshot.crystal));
+    this.resScoreEl.textContent = formatNum(snapshot.stats.score);
+    this.fpsBadgeEl.textContent = `${Math.round(snapshot.fps)} FPS`;
+
+    const bHpPct = snapshot.beaconMaxHp > 0 ? Math.max(0, Math.min(100, (snapshot.beaconHp / snapshot.beaconMaxHp) * 100)) : 0;
+    this.beaconHpBar.style.width = `${bHpPct.toFixed(1)}%`;
+    this.beaconHpText.textContent = `${Math.ceil(snapshot.beaconHp)} / ${Math.round(snapshot.beaconMaxHp)}`;
+    this.beaconCardEl.classList.toggle('is-warn', bHpPct < 50 && bHpPct >= 25);
+    this.beaconCardEl.classList.toggle('is-critical', bHpPct < 25);
+
+    const canRepairBeacon = snapshot.beaconHp < snapshot.beaconMaxHp - 0.5 && snapshot.scrap >= snapshot.beaconRepairCost;
+    this.repairBeaconBtn.disabled = !canRepairBeacon;
+    this.repairBeaconCostEl.textContent = `-${snapshot.beaconRepairCost}`;
+
+    const isMuted = snapshot.profile.audio.muted;
+    this.muteBtn.innerHTML = isMuted ? UI_ICONS.soundOff : UI_ICONS.soundOn;
+    this.muteBtn.classList.toggle('is-muted', isMuted);
+
+    // 4. Bottom-Left: Live Minimap
+    this.minimap?.render(snapshot);
+
+    // 5. Bottom-Center: Skills & 6-Tower Hotbar
+    this.updateSkillCooldown(this.skillDashFill, this.skillDashCd, snapshot.dashCooldownRemaining, snapshot.dashCooldownMax);
+    this.updateSkillCooldown(this.skillOrbitalFill, this.skillOrbitalCd, snapshot.orbitalCooldownRemaining, snapshot.orbitalCooldownMax);
+    this.skillOrbitalBtn.classList.toggle('is-aiming', snapshot.orbitalAiming);
+    this.skillOrbitalBtn.classList.toggle('is-ready', snapshot.orbitalCooldownRemaining <= 0.05);
+
+    this.updateSkillCooldown(this.skillOverclockFill, this.skillOverclockCd, snapshot.overclockCooldownRemaining, snapshot.overclockCooldownMax);
+    this.skillOverclockBtn.classList.toggle('is-ready', snapshot.overclockCooldownRemaining <= 0.05);
+
+    this.skillAutoAimBtn.classList.toggle('is-active', snapshot.autoAimEnabled);
+    this.skillAutoAimState.textContent = snapshot.autoAimEnabled ? 'ON' : 'OFF';
+
+    // Mode context banner (Build mode or Orbital Strike aiming)
+    if (snapshot.orbitalAiming) {
+      this.modeBannerEl.classList.remove('hidden');
+      this.modeBannerEl.className = 'mode-banner mode-orbital mono';
+      this.modeBannerEl.textContent = '轨道打击瞄准中：左键锁定打击坐标 · 右键 / ESC 取消';
+    } else if (snapshot.buildModeTowerId) {
+      const cfg = TOWERS[snapshot.buildModeTowerId];
+      this.modeBannerEl.classList.remove('hidden');
+      this.modeBannerEl.className = 'mode-banner mode-build mono';
+      this.modeBannerEl.textContent = `建造模式 [${cfg.name}]：在信标高台左键放置 · 右键 / ESC 取消`;
+    } else {
+      this.modeBannerEl.classList.add('hidden');
+    }
+
+    // 6 Tower Slots
+    const discount = this.computeTowerDiscount(snapshot);
+    const discountPct = Math.round(discount * 100);
+    for (const tower of TOWER_LIST) {
+      const refs = this.towerSlots.get(tower.id);
+      if (!refs) continue;
+      const lv1 = tower.levels[0];
+      const cost = this.getDiscountedCost(lv1.scrapCost, lv1.crystalCost, discount);
+      const affordable = snapshot.scrap >= cost.scrap && snapshot.crystal >= cost.crystal;
+      const selected = snapshot.buildModeTowerId === tower.id;
+
+      refs.scrapVal.textContent = String(cost.scrap);
+      refs.crystalWrap.classList.toggle('hidden', cost.crystal <= 0);
+      refs.crystalVal.textContent = String(cost.crystal);
+      refs.discountBadge.classList.toggle('hidden', discountPct <= 0);
+      if (discountPct > 0) {
+        refs.discountBadge.textContent = `-${discountPct}%`;
+      }
+
+      refs.button.classList.toggle('selected', selected);
+      refs.button.classList.toggle('unaffordable', !affordable);
+      refs.button.setAttribute('aria-pressed', String(selected));
+    }
+
+    // 6. Bottom-Right: Selected Tower Inspector & Onboarding Card
+    this.renderTowerInspector(snapshot.selectedTower, snapshot.scrap, snapshot.crystal);
+
+    const showTutorial =
+      snapshot.waveNumber === 1 &&
+      !snapshot.profile.tutorialDismissed &&
+      snapshot.selectedTower === null;
+    this.tutorialCardEl.classList.toggle('hidden', !showTutorial);
+
+    // 7. Narrative Toasts & Center Banner
+    this.renderToastsAndBanner(snapshot);
+
+    // 8. Floating Damage & Pickup Numbers
+    this.renderFloatingTexts(snapshot);
+  }
+
+  private updateSkillCooldown(fillEl: HTMLElement, textEl: HTMLElement, rem: number, max: number): void {
+    const ready = rem <= 0.05;
+    if (ready) {
+      fillEl.style.height = '0%';
+      textEl.textContent = 'READY';
+      textEl.classList.add('ready');
+    } else {
+      const pct = max > 0 ? Math.min(100, (rem / max) * 100) : 0;
+      fillEl.style.height = `${pct.toFixed(1)}%`;
+      textEl.textContent = `${rem.toFixed(1)}s`;
+      textEl.classList.remove('ready');
+    }
+  }
+
+  private updateTowerTooltip(): void {
+    if (!this.hoveredTowerId || !this.lastSnapshot) {
+      this.towerTooltipEl.classList.add('hidden');
+      return;
+    }
+
+    const cfg: TowerConfig = TOWERS[this.hoveredTowerId];
+    const lv1 = cfg.levels[0];
+    const discount = this.computeTowerDiscount(this.lastSnapshot);
+    const cost = this.getDiscountedCost(lv1.scrapCost, lv1.crystalCost, discount);
+
+    const statBits: string[] = [];
+    if (lv1.dps > 0) statBits.push(`DPS ${lv1.dps.toFixed(1)}`);
+    statBits.push(`射程 ${lv1.range}m`);
+    statBits.push(`耐久 ${lv1.maxHp}`);
+    if (lv1.splashRadius) statBits.push(`溅射 ${lv1.splashRadius}m`);
+    if (lv1.chainCount) statBits.push(`连锁 ${lv1.chainCount}`);
+    if (lv1.slowFactor) statBits.push(`减速 ${Math.round(lv1.slowFactor * 100)}%`);
+    if (lv1.waveScrapIncome) statBits.push(`每波 +${lv1.waveScrapIncome}废料`);
+
+    this.towerTooltipEl.innerHTML = `
+      <div class="tt-head">
+        <span class="tt-name" style="color: ${cfg.accentColor}">${escapeHtml(cfg.name)}</span>
+        <span class="tt-role">${TOWER_ROLE_LABELS[cfg.role]}</span>
+        <span class="tt-cost mono">${cost.scrap}废料${cost.crystal > 0 ? ` + ${cost.crystal}晶核` : ''}</span>
+      </div>
+      <div class="tt-desc">${escapeHtml(cfg.description)}</div>
+      <div class="tt-stats mono">${statBits.join(' · ')}</div>
+      <div class="tt-note">${escapeHtml(lv1.tierNote)}</div>
+    `;
+    this.towerTooltipEl.classList.remove('hidden');
+  }
+
+  private renderTowerInspector(
+    selected: SelectedTowerSnapshot | null,
+    scrap: number,
+    crystal: number
+  ): void {
+    this.inspectorEl.classList.toggle('hidden', !selected);
+    if (!selected) {
+      this.lastInspectorMetaKey = '';
+      return;
+    }
+
+    const cfg = TOWERS[selected.towerId];
+    const metaKey = `${selected.uid}:${selected.towerId}:${selected.level}`;
+    if (metaKey !== this.lastInspectorMetaKey) {
+      this.lastInspectorMetaKey = metaKey;
+      this.inspectorEl.style.setProperty('--tower-accent', cfg.accentColor);
+      this.inspTitleEl.textContent = cfg.name;
+      this.inspCallsignEl.textContent = `${cfg.callsign} · LV.${selected.level}`;
+
+      let pips = '';
+      for (let i = 1; i <= 3; i++) {
+        pips += `<span class="rank-pip ${i <= selected.level ? 'filled' : ''}"></span>`;
+      }
+      this.inspPipsEl.innerHTML = pips;
+
+      if (selected.level === 1 || selected.level === 2) {
+        const curLv = cfg.levels[selected.level - 1];
+        const nextLv = cfg.levels[selected.level];
+        const deltas: string[] = [];
+        if (nextLv.dps > curLv.dps) deltas.push(`DPS ${curLv.dps.toFixed(0)}→${nextLv.dps.toFixed(0)}`);
+        if (nextLv.range > curLv.range) deltas.push(`射程 ${curLv.range}→${nextLv.range}m`);
+        deltas.push(`耐久 ${curLv.maxHp}→${nextLv.maxHp}`);
+        this.inspNextNoteEl.innerHTML = `
+          <div class="insp-next-head mono">下级强化 LV.${selected.level + 1} · ${deltas.join(' · ')}</div>
+          <div class="insp-next-desc">${escapeHtml(nextLv.tierNote)}</div>
+        `;
+      } else {
+        this.inspNextNoteEl.innerHTML = `
+          <div class="insp-next-head mono text-amber">已达满级 MAX TIER</div>
+          <div class="insp-next-desc">${escapeHtml(cfg.levels[2].tierNote)}</div>
+        `;
+      }
+    }
+
+    this.inspOverclockBadge.classList.toggle('hidden', !selected.overclocked);
+
+    const hpPct = selected.maxHp > 0 ? Math.max(0, Math.min(100, (selected.hp / selected.maxHp) * 100)) : 0;
+    this.inspHpBar.style.width = `${hpPct.toFixed(1)}%`;
+    this.inspHpText.textContent = `${Math.ceil(selected.hp)} / ${Math.round(selected.maxHp)}`;
+    this.inspKillsEl.textContent = formatNum(selected.kills);
+    this.inspDamageEl.textContent = formatNum(selected.totalDamage);
+
+    // Action button states (mutated in-place so clicks never drop!)
+    if (selected.level >= 3) {
+      this.inspUpgradeBtn.disabled = true;
+      this.inspUpgradeBtn.textContent = '已满级 MAX';
+    } else {
+      const canAffordUpgrade =
+        selected.canUpgrade &&
+        scrap >= selected.upgradeScrapCost &&
+        crystal >= selected.upgradeCrystalCost;
+      this.inspUpgradeBtn.disabled = !canAffordUpgrade;
+      this.inspUpgradeBtn.textContent =
+        selected.upgradeCrystalCost > 0
+          ? `升级 (${selected.upgradeScrapCost}废/${selected.upgradeCrystalCost}晶)`
+          : `升级 (${selected.upgradeScrapCost}废料)`;
+    }
+
+    const needsRepair = selected.hp < selected.maxHp - 0.5 && selected.repairScrapCost > 0;
+    this.inspRepairBtn.disabled = !needsRepair || scrap < selected.repairScrapCost;
+    this.inspRepairBtn.textContent = needsRepair ? `维修 (${selected.repairScrapCost})` : '完好';
+
+    const sellRefundLabel =
+      selected.sellCrystalRefund > 0
+        ? `拆除 (+${selected.sellScrapRefund}/${selected.sellCrystalRefund}晶)`
+        : `拆除 (+${selected.sellScrapRefund})`;
+    this.inspSellBtn.textContent = sellRefundLabel;
+  }
+
+  private renderToastsAndBanner(snapshot: GameStateSnapshot): void {
+    // A.R.I.A. Radio Transmission Toast
+    const tx = snapshot.activeTransmission;
+    if (!tx) {
+      if (this.lastTransmissionId !== '') {
+        this.lastTransmissionId = '';
+        this.commsToastEl.classList.add('hidden');
+      }
+    } else if (tx.id !== this.lastTransmissionId) {
+      this.lastTransmissionId = tx.id;
+      this.commsAvatarEl.textContent = tx.speaker === 'ORBITAL-CMD' ? 'ARK-CMD' : tx.speaker;
+      this.commsSpeakerEl.textContent = tx.speaker;
+      this.commsSubEl.textContent = tx.speakerTitle;
+      this.commsTextEl.textContent = tx.text;
+      this.commsToastEl.classList.toggle('is-urgent', tx.priority === 'urgent');
+      this.commsToastEl.classList.toggle('speaker-echo', tx.speaker === 'ECHO-7');
+      this.commsToastEl.classList.toggle('speaker-cmd', tx.speaker === 'ORBITAL-CMD');
+      this.commsToastEl.classList.remove('hidden');
+    }
+
+    // Field Log Discovered Toast
+    const log = snapshot.discoveredLogToast;
+    if (!log) {
+      if (this.lastLogToastId !== '') {
+        this.lastLogToastId = '';
+        this.logToastEl.classList.add('hidden');
+      }
+    } else if (log.id !== this.lastLogToastId) {
+      this.lastLogToastId = log.id;
+      this.logToastCodeEl.textContent = `${log.code} · 档案解码`;
+      this.logToastTitleEl.textContent = `《${log.title}》`;
+      this.logToastRewardsEl.textContent = `+${log.rewardScrap}废料 · +${log.rewardCrystal}晶核 · +${log.rewardChronoShards}时空碎片`;
+      this.logToastEl.classList.remove('hidden');
+    }
+
+    // Center Wave / Boss Alert Banner (hidden when modals cover the screen)
+    const showBanner = snapshot.screen === 'playing' && Boolean(snapshot.bannerText);
+    const bKey = showBanner ? `${snapshot.bannerText}|${snapshot.bannerSubtext ?? ''}|${snapshot.bannerAccent}` : '';
+    if (bKey !== this.lastBannerKey) {
+      this.lastBannerKey = bKey;
+      if (!showBanner) {
+        this.centerBannerEl.classList.add('hidden');
+      } else {
+        this.centerBannerEl.style.setProperty('--banner-accent', snapshot.bannerAccent || '#38bdf8');
+        this.centerBannerTitleEl.textContent = snapshot.bannerText ?? '';
+        this.centerBannerSubEl.textContent = snapshot.bannerSubtext ?? '';
+        this.centerBannerEl.classList.remove('hidden');
+      }
+    }
+  }
+
+  private renderFloatingTexts(snapshot: GameStateSnapshot): void {
+    const activeIds = new Set<number>();
+
+    for (let i = 0; i < snapshot.floatingTexts.length; i++) {
+      const ft = snapshot.floatingTexts[i];
+      if (!ft.visible) continue;
+      activeIds.add(ft.id);
+
+      let node = this.floatingNodes.get(ft.id);
+      if (!node) {
+        node = document.createElement('div');
+        node.className = 'float-text mono';
+        node.textContent = ft.text;
+        node.style.color = ft.color;
+        this.floatingLayerEl.appendChild(node);
+        this.floatingNodes.set(ft.id, node);
+      }
+
+      const progress = ft.duration > 0 ? Math.min(1, ft.age / ft.duration) : 0;
+      const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
+      const scale = ft.scale * (progress < 0.15 ? 0.85 + (progress / 0.15) * 0.25 : 1);
+
+      node.style.transform = `translate3d(${ft.screenX.toFixed(1)}px, ${ft.screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+      node.style.opacity = opacity.toFixed(2);
+    }
+
+    for (const [id, node] of this.floatingNodes.entries()) {
+      if (!activeIds.has(id)) {
+        node.remove();
+        this.floatingNodes.delete(id);
+      }
+    }
+  }
+
+  private clearFloatingNodes(): void {
+    for (const node of this.floatingNodes.values()) {
+      node.remove();
+    }
+    this.floatingNodes.clear();
+  }
+
+  // --------------------------------------------------------------------------
+  // Modals: Draft, Pause, Summary
+  // --------------------------------------------------------------------------
+
+  private renderDraftModal(snapshot: GameStateSnapshot): void {
+    const draft = snapshot.draft;
+    if (!draft) return;
+
+    const draftKey = `${draft.source}|${draft.rerollsRemaining}|${draft.choices.map((c) => c.id).join(',')}|${snapshot.ownedUpgrades.map((u) => `${u.id}:${u.stacks}`).join(',')}`;
+    if (draftKey === this.lastDraftKey) return;
+    this.lastDraftKey = draftKey;
+
+    const kickerMap = {
+      level_up: 'LEVEL UP // NEURAL AUGMENTATION',
+      relic: 'RELIC DECODED // HIGH RARITY DROP',
+      starting_bonus: 'ORBITAL DROP // INITIAL LOADOUT',
+    } as const;
+
+    this.draftKickerEl.textContent = kickerMap[draft.source];
+    this.draftTitleEl.textContent = draft.title;
+    this.draftSubEl.textContent = draft.subtitle;
+    this.draftCardsEl.innerHTML = renderDraftCardsHtml(draft, snapshot.ownedUpgrades, snapshot.synergies);
+    this.rerollCountEl.textContent = `(${draft.rerollsRemaining})`;
+    this.rerollBtn.disabled = draft.rerollsRemaining <= 0;
+  }
+
+  private renderPauseModal(snapshot: GameStateSnapshot): void {
+    const p = snapshot.profile;
+    const settingsKey = `${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
+    if (settingsKey !== this.lastPauseSettingsKey && !this.isDraggingSlider) {
+      this.lastPauseSettingsKey = settingsKey;
+      this.pauseSettingsHost.innerHTML = renderSettingsControls(p);
+    }
+
+    const buildKey = `${snapshot.ownedUpgrades.map((u) => `${u.id}:${u.stacks}`).join(',')}|${snapshot.synergies.map((s) => `${s.id}:${s.count}:${s.activeTier}`).join(',')}`;
+    if (buildKey !== this.lastPauseBuildKey) {
+      this.lastPauseBuildKey = buildKey;
+      this.pauseBuildHost.innerHTML = renderBuildSummaryHtml(snapshot.ownedUpgrades, snapshot.synergies);
+    }
+  }
+
+  private renderSummaryModal(snapshot: GameStateSnapshot): void {
+    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}`;
+    if (key === this.lastSummaryKey) return;
+    this.lastSummaryKey = key;
+    this.summaryPanel.innerHTML = renderSummaryModalContent(snapshot);
+  }
+}

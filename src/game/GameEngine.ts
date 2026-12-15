@@ -1,0 +1,4908 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// Core 3D Gameplay, Combat, Base-Building, Wave Director & Camera Engine
+// ============================================================================
+
+import * as THREE from 'three';
+import {
+  BIOME_LIST,
+  DIFFICULTIES,
+  ENEMIES,
+  FIELD_LOGS,
+  GAME_CONSTANTS,
+  SYNERGY_BONUSES,
+  TOTAL_CAMPAIGN_WAVES,
+  TOWERS,
+  TOWER_LIST,
+  TOWER_SELL_REFUND_COMBAT,
+  TOWER_SELL_REFUND_PREP,
+  getWaveConfig,
+  getXpForNextLevel,
+  type BiomeId,
+  type DifficultyId,
+  type EnemyId,
+  type MetaUpgradeId,
+  type SpawnDirection,
+  type TowerId,
+  type WaveConfig,
+} from '../data';
+import {
+  PostFXPipeline,
+  VFXSystem,
+  createArkBeaconMesh,
+  createBuildPreview,
+  createEnemyMesh,
+  createPickupMesh,
+  createRangeRingMesh,
+  createResourceNodeMesh,
+  createSurvivorMesh,
+  createTowerMesh,
+  createWastelandEnvironment,
+  createWastelandEnvironmentMap,
+  getGlowSpriteTexture,
+  type ArkBeaconRig,
+  type BuildPreviewRig,
+  type SurvivorRig,
+  type WastelandEnvironment,
+} from '../art';
+import { audioEngine } from '../audio/AudioEngine';
+import type { IGameController, SnapshotListener } from './GameController';
+import { metaStore } from './MetaStore';
+import { NarrativeManager } from './NarrativeManager';
+import { UpgradeSystem, type DraftSource } from './UpgradeSystem';
+import type {
+  ActiveSynergyStatus,
+  AudioSettings,
+  BossHudSnapshot,
+  DraftState,
+  FloatingTextEvent,
+  GameScreen,
+  GameStateSnapshot,
+  GraphicsQuality,
+  MinimapBlip,
+  RunStats,
+  SelectedTowerSnapshot,
+  WavePhase,
+} from './types';
+import type {
+  ActiveSpawnGroup,
+  EnemyEntity,
+  NapalmZone,
+  PendingOrbitalStrike,
+  PickupEntity,
+  ProjectileEntity,
+  ResourceNodeEntity,
+  TowerEntity,
+} from './entities';
+import {
+  clamp,
+  directionToVector,
+  disposeObject3D,
+  dist2D,
+  distSq2D,
+  getBiomeAt,
+  lerp,
+  lerpAngle,
+  resolveCircleCollisions,
+  snapToBuildGrid,
+  type CircleCollider,
+} from './spatial';
+
+const ARENA_PLAYABLE_LIMIT = 86;
+const BEACON_COLLISION_RADIUS = 3.8;
+const BEACON_BUILD_CLEARANCE = 5.2;
+const PLAYER_RADIUS = 0.65;
+const MAX_FLOATING_TEXTS = 40;
+const SNAPSHOT_BROADCAST_INTERVAL = 1 / 18; // ~18Hz smooth HUD updates
+
+const DAY_SKY = new THREE.Color('#3b2c25');
+const NIGHT_SKY = new THREE.Color('#131124');
+const BOSS_SKY = new THREE.Color('#1f0e1c');
+
+const DAY_SUN_COLOR = new THREE.Color('#ffdfb0');
+const NIGHT_SUN_COLOR = new THREE.Color('#7f9cf5');
+const BOSS_SUN_COLOR = new THREE.Color('#f87171');
+
+const DAY_HEMI_SKY = new THREE.Color('#ffe8cc');
+const DAY_HEMI_GROUND = new THREE.Color('#664a3a');
+const NIGHT_HEMI_SKY = new THREE.Color('#4c5c8a');
+const NIGHT_HEMI_GROUND = new THREE.Color('#1d1528');
+
+const TEMP_VEC3 = new THREE.Vector3();
+const TEMP_VEC3_B = new THREE.Vector3();
+const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+function createEmptyRunStats(): RunStats {
+  return {
+    score: 0,
+    wavesCleared: 0,
+    enemiesKilled: 0,
+    bossesKilled: 0,
+    towersBuilt: 0,
+    scrapHarvested: 0,
+    crystalHarvested: 0,
+    relicsOpened: 0,
+    logsDiscovered: 0,
+    damageDealtPlayer: 0,
+    damageDealtTowers: 0,
+    elapsedSeconds: 0,
+    chronoShardsEarned: 0,
+  };
+}
+
+export class GameEngine implements IGameController {
+  // DOM & Three.js Core
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly envMap: THREE.Texture;
+  private readonly postFX: PostFXPipeline;
+  private readonly fog: THREE.FogExp2;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly beaconLight: THREE.PointLight;
+  private readonly playerLight: THREE.PointLight;
+
+  // World Groups & Art Systems
+  private readonly environment: WastelandEnvironment;
+  private readonly beaconRig: ArkBeaconRig;
+  private readonly survivorRig: SurvivorRig;
+  private readonly vfx: VFXSystem;
+  private readonly entitiesRoot: THREE.Group;
+  private readonly dioramaGroup: THREE.Group;
+  private readonly dustPoints: THREE.Points;
+  private readonly dustBasePositions: Float32Array;
+
+  // Shared Projectile Geometries & Materials (Zero per-shot GPU allocation)
+  private readonly playerBulletGeo: THREE.BufferGeometry;
+  private readonly mortarShellGeo: THREE.SphereGeometry;
+  private readonly acidGlobGeo: THREE.DodecahedronGeometry;
+  private readonly playerBulletMat: THREE.MeshBasicMaterial;
+  private readonly playerCritBulletMat: THREE.MeshBasicMaterial;
+  private readonly turretBulletMat: THREE.MeshBasicMaterial;
+  private readonly mortarShellMat: THREE.MeshBasicMaterial;
+  private readonly acidGlobMat: THREE.MeshBasicMaterial;
+  private readonly voidOrbMat: THREE.MeshBasicMaterial;
+  private readonly napalmGeo: THREE.CircleGeometry;
+
+  // Tactical Selection & Aiming Visuals
+  private buildPreview: BuildPreviewRig | null = null;
+  private buildPreviewTowerId: TowerId | null = null;
+  private selectedRangeRing: THREE.Mesh | null = null;
+  private readonly orbitalAimReticle: THREE.Mesh;
+
+  // Subsystems
+  private readonly upgradeSystem: UpgradeSystem;
+  private readonly narrative: NarrativeManager;
+  private readonly listeners = new Set<SnapshotListener>();
+
+  // Lifecycle & Timing
+  private rafId: number | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private disposed = false;
+  private lastFrameMs = 0;
+  private simTime = 0;
+  private dioramaAngle = 0.4;
+  private nightFactor = 0.15;
+  private broadcastAccum = 0;
+  private fpsSmoothed = 60;
+  private uidCounter = 1;
+
+  // Camera State
+  private zoomHeight = 22.5;
+  private readonly cameraTarget = new THREE.Vector3(0, 0, 8.5);
+  private cameraShake = 0;
+
+  // Input State
+  private readonly keysDown = new Set<string>();
+  private readonly mouseNdc = new THREE.Vector2(0, 0);
+  private readonly mouseWorld = new THREE.Vector3(0, 0, 10);
+  private readonly raycaster = new THREE.Raycaster();
+  private mouseLeftDown = false;
+  private lastBuildTowerId: TowerId = 'pulse_turret';
+
+  // Core Game Mode & Wave State
+  private screen: GameScreen = 'title';
+  private difficulty: DifficultyId = 'normal';
+  private phase: WavePhase = 'day';
+  private waveNumber = 1;
+  private currentWaveConfig: WaveConfig = getWaveConfig(1);
+  private isEndless = false;
+  private prepTimeRemaining = 35;
+  private prepTimeTotal = 35;
+  private activeSpawnGroups: ActiveSpawnGroup[] = [];
+  private enemiesTotalInWave = 0;
+  private waveSpawnElapsed = 0;
+
+  // Economy & Progression
+  private scrap = 0;
+  private crystal = 0;
+  private level = 1;
+  private xp = 0;
+  private xpToNext = getXpForNextLevel(1);
+  private runStats: RunStats = createEmptyRunStats();
+  private campaignResultRecorded = false;
+  private chronoAlreadyCommitted = 0;
+
+  // Beacon State
+  private beaconHp: number = GAME_CONSTANTS.beaconBaseMaxHp;
+  private beaconMaxHp: number = GAME_CONSTANTS.beaconBaseMaxHp;
+  private beaconLow50Warned = false;
+  private beaconLow25Warned = false;
+  private arkAegisPulseTimer = 8.0;
+
+  // Survivor "Echo-7" State
+  private playerX = 0;
+  private playerZ = 8.5;
+  private playerVx = 0;
+  private playerVz = 0;
+  private playerAimAngle = 0;
+  private playerHp: number = GAME_CONSTANTS.player.baseMaxHp;
+  private playerMaxHp: number = GAME_CONSTANTS.player.baseMaxHp;
+  private playerShield: number = GAME_CONSTANTS.player.baseShield;
+  private playerMaxShield: number = GAME_CONSTANTS.player.baseShield;
+  private playerLastDamagedTime = -10;
+  private playerHitFlash = 0;
+  private playerRecoil = 0;
+  private playerFireCooldown = 0;
+  private playerShotCounter = 0;
+  private playerInvulnTimer = 0;
+  private playerStunTimer = 0;
+  private dashTimer = 0;
+  private dashGhostTimer = 0;
+  private dashDirX = 0;
+  private dashDirZ = 1;
+  private dashCooldownRemaining = 0;
+  private orbitalCooldownRemaining = 0;
+  private orbitalAiming = false;
+  private overclockCooldownRemaining = 0;
+  private autoAimEnabled = true;
+  private phoenixAvailable = false;
+  private phoenixConsumedThisRun = false;
+
+  // Building, Selection & Draft
+  private buildModeTowerId: TowerId | null = null;
+  private selectedTowerUid: number | null = null;
+  private activeDraft: DraftState | null = null;
+  private pendingDraftQueue: DraftSource[] = [];
+  private prevSynergyTiers: Record<string, number> = {};
+
+  // Banner
+  private bannerText: string | null = null;
+  private bannerSubtext: string | null = null;
+  private bannerAccent = '#38bdf8';
+  private bannerTimer = 0;
+
+  // World Entities
+  private towers: TowerEntity[] = [];
+  private enemies: EnemyEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
+  private resourceNodes: ResourceNodeEntity[] = [];
+  private pickups: PickupEntity[] = [];
+  private pendingOrbitalStrikes: PendingOrbitalStrike[] = [];
+  private napalmZones: NapalmZone[] = [];
+  private floatingTexts: FloatingTextEvent[] = [];
+
+  // Cached Snapshot
+  private latestSnapshot: GameStateSnapshot;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+    const profile = metaStore.getProfile();
+
+    // Sync AudioEngine from saved profile
+    audioEngine.setMasterVolume(profile.audio.masterVolume);
+    audioEngine.setSfxVolume(profile.audio.sfxVolume);
+    audioEngine.setMusicVolume(profile.audio.musicVolume);
+    audioEngine.setMuted(profile.audio.muted);
+    audioEngine.setGameIntensity('title');
+
+    this.upgradeSystem = new UpgradeSystem(profile.metaLevels);
+    this.narrative = new NarrativeManager();
+
+    // Initialize Renderer
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
+    this.container.appendChild(this.renderer.domElement);
+
+    // Scene, Fog & Procedural PBR IBL Environment Reflections
+    this.scene = new THREE.Scene();
+    this.scene.background = DAY_SKY.clone();
+    this.fog = new THREE.FogExp2(DAY_SKY.getHex(), 0.0038);
+    this.scene.fog = this.fog;
+    this.envMap = createWastelandEnvironmentMap(this.renderer);
+    this.scene.environment = this.envMap;
+    this.scene.environmentIntensity = 0.95;
+
+    // Camera
+    const width = this.container.clientWidth || window.innerWidth || 1280;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 320);
+    this.camera.position.set(0, 20, 25);
+    this.camera.lookAt(0, 3.5, 0);
+
+    // Post-Processing Pipeline (Selective HDR UnrealBloom + OutputPass)
+    this.postFX = new PostFXPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      profile.graphicsQuality
+    );
+
+    // Lights
+    this.hemiLight = new THREE.HemisphereLight(DAY_HEMI_SKY, DAY_HEMI_GROUND, 1.15);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(DAY_SUN_COLOR, 2.35);
+    this.sunLight.position.set(36, 56, 28);
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 165;
+    const shadowBound = 54;
+    this.sunLight.shadow.camera.left = -shadowBound;
+    this.sunLight.shadow.camera.right = shadowBound;
+    this.sunLight.shadow.camera.top = shadowBound;
+    this.sunLight.shadow.camera.bottom = -shadowBound;
+    this.sunLight.shadow.bias = -0.0005;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.beaconLight = new THREE.PointLight('#38bdf8', 6.5, 34, 1.4);
+    this.beaconLight.position.set(0, 7.2, 0);
+    this.scene.add(this.beaconLight);
+
+    this.playerLight = new THREE.PointLight('#7dd3fc', 2.4, 18, 1.5);
+    this.playerLight.position.set(0, 2.6, 8.5);
+    this.scene.add(this.playerLight);
+
+    // Apply Graphics Quality (shadows & pixelRatio)
+    this.applyGraphicsQuality(profile.graphicsQuality);
+    this.handleResize();
+
+    // Shared Projectile Resources (HDR-boosted for crisp UnrealBloom glow)
+    const bulletGeo = new THREE.CapsuleGeometry(0.11, 0.52, 4, 8);
+    bulletGeo.rotateX(Math.PI / 2);
+    this.playerBulletGeo = bulletGeo;
+    this.mortarShellGeo = new THREE.SphereGeometry(0.42, 10, 10);
+    this.acidGlobGeo = new THREE.DodecahedronGeometry(0.34, 1);
+    this.napalmGeo = new THREE.CircleGeometry(1, 24);
+    this.napalmGeo.rotateX(-Math.PI / 2);
+
+    this.playerBulletMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#7dd3fc').multiplyScalar(1.85),
+      toneMapped: false,
+    });
+    this.playerCritBulletMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fde047').multiplyScalar(2.1),
+      toneMapped: false,
+    });
+    this.turretBulletMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#38bdf8').multiplyScalar(1.9),
+      toneMapped: false,
+    });
+    this.mortarShellMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fb923c').multiplyScalar(2.0),
+      toneMapped: false,
+    });
+    this.acidGlobMat = new THREE.MeshBasicMaterial({ color: '#a3e635' });
+    this.voidOrbMat = new THREE.MeshBasicMaterial({ color: '#ec4899' });
+
+    // Environment, Ark Beacon, Survivor, VFX
+    this.environment = createWastelandEnvironment();
+    this.scene.add(this.environment.group);
+
+    this.beaconRig = createArkBeaconMesh();
+    this.scene.add(this.beaconRig.group);
+
+    this.survivorRig = createSurvivorMesh();
+    this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
+    this.scene.add(this.survivorRig.group);
+
+    this.entitiesRoot = new THREE.Group();
+    this.entitiesRoot.name = 'EntitiesRoot';
+    this.scene.add(this.entitiesRoot);
+
+    this.dioramaGroup = new THREE.Group();
+    this.dioramaGroup.name = 'TitleDioramaGroup';
+    this.scene.add(this.dioramaGroup);
+
+    this.vfx = new VFXSystem(this.scene);
+
+    // Orbital Aim Reticle
+    this.orbitalAimReticle = createRangeRingMesh(GAME_CONSTANTS.player.orbitalBaseRadius, '#ef4444');
+    this.orbitalAimReticle.visible = false;
+    this.scene.add(this.orbitalAimReticle);
+
+    // Atmospheric Dust Motes
+    const dustCount = 240;
+    const dustPos = new Float32Array(dustCount * 3);
+    this.dustBasePositions = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const x = (Math.random() - 0.5) * 95;
+      const y = 0.6 + Math.random() * 14;
+      const z = (Math.random() - 0.5) * 95;
+      dustPos[i * 3] = x;
+      dustPos[i * 3 + 1] = y;
+      dustPos[i * 3 + 2] = z;
+      this.dustBasePositions[i * 3] = x;
+      this.dustBasePositions[i * 3 + 1] = y;
+      this.dustBasePositions[i * 3 + 2] = z;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      map: getGlowSpriteTexture(),
+      color: '#fde68a',
+      size: 0.72,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints.frustumCulled = false;
+    this.scene.add(this.dustPoints);
+
+    // Build Title Screen Showcase Diorama
+    this.buildTitleDiorama();
+
+    // Build initial snapshot
+    this.latestSnapshot = this.buildSnapshot();
+
+    // Attach Input & Resize Listeners
+    this.bindEvents();
+    this.installDebugHook();
+
+    // Start Animation Loop
+    this.lastFrameMs = performance.now();
+    this.rafId = window.requestAnimationFrame(this.frameLoop);
+  }
+
+  // ==========================================================================
+  // Public IGameController Implementation
+  // ==========================================================================
+
+  public subscribe(listener: SnapshotListener): () => void {
+    this.listeners.add(listener);
+    listener(this.latestSnapshot);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getSnapshot(): GameStateSnapshot {
+    return this.latestSnapshot;
+  }
+
+  public startRun(difficulty: DifficultyId): void {
+    audioEngine.unlock();
+    audioEngine.playUiClick();
+
+    this.clearTitleDiorama();
+    this.clearRunEntities();
+
+    this.difficulty = difficulty;
+    const diffCfg = DIFFICULTIES[difficulty];
+    const profile = metaStore.getProfile();
+
+    this.upgradeSystem.reset(profile.metaLevels);
+    this.narrative.reset();
+
+    const stats = this.upgradeSystem.getStats();
+
+    // Reset Run State
+    this.screen = 'playing';
+    this.phase = 'day';
+    this.waveNumber = 1;
+    this.isEndless = false;
+    this.currentWaveConfig = getWaveConfig(1);
+    this.prepTimeTotal = Math.max(12, this.currentWaveConfig.prepDuration + diffCfg.prepTimeOffsetSec);
+    this.prepTimeRemaining = this.prepTimeTotal;
+    this.activeSpawnGroups = [];
+    this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
+    this.waveSpawnElapsed = 0;
+
+    // Resources
+    this.scrap =
+      GAME_CONSTANTS.startingScrap +
+      diffCfg.startingScrapBonus +
+      Math.round(stats.flags['starting_scrap_bonus'] ?? 0);
+    this.crystal =
+      GAME_CONSTANTS.startingCrystal +
+      diffCfg.startingCrystalBonus +
+      Math.round(stats.flags['starting_crystal_bonus'] ?? 0);
+    this.level = 1;
+    this.xp = 0;
+    this.xpToNext = getXpForNextLevel(1);
+    this.runStats = createEmptyRunStats();
+    this.campaignResultRecorded = false;
+    this.chronoAlreadyCommitted = 0;
+
+    // Beacon
+    this.beaconMaxHp = stats.beaconMaxHp;
+    this.beaconHp = this.beaconMaxHp;
+    this.beaconLow50Warned = false;
+    this.beaconLow25Warned = false;
+    this.arkAegisPulseTimer = 8.0;
+
+    // Survivor
+    this.playerX = 0;
+    this.playerZ = 9.0;
+    this.playerVx = 0;
+    this.playerVz = 0;
+    this.playerAimAngle = 0;
+    this.playerMaxHp = stats.playerMaxHp;
+    this.playerHp = this.playerMaxHp;
+    this.playerMaxShield = stats.playerMaxShield;
+    this.playerShield = this.playerMaxShield;
+    this.playerLastDamagedTime = -10;
+    this.playerHitFlash = 0;
+    this.playerRecoil = 0;
+    this.playerFireCooldown = 0;
+    this.playerShotCounter = 0;
+    this.playerInvulnTimer = 0;
+    this.playerStunTimer = 0;
+    this.dashTimer = 0;
+    this.dashCooldownRemaining = 0;
+    this.orbitalCooldownRemaining = 0;
+    this.orbitalAiming = false;
+    this.overclockCooldownRemaining = 0;
+    this.phoenixConsumedThisRun = false;
+    this.phoenixAvailable = false;
+    this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
+    this.survivorRig.setShieldRatio(this.playerMaxShield > 0 ? 1 : 0);
+    this.survivorRig.setHitFlash(0);
+
+    // Selection & Draft
+    this.selectBuildTower(null);
+    this.setSelectedTower(null);
+    this.orbitalAimReticle.visible = false;
+    this.activeDraft = null;
+    this.pendingDraftQueue = [];
+    this.prevSynergyTiers = {};
+    for (const s of this.upgradeSystem.getSynergyStatuses()) {
+      this.prevSynergyTiers[s.id] = s.activeTier;
+    }
+
+    // Snap camera directly behind player
+    this.cameraTarget.set(this.playerX, 0, this.playerZ);
+    this.camera.position.set(
+      this.playerX,
+      this.zoomHeight,
+      this.playerZ + this.zoomHeight * 0.88
+    );
+    this.camera.lookAt(this.cameraTarget);
+
+    // Populate Wasteland Biomes (Scrap, Crystal, Relics, 8 Field Logs)
+    this.populateWastelandNodes();
+
+    // Audio & Intro Narrative
+    audioEngine.setGameIntensity('day');
+    this.narrative.trigger('intro');
+    this.showBanner(
+      `第 1 波 · ${this.currentWaveConfig.title}`,
+      '白昼整备阶段 · 建造防线并探索废土',
+      '#38bdf8',
+      3.8
+    );
+
+    if (diffCfg.freeStartingDraft) {
+      this.enqueueDraft('starting_bonus');
+    }
+
+    this.broadcastSnapshot();
+  }
+
+  public continueEndless(): void {
+    if (this.screen !== 'victory') return;
+    audioEngine.unlock();
+    audioEngine.playWaveStart(false);
+
+    this.isEndless = true;
+    this.screen = 'playing';
+    this.advanceToNextDayWave();
+    this.narrative.trigger('endless_milestone', this.waveNumber);
+    this.showBanner(
+      '无尽余烬协议激活',
+      `第 ${this.waveNumber} 波整备开始 · 敌军将持续进化`,
+      '#c084fc',
+      4.0
+    );
+    this.broadcastSnapshot();
+  }
+
+  public restartRun(): void {
+    this.startRun(this.difficulty);
+  }
+
+  public returnToTitle(): void {
+    audioEngine.playUiClick();
+    this.clearRunEntities();
+    this.selectBuildTower(null);
+    this.setSelectedTower(null);
+    this.orbitalAiming = false;
+    this.orbitalAimReticle.visible = false;
+    this.activeDraft = null;
+    this.pendingDraftQueue = [];
+    this.bannerText = null;
+    this.bannerSubtext = null;
+    this.narrative.reset();
+
+    this.screen = 'title';
+    this.phase = 'day';
+    this.playerX = 0;
+    this.playerZ = 8.5;
+    this.playerAimAngle = 0;
+    this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
+    this.survivorRig.setShieldRatio(1);
+    this.buildTitleDiorama();
+    audioEngine.setGameIntensity('title');
+    this.broadcastSnapshot();
+  }
+
+  public togglePause(): void {
+    if (this.screen === 'playing') {
+      this.setPaused(true);
+    } else if (this.screen === 'paused') {
+      this.setPaused(false);
+    }
+  }
+
+  public setPaused(paused: boolean): void {
+    if (paused && this.screen === 'playing') {
+      this.screen = 'paused';
+      this.keysDown.clear();
+      this.mouseLeftDown = false;
+      audioEngine.playUiClick();
+      this.broadcastSnapshot();
+    } else if (!paused && this.screen === 'paused') {
+      this.screen = 'playing';
+      audioEngine.playUiClick();
+      this.broadcastSnapshot();
+    }
+  }
+
+  public selectBuildTower(towerId: TowerId | null): void {
+    if (towerId && this.screen !== 'playing') return;
+
+    // Toggle off if pressing the same tower again
+    if (towerId !== null && this.buildModeTowerId === towerId) {
+      towerId = null;
+    }
+
+    this.buildModeTowerId = towerId;
+    if (towerId) {
+      this.lastBuildTowerId = towerId;
+      this.orbitalAiming = false;
+      this.orbitalAimReticle.visible = false;
+      this.setSelectedTower(null);
+      audioEngine.playUiClick();
+    }
+
+    this.rebuildBuildPreviewMesh();
+    this.broadcastSnapshot();
+  }
+
+  public cancelBuildOrSelection(): void {
+    let changed = false;
+    if (this.buildModeTowerId !== null) {
+      this.buildModeTowerId = null;
+      this.rebuildBuildPreviewMesh();
+      changed = true;
+    }
+    if (this.orbitalAiming) {
+      this.orbitalAiming = false;
+      this.orbitalAimReticle.visible = false;
+      changed = true;
+    }
+    if (this.selectedTowerUid !== null) {
+      this.setSelectedTower(null);
+      changed = true;
+    }
+    if (changed) {
+      audioEngine.playUiClick();
+      this.broadcastSnapshot();
+    }
+  }
+
+  public upgradeSelectedTower(): boolean {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return false;
+    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid);
+    if (!tower || tower.level >= 3) return false;
+
+    const cfg = TOWERS[tower.towerId];
+    const nextLevel = (tower.level + 1) as 2 | 3;
+    const nextStats = cfg.levels[nextLevel - 1];
+    const cost = this.upgradeSystem.getDiscountedTowerCost(
+      nextStats.scrapCost,
+      nextStats.crystalCost
+    );
+
+    if (this.scrap < cost.scrap || this.crystal < cost.crystal) {
+      audioEngine.playError();
+      return false;
+    }
+
+    this.scrap -= cost.scrap;
+    this.crystal -= cost.crystal;
+    tower.investedScrap += cost.scrap;
+    tower.investedCrystal += cost.crystal;
+    tower.level = nextLevel;
+
+    const stats = this.upgradeSystem.getStats();
+    const newMaxHp = Math.round(nextStats.maxHp * stats.towerMaxHpMult);
+    const hpDiff = Math.max(0, newMaxHp - tower.maxHp);
+    tower.maxHp = newMaxHp;
+    tower.hp = Math.min(tower.maxHp, tower.hp + hpDiff + Math.round(tower.maxHp * 0.25));
+    tower.maxShield = nextStats.shieldHp ?? 0;
+    tower.shield = tower.maxShield;
+
+    // Replace visual rig cleanly
+    this.entitiesRoot.remove(tower.rig.group);
+    disposeObject3D(tower.rig.group);
+    const newRig = createTowerMesh(tower.towerId, tower.level);
+    newRig.group.position.set(tower.x, 0, tower.z);
+    newRig.setHealthRatio(tower.hp / tower.maxHp);
+    this.entitiesRoot.add(newRig.group);
+    tower.rig = newRig;
+
+    this.updateSelectedRangeRing(tower);
+    audioEngine.playUpgrade();
+    this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.2, tower.z), 3.6, cfg.accentColor, 0.45);
+    this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.4, tower.z), cfg.accentColor, 14, 7, 0.24);
+    this.spawnFloatingText(tower.x, 2.5, tower.z, `LV.${tower.level} 升级!`, '#fde047', 1.15);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public repairSelectedTower(): boolean {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return false;
+    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid);
+    if (!tower || tower.hp >= tower.maxHp) return false;
+
+    const repairCost = this.computeTowerRepairCost(tower);
+    if (this.scrap < repairCost) {
+      audioEngine.playError();
+      return false;
+    }
+
+    this.scrap -= repairCost;
+    tower.hp = tower.maxHp;
+    tower.rig.setHealthRatio(1);
+    audioEngine.playBuild();
+    this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
+    this.spawnFloatingText(tower.x, 2.2, tower.z, '已修复', '#4ade80', 1.0);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public sellSelectedTower(): boolean {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return false;
+    const idx = this.towers.findIndex((t) => t.uid === this.selectedTowerUid);
+    if (idx < 0) return false;
+
+    const tower = this.towers[idx];
+    const ratio = this.phase === 'day' ? TOWER_SELL_REFUND_PREP : TOWER_SELL_REFUND_COMBAT;
+    const scrapRefund = Math.round(tower.investedScrap * ratio);
+    const crystalRefund = Math.round(tower.investedCrystal * ratio);
+
+    this.scrap += scrapRefund;
+    this.crystal += crystalRefund;
+    this.entitiesRoot.remove(tower.rig.group);
+    disposeObject3D(tower.rig.group);
+    this.towers.splice(idx, 1);
+    this.setSelectedTower(null);
+
+    audioEngine.playSell();
+    this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.0, tower.z), '#fb923c', 12, 6, 0.22);
+    this.spawnFloatingText(
+      tower.x,
+      2.0,
+      tower.z,
+      `+${scrapRefund}废料${crystalRefund > 0 ? ` +${crystalRefund}晶核` : ''}`,
+      '#fb923c',
+      1.0
+    );
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public repairBeacon(): boolean {
+    if (this.screen !== 'playing') return false;
+    if (this.beaconHp >= this.beaconMaxHp) return false;
+
+    const cost = GAME_CONSTANTS.beaconManualRepairScrapCost;
+    if (this.scrap < cost) {
+      audioEngine.playError();
+      return false;
+    }
+
+    this.scrap -= cost;
+    const heal = GAME_CONSTANTS.beaconManualRepairHp;
+    this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + heal);
+    this.beaconRig.triggerPulse();
+    audioEngine.playUpgrade();
+    this.vfx.spawnShockwave(new THREE.Vector3(0, 0.3, 0), 6.5, '#38bdf8', 0.55);
+    this.spawnFloatingText(0, 5.2, 0, `+${heal} 信标耐久`, '#38bdf8', 1.2);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public launchWaveEarly(): void {
+    if (this.screen !== 'playing' || this.phase !== 'day') return;
+
+    const bonus = this.computeEarlyLaunchBonus();
+    if (bonus > 0) {
+      this.scrap += bonus;
+      this.runStats.scrapHarvested += bonus;
+      this.spawnFloatingText(
+        this.playerX,
+        2.5,
+        this.playerZ,
+        `提前迎战 +${bonus} 废料!`,
+        '#fde047',
+        1.2
+      );
+      audioEngine.playPickup('scrap');
+    }
+    this.startNightWave();
+  }
+
+  public toggleAutoAim(): void {
+    this.autoAimEnabled = !this.autoAimEnabled;
+    audioEngine.playUiClick();
+    if (this.screen === 'playing') {
+      this.spawnFloatingText(
+        this.playerX,
+        2.4,
+        this.playerZ,
+        this.autoAimEnabled ? '自动瞄准: 开启' : '自动瞄准: 手动',
+        '#7dd3fc',
+        1.0
+      );
+    }
+    this.broadcastSnapshot();
+  }
+
+  public triggerOrbitalStrikeMode(): void {
+    if (this.screen !== 'playing') return;
+    if (this.orbitalCooldownRemaining > 0) {
+      audioEngine.playError();
+      return;
+    }
+
+    if (this.orbitalAiming) {
+      // Pressing Q a second time immediately drops Orbital Strike on densest enemy cluster or cursor
+      const target = this.findBestOrbitalTarget();
+      this.launchOrbitalStrikeAt(target.x, target.z);
+      return;
+    }
+
+    this.selectBuildTower(null);
+    this.setSelectedTower(null);
+    this.orbitalAiming = true;
+    const stats = this.upgradeSystem.getStats();
+    this.orbitalAimReticle.scale.set(stats.orbitalRadius, 1, stats.orbitalRadius);
+    this.orbitalAimReticle.visible = true;
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
+  }
+
+  public triggerOverclockPulse(): void {
+    if (this.screen !== 'playing') return;
+    if (this.overclockCooldownRemaining > 0) {
+      audioEngine.playError();
+      return;
+    }
+
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+    this.overclockCooldownRemaining = stats.overclockCooldown;
+
+    const radius = pCfg.overclockRadius;
+    const power = stats.overclockPower;
+    const duration = pCfg.overclockDurationSec;
+    const healRatio = pCfg.overclockHealRatio * power;
+
+    // Heal Echo-7
+    const playerHeal = Math.round(this.playerMaxHp * healRatio);
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + playerHeal);
+    this.playerShield = Math.min(
+      this.playerMaxShield,
+      this.playerShield + Math.round(this.playerMaxShield * 0.4)
+    );
+
+    // Heal & Overclock nearby towers
+    let buffedCount = 0;
+    for (const tower of this.towers) {
+      if (dist2D(this.playerX, this.playerZ, tower.x, tower.z) <= radius) {
+        const heal = Math.round(tower.maxHp * healRatio);
+        tower.hp = Math.min(tower.maxHp, tower.hp + heal);
+        tower.overclockTimer = Math.max(tower.overclockTimer, duration);
+        tower.rig.setHealthRatio(tower.hp / tower.maxHp);
+        buffedCount++;
+      }
+    }
+
+    // Heal Beacon if nearby
+    if (dist2D(this.playerX, this.playerZ, 0, 0) <= radius + 4.5 && this.beaconHp < this.beaconMaxHp) {
+      const beaconHeal = Math.min(
+        Math.round(pCfg.overclockBeaconHealCap * power),
+        Math.round(this.beaconMaxHp * healRatio)
+      );
+      this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + beaconHeal);
+      this.beaconRig.triggerPulse();
+      this.spawnFloatingText(0, 5.4, 0, `+${beaconHeal} 信标抢修`, '#4ade80', 1.2);
+    }
+
+    audioEngine.playOverclock();
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.2, this.playerZ), radius, '#38bdf8', 0.65);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), radius * 0.72, '#fde047', 0.45);
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.2, this.playerZ), '#38bdf8', 18, 10, 0.26);
+    this.spawnFloatingText(
+      this.playerX,
+      2.6,
+      this.playerZ,
+      buffedCount > 0 ? `脉冲超频! (${buffedCount}座炮塔)` : '脉冲超频!',
+      '#fde047',
+      1.2
+    );
+    this.broadcastSnapshot();
+  }
+
+  public pickDraftCard(index: number): boolean {
+    if (this.screen !== 'draft' || !this.activeDraft) return false;
+    const card = this.activeDraft.choices[index];
+    if (!card) return false;
+
+    const prevStats = this.upgradeSystem.getStats();
+    const added = this.upgradeSystem.addUpgrade(card.id);
+    if (!added) return false;
+
+    const nextStats = this.upgradeSystem.getStats();
+    audioEngine.playCardPick();
+
+    // Scale HP/Shield/Beacon/Tower Max HP cleanly without losing HP ratio
+    if (nextStats.playerMaxHp > this.playerMaxHp) {
+      const delta = nextStats.playerMaxHp - this.playerMaxHp;
+      this.playerMaxHp = nextStats.playerMaxHp;
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + delta);
+    }
+    if (nextStats.playerMaxShield > this.playerMaxShield) {
+      const delta = nextStats.playerMaxShield - this.playerMaxShield;
+      this.playerMaxShield = nextStats.playerMaxShield;
+      this.playerShield = Math.min(this.playerMaxShield, this.playerShield + delta);
+    }
+    if (nextStats.beaconMaxHp > this.beaconMaxHp) {
+      const delta = nextStats.beaconMaxHp - this.beaconMaxHp;
+      this.beaconMaxHp = nextStats.beaconMaxHp;
+      this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + delta);
+    }
+    if (nextStats.towerMaxHpMult !== prevStats.towerMaxHpMult) {
+      const ratio = nextStats.towerMaxHpMult / Math.max(0.1, prevStats.towerMaxHpMult);
+      for (const tower of this.towers) {
+        const nextMax = Math.round(
+          TOWERS[tower.towerId].levels[tower.level - 1].maxHp * nextStats.towerMaxHpMult
+        );
+        const delta = Math.max(0, nextMax - tower.maxHp);
+        tower.maxHp = nextMax;
+        tower.hp = Math.min(tower.maxHp, Math.round(tower.hp * ratio + delta * 0.25));
+        tower.rig.setHealthRatio(tower.hp / tower.maxHp);
+      }
+    }
+
+    // Handle one-time special flags
+    if (card.id === 'quantum_printer') {
+      this.scrap += 120;
+      this.crystal += 25;
+      this.runStats.scrapHarvested += 120;
+      this.runStats.crystalHarvested += 25;
+      this.spawnFloatingText(this.playerX, 2.7, this.playerZ, '+120废料 +25晶核!', '#fde047', 1.25);
+    }
+    if (card.id === 'phoenix_protocol' && !this.phoenixConsumedThisRun) {
+      this.phoenixAvailable = true;
+    }
+
+    // Check newly unlocked Synergy Evolutions
+    const synergies = this.upgradeSystem.getSynergyStatuses();
+    for (const syn of synergies) {
+      const oldTier = this.prevSynergyTiers[syn.id] ?? 0;
+      if (syn.activeTier > oldTier) {
+        this.prevSynergyTiers[syn.id] = syn.activeTier;
+        const synCfg = SYNERGY_BONUSES[syn.id];
+        const tierLabel = syn.activeTier === 4 ? synCfg.tiers[1].tierName : synCfg.tiers[0].tierName;
+        this.showBanner(
+          `羁绊激活 · ${synCfg.name}`,
+          tierLabel,
+          synCfg.accentColor,
+          3.8
+        );
+        this.spawnFloatingText(this.playerX, 3.1, this.playerZ, `SYNERGY! ${synCfg.name}`, synCfg.accentColor, 1.35);
+        this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.playerX, 0, this.playerZ));
+        audioEngine.playUpgrade();
+      }
+    }
+
+    // Pop next queued draft or return to playing
+    const nextSource = this.pendingDraftQueue.shift();
+    if (nextSource) {
+      const nextDraft = this.upgradeSystem.rollDraftChoices(nextSource);
+      if (nextDraft.choices.length > 0) {
+        this.activeDraft = nextDraft;
+        this.screen = 'draft';
+      } else {
+        this.activeDraft = null;
+        this.screen = 'playing';
+      }
+    } else {
+      this.activeDraft = null;
+      this.screen = 'playing';
+    }
+
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public rerollDraft(): boolean {
+    if (this.screen !== 'draft' || !this.activeDraft) return false;
+    const rerolled = this.upgradeSystem.rerollDraft(this.activeDraft);
+    if (!rerolled) {
+      audioEngine.playError();
+      return false;
+    }
+    this.activeDraft = rerolled;
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public dismissTransmission(): void {
+    this.narrative.dismissTransmission();
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
+  }
+
+  public purchaseMetaUpgrade(id: MetaUpgradeId): boolean {
+    const res = metaStore.purchaseMetaUpgrade(id);
+    if (!res.ok) {
+      audioEngine.playError();
+      return false;
+    }
+    audioEngine.playUpgrade();
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public refundAllMetaUpgrades(): void {
+    metaStore.refundAllMetaUpgrades();
+    audioEngine.playSell();
+    this.broadcastSnapshot();
+  }
+
+  public setGraphicsQuality(q: GraphicsQuality): void {
+    metaStore.setGraphicsQuality(q);
+    this.applyGraphicsQuality(q);
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
+  }
+
+  public setAudioSettings(partial: Partial<AudioSettings>): void {
+    metaStore.setAudioSettings(partial);
+    const audio = metaStore.getProfile().audio;
+    audioEngine.setMasterVolume(audio.masterVolume);
+    audioEngine.setSfxVolume(audio.sfxVolume);
+    audioEngine.setMusicVolume(audio.musicVolume);
+    audioEngine.setMuted(audio.muted);
+    this.broadcastSnapshot();
+  }
+
+  public dismissTutorial(): void {
+    metaStore.dismissTutorial();
+    this.broadcastSnapshot();
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    this.unbindEvents();
+    if (window.__GAME_DEBUG__) {
+      delete window.__GAME_DEBUG__;
+    }
+
+    this.clearTitleDiorama();
+    this.clearRunEntities();
+    this.rebuildBuildPreviewMesh();
+    this.setSelectedTower(null);
+
+    this.vfx.dispose();
+    this.environment.dispose();
+    disposeObject3D(this.beaconRig.group);
+    disposeObject3D(this.survivorRig.group);
+    disposeObject3D(this.orbitalAimReticle);
+    disposeObject3D(this.dustPoints);
+
+    this.playerBulletGeo.dispose();
+    this.mortarShellGeo.dispose();
+    this.acidGlobGeo.dispose();
+    this.napalmGeo.dispose();
+    this.playerBulletMat.dispose();
+    this.playerCritBulletMat.dispose();
+    this.turretBulletMat.dispose();
+    this.mortarShellMat.dispose();
+    this.acidGlobMat.dispose();
+    this.voidOrbMat.dispose();
+
+    this.postFX.dispose();
+    this.envMap.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+
+    this.listeners.clear();
+  }
+
+  // ==========================================================================
+  // Main 60fps Frame Loop
+  // ==========================================================================
+
+  private readonly frameLoop = (nowMs: number): void => {
+    if (this.disposed) return;
+
+    const rawDt = Math.max(0.001, (nowMs - this.lastFrameMs) / 1000);
+    this.lastFrameMs = nowMs;
+    const dt = Math.min(0.05, rawDt); // Clamped delta-time for deterministic physics
+
+    // Smoothed FPS counter
+    const instFps = 1 / Math.max(0.004, rawDt);
+    this.fpsSmoothed = lerp(this.fpsSmoothed, instFps, 0.12);
+
+    this.updateFrame(dt);
+    this.postFX.render();
+
+    this.rafId = window.requestAnimationFrame(this.frameLoop);
+  };
+
+  private updateFrame(dt: number): void {
+    if (this.screen === 'title') {
+      this.simTime += dt;
+      this.updateTitleDiorama(dt);
+      this.updateAtmosphere(dt, 0.15, false);
+      this.updateAmbientDust(dt);
+      this.vfx.update(dt);
+      return;
+    }
+
+    // Even when paused/draft/victory/defeat, update narrative/floating projection smoothly?
+    // When paused or draft: freeze gameplay simulation completely!
+    if (this.screen === 'paused' || this.screen === 'draft') {
+      this.updateFloatingTextProjections();
+      return;
+    }
+
+    if (this.screen === 'victory' || this.screen === 'defeat') {
+      this.simTime += dt;
+      this.narrative.update(dt);
+      this.vfx.update(dt);
+      this.updateAtmosphere(dt, this.screen === 'victory' ? 0.0 : 0.9, false);
+      this.updateAmbientDust(dt);
+      this.beaconRig.update(
+        this.simTime,
+        dt,
+        this.beaconHp / Math.max(1, this.beaconMaxHp),
+        this.nightFactor
+      );
+      this.dioramaAngle += dt * 0.16;
+      const r = 26;
+      this.camera.position.set(
+        Math.cos(this.dioramaAngle) * r,
+        20,
+        Math.sin(this.dioramaAngle) * r
+      );
+      this.camera.lookAt(0, 3.2, 0);
+      this.broadcastAccum += dt;
+      if (this.broadcastAccum >= SNAPSHOT_BROADCAST_INTERVAL) {
+        this.broadcastAccum = 0;
+        this.broadcastSnapshot();
+      }
+      return;
+    }
+
+    // Active 'playing' Simulation Step
+    this.simTime += dt;
+    this.runStats.elapsedSeconds += dt;
+
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) {
+        this.bannerText = null;
+        this.bannerSubtext = null;
+      }
+    }
+
+    this.narrative.update(dt);
+
+    const isBossAlive = this.enemies.some((e) => ENEMIES[e.enemyId].isBoss);
+    const targetNight = this.phase === 'night' ? (isBossAlive ? 1.0 : 0.92) : 0.0;
+    this.updateAtmosphere(dt, targetNight, isBossAlive);
+    this.updateAmbientDust(dt);
+    this.environment.update(this.simTime, dt, this.nightFactor);
+    this.beaconRig.update(
+      this.simTime,
+      dt,
+      this.beaconHp / Math.max(1, this.beaconMaxHp),
+      this.nightFactor
+    );
+
+    this.updateWaveDirector(dt);
+    this.updatePlayer(dt);
+    this.updateArkAegisSynergy(dt);
+    this.updateTowers(dt);
+    this.updateEnemies(dt);
+    this.updateProjectiles(dt);
+    this.updatePendingOrbitalStrikes(dt);
+    this.updateNapalmZones(dt);
+    this.updateResourceNodes(dt);
+    this.updatePickups(dt);
+    this.updateBuildPreview();
+    this.updateCamera(dt);
+    this.vfx.update(dt);
+    this.updateFloatingTexts(dt);
+
+    // Check Defeat conditions
+    this.checkEndConditions();
+
+    // Throttled HUD Snapshot Broadcast
+    this.broadcastAccum += dt;
+    if (this.broadcastAccum >= SNAPSHOT_BROADCAST_INTERVAL) {
+      this.broadcastAccum = 0;
+      this.broadcastSnapshot();
+    }
+  }
+
+  // ==========================================================================
+  // Title Screen Live 3D Diorama
+  // ==========================================================================
+
+  private buildTitleDiorama(): void {
+    this.clearTitleDiorama();
+    const demoSpecs: Array<{ id: TowerId; level: 1 | 2 | 3; x: number; z: number; yaw: number }> = [
+      { id: 'pulse_turret', level: 2, x: -8, z: -8, yaw: -2.4 },
+      { id: 'plasma_mortar', level: 2, x: 8, z: -8, yaw: 2.4 },
+      { id: 'cryo_pylon', level: 2, x: -8, z: 8, yaw: -0.7 },
+      { id: 'arc_tesla', level: 2, x: 8, z: 8, yaw: 0.7 },
+      { id: 'solar_collector', level: 2, x: -12, z: 0, yaw: 0 },
+      { id: 'alloy_wall', level: 3, x: 0, z: -12, yaw: 0 },
+      { id: 'alloy_wall', level: 3, x: 12, z: 0, yaw: Math.PI / 2 },
+    ];
+    for (const spec of demoSpecs) {
+      const rig = createTowerMesh(spec.id, spec.level);
+      rig.group.position.set(spec.x, 0, spec.z);
+      rig.group.rotation.y = spec.yaw;
+      rig.group.userData['dioramaRig'] = rig;
+      this.dioramaGroup.add(rig.group);
+    }
+  }
+
+  private clearTitleDiorama(): void {
+    while (this.dioramaGroup.children.length > 0) {
+      const child = this.dioramaGroup.children[0];
+      this.dioramaGroup.remove(child);
+      disposeObject3D(child);
+    }
+  }
+
+  private updateTitleDiorama(dt: number): void {
+    this.dioramaAngle += dt * 0.14;
+    const radius = 27.5;
+    const camX = Math.cos(this.dioramaAngle) * radius;
+    const camZ = Math.sin(this.dioramaAngle) * radius;
+    this.camera.position.set(camX, 18.5 + Math.sin(this.simTime * 0.45) * 1.1, camZ);
+    this.camera.lookAt(0, 3.8, 0);
+
+    this.environment.update(this.simTime, dt, 0.15);
+    this.beaconRig.update(this.simTime, dt, 1.0, 0.15);
+    this.survivorRig.group.position.set(0, 0, 8.5);
+    this.survivorRig.update(this.simTime, dt, 0, Math.sin(this.simTime * 0.5) * 0.35, false, 0);
+
+    for (const child of this.dioramaGroup.children) {
+      const rig = child.userData['dioramaRig'] as { update?: (t: number, d: number, yaw: number, rec: number, oc: boolean) => void } | undefined;
+      rig?.update?.(this.simTime, dt, Math.sin(this.simTime * 0.6) * 0.5, 0, false);
+    }
+  }
+
+  // ==========================================================================
+  // Dynamic Day <-> Night Lighting, Atmosphere & Dust Motes
+  // ==========================================================================
+
+  private updateAtmosphere(dt: number, targetNight: number, isBoss: boolean): void {
+    this.nightFactor = lerp(this.nightFactor, targetNight, Math.min(1, dt * 1.4));
+    const nf = this.nightFactor;
+
+    const targetNightSky = isBoss ? BOSS_SKY : NIGHT_SKY;
+    const bg = this.scene.background as THREE.Color;
+    bg.copy(DAY_SKY).lerp(targetNightSky, nf);
+    this.fog.color.copy(bg);
+    this.fog.density = lerp(0.0041, isBoss ? 0.0068 : 0.006, nf);
+
+    const targetSun = isBoss ? BOSS_SUN_COLOR : NIGHT_SUN_COLOR;
+    this.sunLight.color.copy(DAY_SUN_COLOR).lerp(targetSun, nf);
+    this.sunLight.intensity = lerp(2.55, 1.52, nf);
+
+    this.hemiLight.color.copy(DAY_HEMI_SKY).lerp(NIGHT_HEMI_SKY, nf);
+    this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nf);
+    this.hemiLight.intensity = lerp(1.28, 1.05, nf);
+    this.scene.environmentIntensity = lerp(0.98, 0.56, nf);
+
+    // Keep shadow frustum anchored smoothly between Outpost and Player
+    const focusX = this.screen === 'title' ? 0 : this.playerX * 0.45;
+    const focusZ = this.screen === 'title' ? 0 : this.playerZ * 0.45;
+    this.sunLight.position.set(focusX + 36, 56, focusZ + 28);
+    this.sunLight.target.position.set(focusX, 0, focusZ);
+    this.sunLight.target.updateMatrixWorld();
+
+    // Beacon light color reacts to Beacon HP
+    const hpRatio = this.beaconHp / Math.max(1, this.beaconMaxHp);
+    if (hpRatio > 0.5) {
+      this.beaconLight.color.set('#38bdf8');
+    } else if (hpRatio > 0.25) {
+      this.beaconLight.color.set('#f59e0b');
+    } else {
+      this.beaconLight.color.set('#ef4444');
+    }
+    this.beaconLight.intensity = 5.5 + nf * 4.5 + Math.sin(this.simTime * 3.0) * 0.6;
+
+    this.playerLight.position.set(this.playerX, 2.8, this.playerZ);
+    this.playerLight.intensity = 2.2 + nf * 4.2;
+  }
+
+  private updateAmbientDust(_dt: number): void {
+    const posAttr = this.dustPoints.geometry.attributes.position as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const base = this.dustBasePositions;
+    const cx = this.screen === 'title' ? 0 : this.playerX;
+    const cz = this.screen === 'title' ? 0 : this.playerZ;
+    const t = this.simTime;
+
+    for (let i = 0; i < arr.length; i += 3) {
+      const idx = i / 3;
+      const bx = base[i];
+      const by = base[i + 1];
+      const bz = base[i + 2];
+      arr[i] = cx + (((bx + t * 1.4 + 47.5) % 95) + 95) % 95 - 47.5;
+      arr[i + 1] = by + Math.sin(t * 0.9 + idx * 0.7) * 0.8;
+      arr[i + 2] = cz + (((bz + Math.sin(t * 0.3 + idx) * 1.2 + 47.5) % 95) + 95) % 95 - 47.5;
+    }
+    posAttr.needsUpdate = true;
+
+    const mat = this.dustPoints.material as THREE.PointsMaterial;
+    mat.color.set(this.nightFactor > 0.5 ? '#c4b5fd' : '#fde68a');
+    mat.opacity = 0.35 + this.nightFactor * 0.18;
+  }
+
+  private updateCamera(dt: number): void {
+    // Look slightly ahead of Echo-7 along aim/velocity direction
+    const leadX = Math.sin(this.playerAimAngle) * 1.8 + this.playerVx * 0.14;
+    const leadZ = Math.cos(this.playerAimAngle) * 1.8 + this.playerVz * 0.14;
+    const desiredX = this.playerX + clamp(leadX, -3.5, 3.5);
+    const desiredZ = this.playerZ + clamp(leadZ, -3.5, 3.5);
+
+    const smooth = 1 - Math.exp(-8.5 * dt);
+    this.cameraTarget.x = lerp(this.cameraTarget.x, desiredX, smooth);
+    this.cameraTarget.z = lerp(this.cameraTarget.z, desiredZ, smooth);
+
+    // Camera Shake
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.cameraShake > 0.01) {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 3.8);
+      const amp = this.cameraShake * this.cameraShake * 0.9;
+      shakeX = (Math.random() - 0.5) * 2 * amp;
+      shakeY = (Math.random() - 0.5) * 2 * amp;
+    }
+
+    const offsetZ = this.zoomHeight * 0.8846; // (0, 26, 23) at zoomHeight = 26
+    this.camera.position.set(
+      this.cameraTarget.x + shakeX,
+      this.zoomHeight + shakeY,
+      this.cameraTarget.z + offsetZ
+    );
+    this.camera.lookAt(this.cameraTarget.x, 0.8, this.cameraTarget.z);
+  }
+
+  private addCameraShake(amount: number): void {
+    this.cameraShake = Math.min(1.6, Math.max(this.cameraShake, amount));
+  }
+
+  // ==========================================================================
+  // Wave Director & Day/Night Progression
+  // ==========================================================================
+
+  private countWaveGroupEnemies(cfg: WaveConfig): number {
+    let total = 0;
+    for (const g of cfg.groups) total += g.count;
+    return total;
+  }
+
+  private computeEarlyLaunchBonus(): number {
+    if (this.phase !== 'day') return 0;
+    return Math.max(0, Math.round(this.prepTimeRemaining * 1.5));
+  }
+
+  private startNightWave(): void {
+    this.phase = 'night';
+    this.prepTimeRemaining = 0;
+    this.waveSpawnElapsed = 0;
+
+    const cfg = this.currentWaveConfig;
+    this.enemiesTotalInWave = this.countWaveGroupEnemies(cfg);
+    this.activeSpawnGroups = cfg.groups.map((g) => ({
+      enemyId: g.enemyId,
+      remaining: g.count,
+      delay: g.delay,
+      interval: g.interval,
+      timer: 0,
+      direction: g.direction,
+      eliteScale: g.eliteScale ?? 1.0,
+    }));
+
+    audioEngine.playWaveStart(cfg.isBossWave);
+    audioEngine.setGameIntensity(cfg.isBossWave ? 'boss' : 'night');
+    this.narrative.trigger('wave_start', cfg.waveNumber);
+    this.showBanner(
+      cfg.isBossWave ? `⚠ BOSS 来袭 · ${cfg.title}` : `第 ${cfg.waveNumber} 波 · ${cfg.title}`,
+      cfg.alertText,
+      cfg.isBossWave ? '#ef4444' : '#f97316',
+      4.5
+    );
+    this.broadcastSnapshot();
+  }
+
+  private updateWaveDirector(dt: number): void {
+    if (this.phase === 'day') {
+      this.prepTimeRemaining -= dt;
+      if (this.prepTimeRemaining <= 0) {
+        this.startNightWave();
+      }
+      return;
+    }
+
+    // Night phase: spawn wave groups
+    this.waveSpawnElapsed += dt;
+    let remainingToSpawn = 0;
+
+    for (const grp of this.activeSpawnGroups) {
+      if (grp.remaining <= 0) continue;
+      if (this.waveSpawnElapsed < grp.delay) {
+        remainingToSpawn += grp.remaining;
+        continue;
+      }
+
+      grp.timer -= dt;
+      while (grp.remaining > 0 && grp.timer <= 0) {
+        this.spawnEnemyFromDirection(grp.enemyId, grp.direction, grp.eliteScale);
+        grp.remaining--;
+        grp.timer += grp.interval;
+      }
+      remainingToSpawn += grp.remaining;
+    }
+
+    // Check Wave Clear
+    if (remainingToSpawn === 0 && this.enemies.length === 0) {
+      this.handleWaveCleared();
+    }
+  }
+
+  private handleWaveCleared(): void {
+    const cfg = this.currentWaveConfig;
+    const diffCfg = DIFFICULTIES[this.difficulty];
+    const stats = this.upgradeSystem.getStats();
+
+    this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, this.waveNumber);
+
+    // Base wave clear rewards
+    const waveScrap = Math.round(cfg.rewardScrap * stats.scrapGainMult * diffCfg.resourceDropMult);
+    const waveCrystal = Math.round(cfg.rewardCrystal * stats.crystalGainMult * diffCfg.resourceDropMult);
+    const waveChrono = Math.round(cfg.rewardChronoShards * diffCfg.chronoShardMult);
+
+    // Solar Collector wave clear income
+    let solarScrap = 0;
+    let solarCrystal = 0;
+    for (const tower of this.towers) {
+      if (tower.towerId === 'solar_collector') {
+        const lvStats = TOWERS.solar_collector.levels[tower.level - 1];
+        solarScrap += Math.round((lvStats.waveScrapIncome ?? 0) * stats.solarIncomeMult);
+        solarCrystal += Math.round((lvStats.waveCrystalIncome ?? 0) * stats.solarIncomeMult);
+      }
+    }
+
+    const totalScrap = waveScrap + solarScrap;
+    const totalCrystal = waveCrystal + solarCrystal;
+    this.scrap += totalScrap;
+    this.crystal += totalCrystal;
+    this.runStats.scrapHarvested += totalScrap;
+    this.runStats.crystalHarvested += totalCrystal;
+    this.runStats.chronoShardsEarned += waveChrono;
+    this.runStats.score += 450 * this.waveNumber + Math.round(this.beaconHp * 0.5);
+
+    // Beacon wave-clear regeneration & Wall shield restore
+    const beaconHeal = Math.round(this.beaconMaxHp * stats.beaconRegenPerSec);
+    if (beaconHeal > 0 && this.beaconHp < this.beaconMaxHp) {
+      this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + beaconHeal);
+      this.beaconRig.triggerPulse();
+    }
+    for (const tower of this.towers) {
+      if (tower.maxShield > 0) {
+        tower.shield = tower.maxShield;
+      }
+      if (tower.hp < tower.maxHp) {
+        tower.hp = Math.min(tower.maxHp, tower.hp + Math.round(tower.maxHp * 0.1));
+        tower.rig.setHealthRatio(tower.hp / tower.maxHp);
+      }
+    }
+
+    audioEngine.playWaveClear();
+    this.narrative.trigger('wave_clear', this.waveNumber);
+    this.spawnFloatingText(
+      this.playerX,
+      2.8,
+      this.playerZ,
+      `波次清空! +${totalScrap}废料 +${totalCrystal}晶核`,
+      '#4ade80',
+      1.3
+    );
+
+    // Victory check at Wave 10 (Campaign Mode)
+    if (!this.isEndless && this.waveNumber === TOTAL_CAMPAIGN_WAVES) {
+      this.triggerVictory();
+      return;
+    }
+
+    this.advanceToNextDayWave();
+  }
+
+  private advanceToNextDayWave(): void {
+    this.waveNumber += 1;
+    this.currentWaveConfig = getWaveConfig(this.waveNumber);
+    const diffCfg = DIFFICULTIES[this.difficulty];
+
+    this.phase = 'day';
+    this.prepTimeTotal = Math.max(12, this.currentWaveConfig.prepDuration + diffCfg.prepTimeOffsetSec);
+    this.prepTimeRemaining = this.prepTimeTotal;
+    this.activeSpawnGroups = [];
+    this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
+
+    // Replenish outer resource nodes & spawn a fresh Relic Drop Pod each new Day
+    this.replenishWastelandNodes();
+
+    audioEngine.setGameIntensity('day');
+    this.showBanner(
+      `黎明破晓 · 第 ${this.waveNumber} 波整备`,
+      `即将迎战：${this.currentWaveConfig.title}`,
+      '#38bdf8',
+      4.0
+    );
+    this.broadcastSnapshot();
+  }
+
+  private triggerVictory(): void {
+    this.screen = 'victory';
+    this.phase = 'day';
+    this.selectBuildTower(null);
+    this.orbitalAiming = false;
+    this.orbitalAimReticle.visible = false;
+
+    const diffCfg = DIFFICULTIES[this.difficulty];
+    const victoryBonusChrono = Math.round(80 * diffCfg.chronoShardMult);
+    this.runStats.chronoShardsEarned += victoryBonusChrono;
+    this.runStats.score += 5000 + Math.round(this.beaconHp * 3);
+
+    this.commitRunResultToMeta(true);
+    audioEngine.playVictory();
+    audioEngine.setGameIntensity('day');
+    this.narrative.trigger('victory');
+    this.showBanner('方舟信标充能 100%！', '曙光前哨守卫胜利 · 人类迎来黎明', '#fde047', 6.0);
+    this.broadcastSnapshot();
+  }
+
+  private triggerDefeat(reason: string): void {
+    if (this.screen === 'defeat') return;
+    this.screen = 'defeat';
+    this.selectBuildTower(null);
+    this.orbitalAiming = false;
+    this.orbitalAimReticle.visible = false;
+
+    // Ensure player always earns at least a small trickle of Chrono Shards for meta-progression
+    if (this.runStats.chronoShardsEarned < 8) {
+      this.runStats.chronoShardsEarned = Math.max(8, Math.round(this.runStats.enemiesKilled * 0.6));
+    }
+
+    this.commitRunResultToMeta(false);
+    audioEngine.playDefeat();
+    audioEngine.setGameIntensity('title');
+    this.narrative.trigger('defeat');
+    this.showBanner('防线失守', reason, '#ef4444', 6.0);
+    this.broadcastSnapshot();
+  }
+
+  private commitRunResultToMeta(victory: boolean): void {
+    const deltaChrono = Math.max(0, this.runStats.chronoShardsEarned - this.chronoAlreadyCommitted);
+    this.chronoAlreadyCommitted = this.runStats.chronoShardsEarned;
+
+    if (!this.campaignResultRecorded) {
+      this.campaignResultRecorded = true;
+      metaStore.recordRunResult({
+        score: this.runStats.score,
+        wave: Math.max(this.runStats.wavesCleared, victory ? this.waveNumber : Math.max(0, this.waveNumber - 1)),
+        difficulty: this.difficulty,
+        victory,
+        kills: this.runStats.enemiesKilled,
+        chronoEarned: deltaChrono,
+      });
+    } else if (deltaChrono > 0) {
+      // Player continued into Endless after Victory and earned extra Chrono Shards
+      metaStore.recordRunResult({
+        score: this.runStats.score,
+        wave: this.runStats.wavesCleared,
+        difficulty: this.difficulty,
+        victory: false,
+        kills: this.runStats.enemiesKilled,
+        chronoEarned: deltaChrono,
+      });
+    }
+  }
+
+  private checkEndConditions(): void {
+    if (this.screen !== 'playing') return;
+
+    if (this.beaconHp <= 0) {
+      this.beaconHp = 0;
+      this.vfx.spawnExplosion(new THREE.Vector3(0, 3.0, 0), 12, '#38bdf8');
+      this.addCameraShake(1.4);
+      this.triggerDefeat('方舟信标已被摧毁');
+      return;
+    }
+
+    if (this.playerHp <= 0) {
+      if (this.phoenixAvailable) {
+        this.activatePhoenixRevive();
+        return;
+      }
+      this.playerHp = 0;
+      this.vfx.spawnExplosion(new THREE.Vector3(this.playerX, 1.0, this.playerZ), 6, '#38bdf8');
+      this.addCameraShake(1.1);
+      this.triggerDefeat('回声七号生命体征归零');
+    }
+  }
+
+  private activatePhoenixRevive(): void {
+    this.phoenixAvailable = false;
+    this.phoenixConsumedThisRun = true;
+    this.playerHp = this.playerMaxHp;
+    this.playerShield = this.playerMaxShield;
+    this.playerInvulnTimer = 2.6;
+
+    const pos = new THREE.Vector3(this.playerX, 0.2, this.playerZ);
+    this.vfx.spawnLevelUpPillar(pos);
+    this.vfx.spawnShockwave(pos, 14, '#22d3ee', 0.85);
+    this.vfx.spawnShockwave(pos, 10, '#fde047', 0.65);
+    audioEngine.playOverclock();
+    this.addCameraShake(0.85);
+
+    // Freeze all enemies within 14m for 3.0s
+    for (const enemy of this.enemies) {
+      if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= 14) {
+        enemy.freezeTimer = Math.max(enemy.freezeTimer, 3.0);
+        enemy.chillTimer = Math.max(enemy.chillTimer, 4.0);
+        enemy.chillStrength = Math.max(enemy.chillStrength, 0.5);
+      }
+    }
+
+    this.showBanner('涅槃协议激活！', '零度重生 · 周围敌军全部冰封', '#22d3ee', 3.5);
+    this.spawnFloatingText(this.playerX, 2.8, this.playerZ, 'PHOENIX REVIVE!', '#fde047', 1.4);
+    this.broadcastSnapshot();
+  }
+
+  // ==========================================================================
+  // Survivor "Echo-7" Movement, Dash, Aiming & Shooting
+  // ==========================================================================
+
+  private updatePlayer(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+
+    // Cooldowns & timers
+    this.dashCooldownRemaining = Math.max(0, this.dashCooldownRemaining - dt);
+    this.orbitalCooldownRemaining = Math.max(0, this.orbitalCooldownRemaining - dt);
+    this.overclockCooldownRemaining = Math.max(0, this.overclockCooldownRemaining - dt);
+    this.playerInvulnTimer = Math.max(0, this.playerInvulnTimer - dt);
+    this.playerStunTimer = Math.max(0, this.playerStunTimer - dt);
+    this.playerFireCooldown = Math.max(0, this.playerFireCooldown - dt);
+    this.playerRecoil = Math.max(0, this.playerRecoil - dt * 5.5);
+
+    if (this.playerHitFlash > 0) {
+      this.playerHitFlash = Math.max(0, this.playerHitFlash - dt * 4.5);
+      this.survivorRig.setHitFlash(this.playerHitFlash);
+    }
+
+    // Shield Regeneration
+    if (
+      this.playerMaxShield > 0 &&
+      this.playerShield < this.playerMaxShield &&
+      this.simTime - this.playerLastDamagedTime >= pCfg.shieldRegenDelaySec
+    ) {
+      this.playerShield = Math.min(
+        this.playerMaxShield,
+        this.playerShield + pCfg.shieldRegenPerSec * dt
+      );
+    }
+    this.survivorRig.setShieldRatio(
+      this.playerMaxShield > 0 ? this.playerShield / this.playerMaxShield : 0
+    );
+
+    // Gather movement input
+    let inX = 0;
+    let inZ = 0;
+    if (this.playerStunTimer <= 0) {
+      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) inZ -= 1;
+      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) inZ += 1;
+      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) inX -= 1;
+      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) inX += 1;
+    }
+
+    const inLen = Math.hypot(inX, inZ);
+    if (inLen > 0.01) {
+      inX /= inLen;
+      inZ /= inLen;
+    }
+
+    const isDashing = this.dashTimer > 0;
+    if (isDashing) {
+      this.dashTimer -= dt;
+      this.playerVx = this.dashDirX * pCfg.dashSpeed;
+      this.playerVz = this.dashDirZ * pCfg.dashSpeed;
+
+      this.dashGhostTimer -= dt;
+      if (this.dashGhostTimer <= 0) {
+        this.dashGhostTimer = 0.045;
+        this.vfx.spawnDashGhost(
+          new THREE.Vector3(this.playerX, 0, this.playerZ),
+          this.playerAimAngle
+        );
+        // Cryo Vent Dash chills enemies along dash trail
+        if ((stats.flags['dash_frost_nova'] ?? 0) > 0) {
+          for (const e of this.enemies) {
+            if (dist2D(this.playerX, this.playerZ, e.x, e.z) <= 3.2) {
+              e.chillTimer = Math.max(e.chillTimer, 2.5);
+              e.chillStrength = Math.max(e.chillStrength, 0.4);
+            }
+          }
+        }
+      }
+    } else {
+      const targetVx = inX * stats.playerMoveSpeed;
+      const targetVz = inZ * stats.playerMoveSpeed;
+      const accel = inLen > 0.01 ? 14 : 11;
+      const blend = 1 - Math.exp(-accel * dt);
+      this.playerVx = lerp(this.playerVx, targetVx, blend);
+      this.playerVz = lerp(this.playerVz, targetVz, blend);
+    }
+
+    this.playerX += this.playerVx * dt;
+    this.playerZ += this.playerVz * dt;
+
+    // Collision Resolution (Beacon + Obstacles + Towers)
+    const extraColliders: CircleCollider[] = [
+      { x: 0, z: 0, radius: BEACON_COLLISION_RADIUS },
+    ];
+    for (const tower of this.towers) {
+      extraColliders.push({
+        x: tower.x,
+        z: tower.z,
+        radius: TOWERS[tower.towerId].footprintRadius * 0.82,
+      });
+    }
+    const pos = { x: this.playerX, z: this.playerZ };
+    resolveCircleCollisions(
+      pos,
+      PLAYER_RADIUS,
+      ARENA_PLAYABLE_LIMIT,
+      this.environment.obstacles,
+      extraColliders
+    );
+    this.playerX = pos.x;
+    this.playerZ = pos.z;
+
+    // Aiming & Automatic / Manual Firing
+    this.updatePlayerCombat(dt, inX, inZ);
+
+    // Update Survivor Visual Rig
+    const speedRatio = Math.hypot(this.playerVx, this.playerVz) / Math.max(1, stats.playerMoveSpeed);
+    this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
+    this.survivorRig.update(
+      this.simTime,
+      dt,
+      speedRatio,
+      this.playerAimAngle,
+      isDashing,
+      this.playerRecoil
+    );
+  }
+
+  private triggerDash(): void {
+    if (this.screen !== 'playing' || this.dashCooldownRemaining > 0 || this.dashTimer > 0) return;
+
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+
+    let dx = 0;
+    let dz = 0;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) dz -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) dz += 1;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) dx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) dx += 1;
+
+    const len = Math.hypot(dx, dz);
+    if (len > 0.01) {
+      this.dashDirX = dx / len;
+      this.dashDirZ = dz / len;
+    } else {
+      this.dashDirX = Math.sin(this.playerAimAngle);
+      this.dashDirZ = Math.cos(this.playerAimAngle);
+    }
+
+    this.dashTimer = pCfg.dashDurationSec;
+    this.dashGhostTimer = 0;
+    this.playerInvulnTimer = Math.max(this.playerInvulnTimer, pCfg.dashInvulnSec);
+    this.dashCooldownRemaining = stats.dashCooldown;
+
+    audioEngine.playDash();
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 0.8, this.playerZ), '#38bdf8', 10, 7, 0.22);
+
+    // Cryo Vent Dash upgrade: frost nova at dash start
+    const cryoDashStacks = stats.flags['dash_frost_nova'] ?? 0;
+    if (cryoDashStacks > 0) {
+      const novaRadius = 4.5 + (cryoDashStacks - 1) * 1.0;
+      const novaPos = new THREE.Vector3(this.playerX, 0.2, this.playerZ);
+      this.vfx.spawnShockwave(novaPos, novaRadius, '#22d3ee', 0.5);
+      audioEngine.playCryoPulse();
+      for (const enemy of this.enemies) {
+        if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= novaRadius) {
+          enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.8);
+          enemy.chillTimer = Math.max(enemy.chillTimer, 3.5);
+          enemy.chillStrength = Math.max(enemy.chillStrength, 0.45);
+          this.damageEnemy(enemy, 32 * cryoDashStacks, 'player', false, undefined, '#22d3ee');
+        }
+      }
+    }
+
+    this.broadcastSnapshot();
+  }
+
+  private updatePlayerCombat(dt: number, inX: number, inZ: number): void {
+    const pCfg = GAME_CONSTANTS.player;
+    const inSpecialMode = this.buildModeTowerId !== null || this.orbitalAiming;
+
+    let desiredAimX = this.mouseWorld.x;
+    let desiredAimZ = this.mouseWorld.z;
+    let shouldFire = false;
+    let targetResourceNode: ResourceNodeEntity | null = null;
+
+    if (!inSpecialMode && this.playerStunTimer <= 0) {
+      if (this.mouseLeftDown) {
+        // Manual fire toward cursor
+        desiredAimX = this.mouseWorld.x;
+        desiredAimZ = this.mouseWorld.z;
+        shouldFire = true;
+      } else if (this.autoAimEnabled) {
+        // 1. Prioritize nearest enemy in weapon range
+        const nearestEnemy = this.findNearestEnemy(this.playerX, this.playerZ, pCfg.weaponRange);
+        if (nearestEnemy) {
+          desiredAimX = nearestEnemy.x;
+          desiredAimZ = nearestEnemy.z;
+          shouldFire = true;
+        } else {
+          // 2. Auto-harvest nearby Scrap/Crystal/Relic nodes within 11m for super smooth scavenging
+          const nearestNode = this.findNearestHarvestableNode(this.playerX, this.playerZ, 11.0);
+          if (nearestNode) {
+            desiredAimX = nearestNode.x;
+            desiredAimZ = nearestNode.z;
+            targetResourceNode = nearestNode;
+            shouldFire = true;
+          }
+        }
+      }
+    }
+
+    // Compute smooth aim yaw
+    if (shouldFire || this.mouseLeftDown || inSpecialMode) {
+      const targetYaw = Math.atan2(desiredAimX - this.playerX, desiredAimZ - this.playerZ);
+      this.playerAimAngle = lerpAngle(this.playerAimAngle, targetYaw, 1 - Math.exp(-20 * dt));
+    } else if (Math.hypot(inX, inZ) > 0.01) {
+      const moveYaw = Math.atan2(inX, inZ);
+      this.playerAimAngle = lerpAngle(this.playerAimAngle, moveYaw, 1 - Math.exp(-12 * dt));
+    }
+
+    if (shouldFire && this.playerFireCooldown <= 0) {
+      const aimAngle = Math.atan2(desiredAimX - this.playerX, desiredAimZ - this.playerZ);
+      this.firePlayerWeapon(aimAngle, targetResourceNode);
+    }
+  }
+
+  private firePlayerWeapon(aimAngle: number, targetResourceNode: ResourceNodeEntity | null): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+
+    this.playerFireCooldown = 1 / Math.max(0.5, stats.playerFireRate);
+    this.playerRecoil = 1.0;
+    this.playerShotCounter += 1;
+
+    // World muzzle position
+    this.survivorRig.group.updateMatrixWorld(true);
+    this.survivorRig.muzzleAnchor.getWorldPosition(TEMP_VEC3);
+    const muzzleX = TEMP_VEC3.x;
+    const muzzleY = Math.max(1.05, TEMP_VEC3.y);
+    const muzzleZ = TEMP_VEC3.z;
+
+    const count = Math.max(1, stats.playerMultishot);
+    const spreadStep = 0.11;
+    const isSkyBoltShot =
+      (stats.flags['synergy_stormfront_evo'] ?? 0) > 0 && this.playerShotCounter % 5 === 0;
+
+    // Ark Aegis 4pc shield bonus (+25% damage while shielded)
+    const shieldBonus =
+      (stats.flags['synergy_ark_aegis_evo'] ?? 0) > 0 && this.playerShield > 1 ? 1.25 : 1.0;
+
+    for (let i = 0; i < count; i++) {
+      const offsetAngle = (i - (count - 1) / 2) * spreadStep;
+      const angle = aimAngle + offsetAngle;
+      const isCrit = Math.random() < stats.playerCritChance;
+      const dmg = stats.playerDamage * shieldBonus * (isCrit ? stats.playerCritMult : 1.0);
+
+      const dirX = Math.sin(angle);
+      const dirZ = Math.cos(angle);
+      const speed = pCfg.weaponProjectileSpeed;
+
+      const mesh = new THREE.Mesh(
+        this.playerBulletGeo,
+        isCrit ? this.playerCritBulletMat : this.playerBulletMat
+      );
+      mesh.position.set(muzzleX, muzzleY, muzzleZ);
+      mesh.scale.setScalar(isCrit ? 1.35 : 1.0);
+      this.entitiesRoot.add(mesh);
+
+      this.projectiles.push({
+        uid: this.uidCounter++,
+        owner: 'player',
+        kind: 'bullet',
+        x: muzzleX,
+        y: muzzleY,
+        z: muzzleZ,
+        vx: dirX * speed,
+        vy: 0,
+        vz: dirZ * speed,
+        startX: muzzleX,
+        startZ: muzzleZ,
+        targetX: muzzleX + dirX * pCfg.weaponRange,
+        targetZ: muzzleZ + dirZ * pCfg.weaponRange,
+        flightTime: 0,
+        flightDuration: pCfg.weaponRange / speed,
+        damage: dmg,
+        isCrit,
+        splashRadius: 0,
+        pierceRemaining: stats.playerPierce,
+        hitEnemyIds: new Set<number>(),
+        applyChill: (stats.flags['player_bullets_chill'] ?? 0) > 0,
+        applyBurnDps:
+          (stats.flags['player_bullets_burn'] ?? 0) > 0 ? Math.max(20, stats.burnDpsBonus) : 0,
+        applyBurnDuration: 3.0,
+        applyArmorShred: 0,
+        triggerChainChance: stats.chainLightningChance,
+        triggerSkyBolt: isSkyBoltShot && i === Math.floor(count / 2),
+        age: 0,
+        maxAge: (pCfg.weaponRange + 4) / speed,
+        mesh,
+      });
+    }
+
+    // Subtle crisp tracer flash on muzzle
+    const tracerEnd = new THREE.Vector3(
+      muzzleX + Math.sin(aimAngle) * (targetResourceNode ? dist2D(muzzleX, muzzleZ, targetResourceNode.x, targetResourceNode.z) : 5.5),
+      muzzleY,
+      muzzleZ + Math.cos(aimAngle) * (targetResourceNode ? dist2D(muzzleX, muzzleZ, targetResourceNode.x, targetResourceNode.z) : 5.5)
+    );
+    this.vfx.spawnTracer(new THREE.Vector3(muzzleX, muzzleY, muzzleZ), tracerEnd, '#7dd3fc', 0.065);
+    audioEngine.playRifleShot();
+  }
+
+  private damagePlayer(rawAmount: number): void {
+    if (this.playerInvulnTimer > 0 || this.screen !== 'playing') return;
+    const amount = Math.max(1, Math.round(rawAmount));
+    this.playerLastDamagedTime = this.simTime;
+    this.playerHitFlash = 1.0;
+    this.survivorRig.setHitFlash(1.0);
+    this.addCameraShake(0.32);
+
+    let remaining = amount;
+    if (this.playerShield > 0) {
+      const absorbed = Math.min(this.playerShield, remaining);
+      this.playerShield -= absorbed;
+      remaining -= absorbed;
+    }
+    if (remaining > 0) {
+      this.playerHp = Math.max(0, this.playerHp - remaining);
+    }
+
+    audioEngine.playHit(false);
+    this.spawnFloatingText(this.playerX, 2.2, this.playerZ, `-${amount}`, '#f87171', 1.05);
+  }
+
+  private damageBeaconInternal(rawAmount: number): void {
+    if (this.screen !== 'playing' || rawAmount <= 0) return;
+    const amount = Math.max(1, Math.round(rawAmount));
+    this.beaconHp = Math.max(0, this.beaconHp - amount);
+    this.addCameraShake(0.28);
+    this.spawnFloatingText(0, 4.8, 0, `-${amount}`, '#ef4444', 1.1);
+
+    const ratio = this.beaconHp / Math.max(1, this.beaconMaxHp);
+    if (!this.beaconLow50Warned && ratio <= 0.5 && ratio > 0.25) {
+      this.beaconLow50Warned = true;
+      this.narrative.trigger('low_beacon_hp', 50);
+      audioEngine.playAlert();
+    } else if (!this.beaconLow25Warned && ratio <= 0.25 && this.beaconHp > 0) {
+      this.beaconLow25Warned = true;
+      this.narrative.trigger('low_beacon_hp', 25);
+      audioEngine.playAlert();
+    }
+  }
+
+  // ==========================================================================
+  // Orbital Strike (Q) & Napalm Zones & Ark Aegis 4pc Synergy
+  // ==========================================================================
+
+  private findBestOrbitalTarget(): { x: number; z: number } {
+    if (this.enemies.length === 0) {
+      return { x: this.mouseWorld.x, z: this.mouseWorld.z };
+    }
+
+    // Prioritize Boss or densest cluster
+    const boss = this.enemies.find((e) => ENEMIES[e.enemyId].isBoss);
+    if (boss) return { x: boss.x, z: boss.z };
+
+    let bestEnemy = this.enemies[0];
+    let bestScore = -1;
+    for (const candidate of this.enemies) {
+      let score = 0;
+      for (const other of this.enemies) {
+        if (distSq2D(candidate.x, candidate.z, other.x, other.z) <= 64) {
+          score += 1;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestEnemy = candidate;
+      }
+    }
+    return { x: bestEnemy.x, z: bestEnemy.z };
+  }
+
+  private launchOrbitalStrikeAt(x: number, z: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+
+    this.orbitalAiming = false;
+    this.orbitalAimReticle.visible = false;
+    this.orbitalCooldownRemaining = stats.orbitalCooldown;
+
+    const clampedX = clamp(x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    const clampedZ = clamp(z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+
+    this.vfx.spawnOrbitalTelegraph(
+      new THREE.Vector3(clampedX, 0, clampedZ),
+      stats.orbitalRadius,
+      pCfg.orbitalWindupSec
+    );
+    audioEngine.playAlert();
+
+    this.pendingOrbitalStrikes.push({
+      x: clampedX,
+      z: clampedZ,
+      radius: stats.orbitalRadius,
+      damage: stats.orbitalDamage,
+      timer: pCfg.orbitalWindupSec,
+      vortexPull: (stats.flags['orbital_vortex_pull'] ?? 0) > 0,
+      spawnClusters: (stats.flags['synergy_scorched_earth_evo'] ?? 0) > 0,
+    });
+
+    this.broadcastSnapshot();
+  }
+
+  private updatePendingOrbitalStrikes(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+
+    for (let i = this.pendingOrbitalStrikes.length - 1; i >= 0; i--) {
+      const strike = this.pendingOrbitalStrikes[i];
+      strike.timer -= dt;
+
+      // Orbital Singularity: vortex pull during windup
+      if (strike.vortexPull && strike.timer > 0) {
+        const pullRange = strike.radius * 1.5;
+        for (const enemy of this.enemies) {
+          const d = dist2D(strike.x, strike.z, enemy.x, enemy.z);
+          if (d > 0.6 && d <= pullRange) {
+            const pullStrength = ENEMIES[enemy.enemyId].isBoss ? 4.5 : 10.5;
+            enemy.x += ((strike.x - enemy.x) / d) * pullStrength * dt;
+            enemy.z += ((strike.z - enemy.z) / d) * pullStrength * dt;
+          }
+        }
+      }
+
+      if (strike.timer <= 0) {
+        this.pendingOrbitalStrikes.splice(i, 1);
+        const pos = new THREE.Vector3(strike.x, 0, strike.z);
+        this.vfx.spawnOrbitalBeam(pos, strike.radius);
+        audioEngine.playOrbitalStrike();
+        this.addCameraShake(1.15);
+
+        const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const enemy = this.enemies[j];
+          if (dist2D(strike.x, strike.z, enemy.x, enemy.z) <= strike.radius + ENEMIES[enemy.enemyId].collisionRadius) {
+            this.applyBurnToEnemy(enemy, burnDps, pCfg.orbitalBurnDurationSec);
+            this.damageEnemy(enemy, strike.damage, 'player', true, undefined, '#38bdf8');
+          }
+        }
+
+        if ((stats.flags['explosions_leave_napalm'] ?? 0) > 0) {
+          this.spawnNapalmZone(strike.x, strike.z, strike.radius * 0.85, burnDps * 0.85, 4.5);
+        }
+
+        // Scorched Earth 4pc Evolution: 2 cluster sub-strikes!
+        if (strike.spawnClusters) {
+          for (let k = 0; k < 2; k++) {
+            const ang = Math.random() * Math.PI * 2 + k * Math.PI;
+            const cx = clamp(strike.x + Math.cos(ang) * 4.8, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            const cz = clamp(strike.z + Math.sin(ang) * 4.8, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            this.vfx.spawnOrbitalTelegraph(new THREE.Vector3(cx, 0, cz), strike.radius * 0.65, 0.45);
+            this.pendingOrbitalStrikes.push({
+              x: cx,
+              z: cz,
+              radius: strike.radius * 0.65,
+              damage: strike.damage * 0.55,
+              timer: 0.45,
+              vortexPull: false,
+              spawnClusters: false,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private spawnNapalmZone(x: number, z: number, radius: number, dps: number, duration: number): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.34,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.napalmGeo, mat);
+    mesh.position.set(x, 0.09, z);
+    mesh.scale.set(radius, 1, radius);
+    this.entitiesRoot.add(mesh);
+
+    this.napalmZones.push({
+      x,
+      z,
+      radius,
+      dps,
+      timer: duration,
+      tickAccum: 0,
+      mesh,
+    });
+  }
+
+  private updateNapalmZones(dt: number): void {
+    for (let i = this.napalmZones.length - 1; i >= 0; i--) {
+      const zone = this.napalmZones[i];
+      zone.timer -= dt;
+      zone.tickAccum += dt;
+
+      const mat = zone.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.min(0.38, zone.timer * 0.12) * (0.85 + 0.15 * Math.sin(this.simTime * 14));
+
+      if (zone.tickAccum >= 0.4) {
+        zone.tickAccum -= 0.4;
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const enemy = this.enemies[j];
+          if (dist2D(zone.x, zone.z, enemy.x, enemy.z) <= zone.radius) {
+            this.applyBurnToEnemy(enemy, zone.dps, 2.0);
+            this.damageEnemy(enemy, zone.dps * 0.4, 'tower', false, undefined, '#fb923c');
+          }
+        }
+      }
+
+      if (zone.timer <= 0) {
+        this.entitiesRoot.remove(zone.mesh);
+        mat.dispose();
+        this.napalmZones.splice(i, 1);
+      }
+    }
+  }
+
+  private updateArkAegisSynergy(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    if ((stats.flags['synergy_ark_aegis_evo'] ?? 0) <= 0) return;
+
+    this.arkAegisPulseTimer -= dt;
+    if (this.arkAegisPulseTimer > 0) return;
+    this.arkAegisPulseTimer = 10.0;
+
+    // Grant 120 overshield to Echo-7 and nearby towers + fire orbital cyan defense beam at strongest enemy
+    this.beaconRig.triggerPulse();
+    this.vfx.spawnShockwave(new THREE.Vector3(0, 0.3, 0), 22, '#38bdf8', 0.7);
+    this.playerShield = Math.min(this.playerMaxShield + 120, this.playerShield + 120);
+
+    for (const tower of this.towers) {
+      if (dist2D(0, 0, tower.x, tower.z) <= 26) {
+        tower.maxShield = Math.max(tower.maxShield, 120);
+        tower.shield = Math.min(tower.maxShield, tower.shield + 120);
+      }
+    }
+
+    // Fire Beacon defense laser at strongest enemy within 36m
+    let strongest: EnemyEntity | null = null;
+    let maxHpFound = -1;
+    for (const enemy of this.enemies) {
+      if (dist2D(0, 0, enemy.x, enemy.z) <= 36 && enemy.hp > maxHpFound) {
+        maxHpFound = enemy.hp;
+        strongest = enemy;
+      }
+    }
+    if (strongest) {
+      const from = new THREE.Vector3(0, 9.5, 0);
+      const to = new THREE.Vector3(strongest.x, strongest.y + 0.9, strongest.z);
+      this.vfx.spawnTracer(from, to, '#38bdf8', 0.24);
+      this.vfx.spawnLightning(from, to, '#7dd3fc');
+      this.vfx.spawnExplosion(to, 3.2, '#38bdf8');
+      audioEngine.playTeslaZap();
+      this.damageEnemy(strongest, 165, 'tower', true, undefined, '#38bdf8');
+    }
+  }
+
+  // ==========================================================================
+  // Base Building & 6 Upgradeable Towers
+  // ==========================================================================
+
+  private rebuildBuildPreviewMesh(): void {
+    if (this.buildPreview) {
+      this.scene.remove(this.buildPreview.group);
+      disposeObject3D(this.buildPreview.group);
+      this.buildPreview = null;
+      this.buildPreviewTowerId = null;
+    }
+
+    if (this.buildModeTowerId) {
+      const cfg = TOWERS[this.buildModeTowerId];
+      const stats = this.upgradeSystem.getStats();
+      const effectiveRange =
+        cfg.levels[0].range * stats.towerRangeMult * (stats.perTowerRangeMult[this.buildModeTowerId] ?? 1);
+      this.buildPreview = createBuildPreview(this.buildModeTowerId, effectiveRange);
+      this.buildPreviewTowerId = this.buildModeTowerId;
+      this.scene.add(this.buildPreview.group);
+      this.updateBuildPreview();
+    }
+  }
+
+  private updateBuildPreview(): void {
+    if (!this.buildPreview || !this.buildPreviewTowerId) return;
+    const snapped = snapToBuildGrid(
+      this.mouseWorld.x,
+      this.mouseWorld.z,
+      GAME_CONSTANTS.buildTileSize
+    );
+    this.buildPreview.group.position.set(snapped.x, 0, snapped.z);
+
+    const valid = this.canPlaceTowerAt(this.buildPreviewTowerId, snapped.x, snapped.z);
+    this.buildPreview.setValid(valid);
+  }
+
+  private canPlaceTowerAt(towerId: TowerId, x: number, z: number): boolean {
+    const bounds = GAME_CONSTANTS.buildGridBounds;
+    if (Math.abs(x) > bounds || Math.abs(z) > bounds) return false;
+    if (dist2D(0, 0, x, z) < BEACON_BUILD_CLEARANCE) return false;
+
+    const cfg = TOWERS[towerId];
+    const lv1 = cfg.levels[0];
+    const cost = this.upgradeSystem.getDiscountedTowerCost(lv1.scrapCost, lv1.crystalCost);
+    if (this.scrap < cost.scrap || this.crystal < cost.crystal) return false;
+
+    // Overlap check with existing towers
+    for (const t of this.towers) {
+      if (dist2D(x, z, t.x, t.z) < 1.95) return false;
+    }
+
+    // Overlap check with obstacles
+    for (const obs of this.environment.obstacles) {
+      if (dist2D(x, z, obs.x, obs.z) < obs.radius + cfg.footprintRadius + 0.3) return false;
+    }
+
+    return true;
+  }
+
+  public placeTowerAt(towerId: TowerId, rawX: number, rawZ: number): boolean {
+    const snapped = snapToBuildGrid(rawX, rawZ, GAME_CONSTANTS.buildTileSize);
+    if (!this.canPlaceTowerAt(towerId, snapped.x, snapped.z)) {
+      audioEngine.playError();
+      return false;
+    }
+
+    const cfg = TOWERS[towerId];
+    const lv1 = cfg.levels[0];
+    const stats = this.upgradeSystem.getStats();
+    const cost = this.upgradeSystem.getDiscountedTowerCost(lv1.scrapCost, lv1.crystalCost);
+
+    this.scrap -= cost.scrap;
+    this.crystal -= cost.crystal;
+
+    const maxHp = Math.round(lv1.maxHp * stats.towerMaxHpMult);
+    const rig = createTowerMesh(towerId, 1);
+    rig.group.position.set(snapped.x, 0, snapped.z);
+    rig.setHealthRatio(1);
+    this.entitiesRoot.add(rig.group);
+
+    const entity: TowerEntity = {
+      uid: this.uidCounter++,
+      towerId,
+      level: 1,
+      x: snapped.x,
+      z: snapped.z,
+      hp: maxHp,
+      maxHp,
+      shield: lv1.shieldHp ?? 0,
+      maxShield: lv1.shieldHp ?? 0,
+      investedScrap: cost.scrap,
+      investedCrystal: cost.crystal,
+      aimYaw: 0,
+      fireCooldown: 0.15,
+      recoil: 0,
+      hitFlash: 0,
+      overclockTimer: 0,
+      auraFireRateBonus: 0,
+      lastDamagedTime: -10,
+      combatIncomeTimer: 5.0,
+      kills: 0,
+      totalDamage: 0,
+      rig,
+    };
+
+    this.towers.push(entity);
+    this.runStats.towersBuilt += 1;
+
+    audioEngine.playBuild();
+    this.vfx.spawnShockwave(new THREE.Vector3(snapped.x, 0.15, snapped.z), 2.8, cfg.accentColor, 0.4);
+    this.vfx.spawnBurst(new THREE.Vector3(snapped.x, 1.0, snapped.z), cfg.accentColor, 12, 6, 0.22);
+    this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  private setSelectedTower(uid: number | null): void {
+    this.selectedTowerUid = uid;
+    if (this.selectedRangeRing) {
+      this.scene.remove(this.selectedRangeRing);
+      disposeObject3D(this.selectedRangeRing);
+      this.selectedRangeRing = null;
+    }
+    if (uid !== null) {
+      const tower = this.towers.find((t) => t.uid === uid);
+      if (tower) {
+        this.updateSelectedRangeRing(tower);
+      } else {
+        this.selectedTowerUid = null;
+      }
+    }
+  }
+
+  private updateSelectedRangeRing(tower: TowerEntity): void {
+    if (this.selectedRangeRing) {
+      this.scene.remove(this.selectedRangeRing);
+      disposeObject3D(this.selectedRangeRing);
+      this.selectedRangeRing = null;
+    }
+    const cfg = TOWERS[tower.towerId];
+    const stats = this.upgradeSystem.getStats();
+    const range =
+      cfg.levels[tower.level - 1].range *
+      stats.towerRangeMult *
+      (stats.perTowerRangeMult[tower.towerId] ?? 1);
+    this.selectedRangeRing = createRangeRingMesh(Math.max(1.5, range), cfg.accentColor);
+    this.selectedRangeRing.position.set(tower.x, 0.12, tower.z);
+    this.scene.add(this.selectedRangeRing);
+  }
+
+  private computeTowerRepairCost(tower: TowerEntity): number {
+    if (tower.hp >= tower.maxHp) return 0;
+    const missingRatio = (tower.maxHp - tower.hp) / Math.max(1, tower.maxHp);
+    const baseScrap = TOWERS[tower.towerId].levels[tower.level - 1].scrapCost;
+    return Math.max(6, Math.round(missingRatio * baseScrap * 0.45));
+  }
+
+  private updateTowers(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+    const solarOverchargeStacks = this.upgradeSystem.getOwnedStacks('solar_overcharge');
+
+    // Reset solar aura bonuses each frame
+    for (const tower of this.towers) {
+      tower.auraFireRateBonus = 0;
+    }
+
+    // Pass 1: Solar Collector auras & combat passive income
+    for (const solar of this.towers) {
+      if (solar.towerId !== 'solar_collector') continue;
+      const lvStats = TOWERS.solar_collector.levels[solar.level - 1];
+      const auraRange =
+        lvStats.range * stats.towerRangeMult * (stats.perTowerRangeMult.solar_collector ?? 1);
+      const bonusFr = (lvStats.auraFireRateBonus ?? 0) + solarOverchargeStacks * 0.08;
+      const repairPerSec = lvStats.auraRepairPerSec ?? 0;
+
+      for (const other of this.towers) {
+        if (other.uid === solar.uid) continue;
+        if (dist2D(solar.x, solar.z, other.x, other.z) <= auraRange) {
+          other.auraFireRateBonus = Math.max(other.auraFireRateBonus, bonusFr);
+          if (repairPerSec > 0 && other.hp < other.maxHp) {
+            other.hp = Math.min(other.maxHp, other.hp + repairPerSec * dt);
+            other.rig.setHealthRatio(other.hp / other.maxHp);
+          }
+        }
+      }
+
+      if (this.phase === 'night') {
+        solar.combatIncomeTimer -= dt;
+        if (solar.combatIncomeTimer <= 0) {
+          solar.combatIncomeTimer = 5.0;
+          const sc = Math.round((lvStats.combatScrapPer5s ?? 0) * stats.solarIncomeMult);
+          const cr = Math.round((lvStats.combatCrystalPer5s ?? 0) * stats.solarIncomeMult);
+          if (sc > 0 || cr > 0) {
+            this.scrap += sc;
+            this.crystal += cr;
+            this.runStats.scrapHarvested += sc;
+            this.runStats.crystalHarvested += cr;
+            audioEngine.playTurretShot('solar_collector');
+            this.spawnFloatingText(
+              solar.x,
+              2.6,
+              solar.z,
+              `${sc > 0 ? `+${sc}废料` : ''}${cr > 0 ? ` +${cr}晶核` : ''}`.trim(),
+              '#facc15',
+              0.92
+            );
+          }
+        }
+      }
+    }
+
+    // Pass 2: Individual Tower Simulation & Firing
+    const passiveNaniteStacks = stats.flags['towers_passive_regen'] ?? 0;
+    const shieldDamageBonus = (stats.flags['synergy_ark_aegis_evo'] ?? 0) > 0;
+
+    for (const tower of this.towers) {
+      const cfg = TOWERS[tower.towerId];
+      const lvStats = cfg.levels[tower.level - 1];
+
+      tower.recoil = Math.max(0, tower.recoil - dt * 5.0);
+      tower.overclockTimer = Math.max(0, tower.overclockTimer - dt);
+
+      if (tower.hitFlash > 0) {
+        tower.hitFlash = Math.max(0, tower.hitFlash - dt * 5.0);
+        tower.rig.setHitFlash(tower.hitFlash);
+      }
+
+      // Passive self-regeneration (Autonomous Nanites + Alloy Wall Lv2/Lv3)
+      const outOfCombat = this.simTime - tower.lastDamagedTime >= 3.0;
+      if (outOfCombat) {
+        let regenRate = passiveNaniteStacks * 9;
+        if (tower.towerId === 'alloy_wall' && tower.level >= 2) {
+          regenRate += 12;
+        }
+        if (regenRate > 0 && tower.hp < tower.maxHp) {
+          tower.hp = Math.min(tower.maxHp, tower.hp + regenRate * dt);
+          tower.rig.setHealthRatio(tower.hp / tower.maxHp);
+        }
+        if (tower.maxShield > 0 && tower.shield < tower.maxShield) {
+          tower.shield = Math.min(tower.maxShield, tower.shield + 20 * dt);
+        }
+      }
+
+      // Combat targeting & firing
+      if (lvStats.fireRate > 0) {
+        tower.fireCooldown -= dt;
+        const effectiveRange =
+          lvStats.range * stats.towerRangeMult * (stats.perTowerRangeMult[tower.towerId] ?? 1);
+        const minRange = lvStats.minRange ?? 0;
+
+        const target = this.findTowerTarget(tower, effectiveRange, minRange);
+        if (target) {
+          const desiredYaw = Math.atan2(target.x - tower.x, target.z - tower.z);
+          tower.aimYaw = lerpAngle(tower.aimYaw, desiredYaw, 1 - Math.exp(-14 * dt));
+
+          if (tower.fireCooldown <= 0) {
+            const overclockBonus =
+              tower.overclockTimer > 0 ? pCfg.overclockFireRateBonus * stats.overclockPower : 0;
+            const totalFireRate =
+              lvStats.fireRate *
+              stats.towerFireRateMult *
+              (stats.perTowerFireRateMult[tower.towerId] ?? 1) *
+              (1 + tower.auraFireRateBonus + overclockBonus);
+            tower.fireCooldown = 1 / Math.max(0.2, totalFireRate);
+            tower.recoil = 1.0;
+
+            const aegisMult = shieldDamageBonus && tower.shield > 1 ? 1.25 : 1.0;
+            const dmg =
+              lvStats.damage *
+              stats.towerDamageMult *
+              (stats.perTowerDamageMult[tower.towerId] ?? 1) *
+              aegisMult;
+
+            this.executeTowerAttack(tower, target, dmg, effectiveRange);
+          }
+        }
+      }
+
+      tower.rig.update(this.simTime, dt, tower.aimYaw, tower.recoil, tower.overclockTimer > 0);
+    }
+  }
+
+  private findTowerTarget(
+    tower: TowerEntity,
+    maxRange: number,
+    minRange: number
+  ): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestScore = Infinity;
+    const minSq = minRange * minRange;
+    const maxSq = maxRange * maxRange;
+
+    for (const enemy of this.enemies) {
+      const dSq = distSq2D(tower.x, tower.z, enemy.x, enemy.z);
+      if (dSq > maxSq || dSq < minSq) continue;
+      // Prefer enemies closest to the Ark Beacon so towers defend the core smartly!
+      const beaconDist = distSq2D(0, 0, enemy.x, enemy.z);
+      if (beaconDist < bestScore) {
+        bestScore = beaconDist;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  private executeTowerAttack(
+    tower: TowerEntity,
+    target: EnemyEntity,
+    damage: number,
+    effectiveRange: number
+  ): void {
+    const cfg = TOWERS[tower.towerId];
+    const lvStats = cfg.levels[tower.level - 1];
+    const stats = this.upgradeSystem.getStats();
+    const towerArcChance =
+      (stats.flags['towers_trigger_arc'] ?? 0) > 0 ? Math.max(0.15, stats.chainLightningChance) : 0;
+
+    // World muzzle position
+    const muzzle = tower.rig.muzzleLocalPos.clone();
+    const cosY = Math.cos(tower.aimYaw);
+    const sinY = Math.sin(tower.aimYaw);
+    const wx = tower.x + muzzle.x * cosY + muzzle.z * sinY;
+    const wy = muzzle.y;
+    const wz = tower.z - muzzle.x * sinY + muzzle.z * cosY;
+
+    switch (tower.towerId) {
+      case 'pulse_turret': {
+        const dx = target.x - wx;
+        const dz = target.z - wz;
+        const len = Math.max(0.01, Math.hypot(dx, dz));
+        const speed = lvStats.projectileSpeed ?? 50;
+
+        const mesh = new THREE.Mesh(this.playerBulletGeo, this.turretBulletMat);
+        mesh.position.set(wx, wy, wz);
+        this.entitiesRoot.add(mesh);
+
+        this.projectiles.push({
+          uid: this.uidCounter++,
+          owner: 'tower',
+          sourceTowerUid: tower.uid,
+          kind: 'bullet',
+          x: wx,
+          y: wy,
+          z: wz,
+          vx: (dx / len) * speed,
+          vy: 0,
+          vz: (dz / len) * speed,
+          startX: wx,
+          startZ: wz,
+          targetX: target.x,
+          targetZ: target.z,
+          flightTime: 0,
+          flightDuration: len / speed,
+          damage,
+          isCrit: false,
+          splashRadius: 0,
+          pierceRemaining: tower.level >= 3 ? 1 : 0,
+          hitEnemyIds: new Set<number>(),
+          applyChill: false,
+          applyBurnDps: 0,
+          applyBurnDuration: 0,
+          applyArmorShred: tower.level >= 2 ? 0.1 : 0,
+          triggerChainChance: towerArcChance,
+          triggerSkyBolt: false,
+          age: 0,
+          maxAge: (effectiveRange + 4) / speed,
+          mesh,
+        });
+
+        this.vfx.spawnTracer(
+          new THREE.Vector3(wx, wy, wz),
+          new THREE.Vector3(target.x, target.y + 0.8, target.z),
+          cfg.accentColor,
+          0.075
+        );
+        audioEngine.playTurretShot('pulse_turret');
+        break;
+      }
+
+      case 'plasma_mortar': {
+        const dist = Math.max(2, dist2D(wx, wz, target.x, target.z));
+        const speed = lvStats.projectileSpeed ?? 24;
+        const duration = clamp(dist / speed, 0.35, 1.35);
+
+        const mesh = new THREE.Mesh(this.mortarShellGeo, this.mortarShellMat);
+        mesh.position.set(wx, wy, wz);
+        this.entitiesRoot.add(mesh);
+
+        this.projectiles.push({
+          uid: this.uidCounter++,
+          owner: 'tower',
+          sourceTowerUid: tower.uid,
+          kind: 'mortar',
+          x: wx,
+          y: wy,
+          z: wz,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          startX: wx,
+          startZ: wz,
+          targetX: target.x,
+          targetZ: target.z,
+          flightTime: 0,
+          flightDuration: duration,
+          damage,
+          isCrit: false,
+          splashRadius: (lvStats.splashRadius ?? 4.2) + stats.towerSplashBonus,
+          pierceRemaining: 0,
+          hitEnemyIds: new Set<number>(),
+          applyChill: false,
+          applyBurnDps:
+            (lvStats.burnDps ?? 0) > 0 ? (lvStats.burnDps ?? 0) + stats.burnDpsBonus : stats.burnDpsBonus > 0 ? stats.burnDpsBonus * 0.5 : 0,
+          applyBurnDuration: lvStats.burnDuration ?? 3.0,
+          applyArmorShred: tower.level >= 3 ? 0.2 : 0,
+          triggerChainChance: towerArcChance,
+          triggerSkyBolt: false,
+          age: 0,
+          maxAge: duration + 0.5,
+          mesh,
+        });
+
+        audioEngine.playTurretShot('plasma_mortar');
+        break;
+      }
+
+      case 'cryo_pylon': {
+        const maxTargets = 4 + tower.level * 2;
+        const slowStrength = clamp((lvStats.slowFactor ?? 0.35) + stats.towerSlowBonus, 0.1, 0.8);
+        const slowDur = lvStats.slowDuration ?? 2.5;
+        const freezeChance = lvStats.freezeChance ?? 0;
+
+        this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.25, tower.z), effectiveRange, '#22d3ee', 0.48);
+        audioEngine.playTurretShot('cryo_pylon');
+
+        let hitCount = 0;
+        for (let i = this.enemies.length - 1; i >= 0 && hitCount < maxTargets; i--) {
+          const enemy = this.enemies[i];
+          if (dist2D(tower.x, tower.z, enemy.x, enemy.z) <= effectiveRange) {
+            hitCount++;
+            enemy.chillTimer = Math.max(enemy.chillTimer, slowDur);
+            enemy.chillStrength = Math.max(enemy.chillStrength, slowStrength);
+            if (tower.level >= 2) {
+              enemy.brittleTimer = Math.max(enemy.brittleTimer, slowDur);
+            }
+            if (freezeChance > 0 && Math.random() < freezeChance) {
+              enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.2);
+            }
+            this.damageEnemy(enemy, damage, 'tower', false, tower, '#22d3ee');
+          }
+        }
+        break;
+      }
+
+      case 'arc_tesla': {
+        const totalJumps = (lvStats.chainCount ?? 3) + stats.towerChainBonus;
+        const falloff = lvStats.chainFalloff ?? 0.85;
+        const visited = new Set<number>();
+        let currentTarget: EnemyEntity | null = target;
+        let prevPos = new THREE.Vector3(wx, wy, wz);
+        let currentDamage = damage;
+
+        audioEngine.playTurretShot('arc_tesla');
+
+        for (let hop = 0; hop < totalJumps && currentTarget; hop++) {
+          visited.add(currentTarget.uid);
+          const targetPos = new THREE.Vector3(
+            currentTarget.x,
+            currentTarget.y + 0.9,
+            currentTarget.z
+          );
+          this.vfx.spawnLightning(prevPos, targetPos, '#c084fc');
+
+          let hopDmg = currentDamage;
+          if (tower.level >= 3 && (ENEMIES[currentTarget.enemyId].speed >= 6.0 || currentTarget.shield > 0)) {
+            hopDmg *= 1.25;
+          }
+          if (tower.level >= 2) {
+            currentTarget.stunTimer = Math.max(currentTarget.stunTimer, 0.3);
+          }
+
+          const refX = currentTarget.x;
+          const refZ = currentTarget.z;
+          this.damageEnemy(currentTarget, hopDmg, 'tower', false, tower, '#c084fc');
+
+          prevPos = targetPos;
+          currentDamage *= falloff;
+
+          // Find next jump within 8.5m
+          let nextTarget: EnemyEntity | null = null;
+          let bestDist = 8.5 * 8.5;
+          for (const candidate of this.enemies) {
+            if (visited.has(candidate.uid) || candidate.hp <= 0) continue;
+            const dSq = distSq2D(refX, refZ, candidate.x, candidate.z);
+            if (dSq < bestDist) {
+              bestDist = dSq;
+              nextTarget = candidate;
+            }
+          }
+          currentTarget = nextTarget;
+        }
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  private damageTower(tower: TowerEntity, rawDamage: number, attacker?: EnemyEntity): void {
+    const lvStats = TOWERS[tower.towerId].levels[tower.level - 1];
+    const armor = lvStats.armor ?? 0;
+    let remaining = Math.max(1, Math.round(rawDamage * (1 - armor)));
+
+    tower.lastDamagedTime = this.simTime;
+    tower.hitFlash = 1.0;
+    tower.rig.setHitFlash(1.0);
+
+    if (tower.shield > 0) {
+      const absorbed = Math.min(tower.shield, remaining);
+      tower.shield -= absorbed;
+      remaining -= absorbed;
+    }
+    if (remaining > 0) {
+      tower.hp -= remaining;
+    }
+    tower.rig.setHealthRatio(tower.hp / Math.max(1, tower.maxHp));
+
+    // Alloy Wall melee thorns reflection
+    if (tower.towerId === 'alloy_wall' && attacker && attacker.hp > 0) {
+      const stats = this.upgradeSystem.getStats();
+      const thorns = (lvStats.thornsDamage ?? 0) + stats.wallThornsBonus;
+      if (thorns > 0) {
+        this.damageEnemy(attacker, thorns, 'tower', false, tower, '#94a3b8');
+        this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.0, tower.z), '#38bdf8', 5, 6, 0.18);
+      }
+    }
+
+    if (tower.hp <= 0) {
+      const idx = this.towers.indexOf(tower);
+      if (idx >= 0) {
+        this.towers.splice(idx, 1);
+      }
+      if (this.selectedTowerUid === tower.uid) {
+        this.setSelectedTower(null);
+      }
+      this.entitiesRoot.remove(tower.rig.group);
+      disposeObject3D(tower.rig.group);
+      this.vfx.spawnExplosion(new THREE.Vector3(tower.x, 1.0, tower.z), 3.4, '#fb923c');
+      audioEngine.playExplosion(false);
+    }
+  }
+
+  // ==========================================================================
+  // Alien Enemy Spawning, AI & 2 Boss Encounters
+  // ==========================================================================
+
+  private spawnEnemyFromDirection(
+    enemyId: EnemyId,
+    direction: SpawnDirection,
+    eliteScale = 1.0
+  ): EnemyEntity {
+    const dirVec = directionToVector(direction);
+    const baseAngle = Math.atan2(dirVec.z, dirVec.x);
+    const angle = baseAngle + (Math.random() - 0.5) * 0.36;
+    const radius = 76 + Math.random() * 6;
+    const x = clamp(Math.cos(angle) * radius, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    const z = clamp(Math.sin(angle) * radius, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    return this.spawnEnemyAt(enemyId, x, z, eliteScale);
+  }
+
+  private spawnEnemyAt(
+    enemyId: EnemyId,
+    x: number,
+    z: number,
+    eliteScale = 1.0
+  ): EnemyEntity {
+    const cfg = ENEMIES[enemyId];
+    const diffCfg = DIFFICULTIES[this.difficulty];
+    const waveCfg = this.currentWaveConfig;
+
+    const maxHp = Math.round(cfg.maxHp * waveCfg.hpMultiplier * diffCfg.enemyHpMult * eliteScale);
+    const damage = Math.round(cfg.damage * waveCfg.damageMultiplier * diffCfg.enemyDamageMult * eliteScale);
+    const speed = cfg.speed * waveCfg.speedMultiplier * diffCfg.enemySpeedMult;
+
+    const rig = createEnemyMesh(enemyId);
+    const baseY = cfg.isFlying ? 1.4 : 0;
+    rig.group.position.set(x, baseY, z);
+    rig.setHealthRatio(1);
+    this.entitiesRoot.add(rig.group);
+
+    const skillCooldowns: Record<string, number> = {};
+    if (cfg.specialAttacks) {
+      for (const sk of cfg.specialAttacks) {
+        skillCooldowns[sk.id] = sk.cooldown * 0.45;
+      }
+    }
+
+    const entity: EnemyEntity = {
+      uid: this.uidCounter++,
+      enemyId,
+      x,
+      y: baseY,
+      z,
+      vx: 0,
+      vz: 0,
+      yaw: Math.atan2(-x, -z),
+      hp: maxHp,
+      maxHp,
+      shield: 0,
+      armor: cfg.armor,
+      speed,
+      damage,
+      attackTimer: 0.4,
+      hitFlash: 0,
+      chillTimer: 0,
+      chillStrength: 0,
+      brittleTimer: 0,
+      freezeTimer: 0,
+      stunTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      burnStacks: 0,
+      tempArmorShred: 0,
+      tempArmorShredTimer: 0,
+      blinkTimer: (cfg.blinkCooldown ?? 5.5) * 0.65,
+      spawnTimer: (cfg.spawnInterval ?? 6.5) * 0.7,
+      spawnedCount: 0,
+      skillCooldowns,
+      activeSkill: null,
+      rig,
+    };
+
+    this.enemies.push(entity);
+
+    if (cfg.isBoss) {
+      audioEngine.setGameIntensity('boss');
+      this.vfx.spawnShockwave(new THREE.Vector3(x, 0.2, z), 9.0, '#ef4444', 0.8);
+    }
+
+    return entity;
+  }
+
+  private updateEnemies(dt: number): void {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const enemy = this.enemies[i];
+      if (enemy.hp <= 0) continue;
+      const cfg = ENEMIES[enemy.enemyId];
+
+      // Status effect timers
+      enemy.attackTimer = Math.max(0, enemy.attackTimer - dt);
+      enemy.chillTimer = Math.max(0, enemy.chillTimer - dt);
+      if (enemy.chillTimer <= 0) enemy.chillStrength = 0;
+      enemy.brittleTimer = Math.max(0, enemy.brittleTimer - dt);
+      enemy.freezeTimer = Math.max(0, enemy.freezeTimer - dt);
+      enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
+      enemy.tempArmorShredTimer = Math.max(0, enemy.tempArmorShredTimer - dt);
+      if (enemy.tempArmorShredTimer <= 0) enemy.tempArmorShred = 0;
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 5.0);
+        enemy.rig.setHitFlash(enemy.hitFlash);
+      }
+
+      // Burn DoT tick
+      if (enemy.burnTimer > 0) {
+        enemy.burnTimer -= dt;
+        const burnDamage = enemy.burnDps * Math.max(1, enemy.burnStacks) * dt;
+        this.damageEnemy(enemy, burnDamage, 'player', false, undefined, '#fb923c', true);
+        if (enemy.hp <= 0) continue;
+      }
+
+      enemy.rig.setStatusEffects(enemy.chillTimer > 0 || enemy.freezeTimer > 0, enemy.burnTimer > 0);
+
+      // Frozen or Stunned?
+      if (enemy.freezeTimer > 0 || enemy.stunTimer > 0) {
+        enemy.rig.update(this.simTime, dt, 0);
+        continue;
+      }
+
+      // Boss Special Attacks
+      if (cfg.isBoss && cfg.specialAttacks) {
+        const handled = this.updateBossSpecials(enemy, dt);
+        if (handled) {
+          enemy.rig.group.position.set(enemy.x, enemy.y, enemy.z);
+          enemy.rig.group.rotation.y = enemy.yaw;
+          enemy.rig.update(this.simTime, dt, enemy.activeSkill?.phase === 'active' ? enemy.speed * 1.6 : 0.2);
+          continue;
+        }
+      }
+
+      // Phase Stalker Periodic Blink
+      if (cfg.blinkDistance && cfg.blinkCooldown) {
+        enemy.blinkTimer -= dt;
+        if (enemy.blinkTimer <= 0) {
+          const distToPlayer = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
+          if (distToPlayer > 3.5 && distToPlayer < 26) {
+            enemy.blinkTimer = cfg.blinkCooldown;
+            const prevPos = new THREE.Vector3(enemy.x, 0.9, enemy.z);
+            const dx = (this.playerX - enemy.x) / distToPlayer;
+            const dz = (this.playerZ - enemy.z) / distToPlayer;
+            const jump = Math.min(cfg.blinkDistance, distToPlayer - 1.8);
+            enemy.x = clamp(enemy.x + dx * jump, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            enemy.z = clamp(enemy.z + dz * jump, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            const nextPos = new THREE.Vector3(enemy.x, 0.9, enemy.z);
+            this.vfx.spawnBurst(prevPos, '#c084fc', 8, 6, 0.2);
+            this.vfx.spawnLightning(prevPos, nextPos, '#c084fc');
+            this.vfx.spawnBurst(nextPos, '#c084fc', 10, 7, 0.22);
+          }
+        }
+      }
+
+      // Void Carrier Periodic Mini-Drone Spawns
+      if (cfg.spawnEnemyId && cfg.spawnInterval && cfg.maxActiveSpawns) {
+        enemy.spawnTimer -= dt;
+        if (enemy.spawnTimer <= 0) {
+          enemy.spawnTimer = cfg.spawnInterval;
+          if (enemy.spawnedCount < cfg.maxActiveSpawns && this.enemies.length < 95) {
+            enemy.spawnedCount++;
+            const ang = Math.random() * Math.PI * 2;
+            const drone = this.spawnEnemyAt(
+              cfg.spawnEnemyId,
+              enemy.x + Math.cos(ang) * 1.8,
+              enemy.z + Math.sin(ang) * 1.8,
+              1.0
+            );
+            this.vfx.spawnBurst(new THREE.Vector3(drone.x, 1.4, drone.z), '#ec4899', 6, 5, 0.18);
+          }
+        }
+      }
+
+      // Target Selection
+      const target = this.selectEnemyTarget(enemy);
+      const dx = target.x - enemy.x;
+      const dz = target.z - enemy.z;
+      const distToTarget = Math.hypot(dx, dz);
+      const effectiveAttackRange = cfg.attackRange + target.radius + cfg.collisionRadius * 0.45;
+
+      enemy.yaw = lerpAngle(enemy.yaw, Math.atan2(dx, dz), 1 - Math.exp(-10 * dt));
+
+      const moveSpeed = enemy.speed * (1 - enemy.chillStrength);
+      let currentSpeed = 0;
+
+      if (distToTarget > effectiveAttackRange) {
+        // Move toward target + gentle separation from neighbor enemies
+        let dirX = dx / Math.max(0.01, distToTarget);
+        let dirZ = dz / Math.max(0.01, distToTarget);
+
+        // Soft enemy-to-enemy crowd separation
+        for (let j = 0; j < this.enemies.length; j++) {
+          if (i === j) continue;
+          const other = this.enemies[j];
+          const sepDist = cfg.collisionRadius + ENEMIES[other.enemyId].collisionRadius;
+          const sdx = enemy.x - other.x;
+          const sdz = enemy.z - other.z;
+          const sSq = sdx * sdx + sdz * sdz;
+          if (sSq > 0.0001 && sSq < sepDist * sepDist) {
+            const sd = Math.sqrt(sSq);
+            const push = (sepDist - sd) / sepDist;
+            dirX += (sdx / sd) * push * 0.9;
+            dirZ += (sdz / sd) * push * 0.9;
+          }
+        }
+
+        const norm = Math.hypot(dirX, dirZ);
+        if (norm > 0.01) {
+          dirX /= norm;
+          dirZ /= norm;
+        }
+
+        enemy.x += dirX * moveSpeed * dt;
+        enemy.z += dirZ * moveSpeed * dt;
+        currentSpeed = moveSpeed;
+
+        // Ground enemies resolve obstacle & beacon collisions (flying units glide smoothly over obstacles)
+        const pos = { x: enemy.x, z: enemy.z };
+        if (!cfg.isFlying) {
+          resolveCircleCollisions(
+            pos,
+            cfg.collisionRadius,
+            ARENA_PLAYABLE_LIMIT,
+            this.environment.obstacles,
+            [{ x: 0, z: 0, radius: BEACON_COLLISION_RADIUS }]
+          );
+        } else {
+          pos.x = clamp(pos.x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+          pos.z = clamp(pos.z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        }
+        enemy.x = pos.x;
+        enemy.z = pos.z;
+      } else if (enemy.attackTimer <= 0) {
+        enemy.attackTimer = cfg.attackCooldown;
+        this.performEnemyStandardAttack(enemy, target);
+      }
+
+      enemy.rig.group.position.set(enemy.x, enemy.y, enemy.z);
+      enemy.rig.group.rotation.y = enemy.yaw;
+      enemy.rig.update(this.simTime, dt, currentSpeed);
+    }
+  }
+
+  private selectEnemyTarget(enemy: EnemyEntity): {
+    kind: 'beacon' | 'player' | 'tower';
+    x: number;
+    z: number;
+    radius: number;
+    tower?: TowerEntity;
+  } {
+    const cfg = ENEMIES[enemy.enemyId];
+    const distPlayer = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
+
+    // Phase Stalker actively hunts Echo-7
+    if (cfg.targetPriority === 'player' && distPlayer <= 38) {
+      return { kind: 'player', x: this.playerX, z: this.playerZ, radius: PLAYER_RADIUS };
+    }
+
+    // Find nearest tower/wall blocking or within aggro range
+    let nearestTower: TowerEntity | null = null;
+    let nearestTowerDist = Infinity;
+    for (const tower of this.towers) {
+      const d = dist2D(enemy.x, enemy.z, tower.x, tower.z);
+      if (d < nearestTowerDist) {
+        nearestTowerDist = d;
+        nearestTower = tower;
+      }
+    }
+
+    if (cfg.targetPriority === 'tower' && nearestTower && nearestTowerDist <= 28) {
+      return {
+        kind: 'tower',
+        x: nearestTower.x,
+        z: nearestTower.z,
+        radius: TOWERS[nearestTower.towerId].footprintRadius,
+        tower: nearestTower,
+      };
+    }
+
+    if (cfg.targetPriority === 'nearest') {
+      const distBeacon = dist2D(enemy.x, enemy.z, 0, 0);
+      if (distPlayer < distBeacon && distPlayer < nearestTowerDist && distPlayer <= 18) {
+        return { kind: 'player', x: this.playerX, z: this.playerZ, radius: PLAYER_RADIUS };
+      }
+      if (nearestTower && nearestTowerDist < distBeacon && nearestTowerDist <= 14) {
+        return {
+          kind: 'tower',
+          x: nearestTower.x,
+          z: nearestTower.z,
+          radius: TOWERS[nearestTower.towerId].footprintRadius,
+          tower: nearestTower,
+        };
+      }
+    }
+
+    // Even beacon-focused enemies engage Echo-7 if very close or engage blocking walls/towers
+    if (distPlayer <= 6.5) {
+      return { kind: 'player', x: this.playerX, z: this.playerZ, radius: PLAYER_RADIUS };
+    }
+    if (nearestTower && nearestTowerDist <= (nearestTower.towerId === 'alloy_wall' ? 6.0 : 4.2)) {
+      return {
+        kind: 'tower',
+        x: nearestTower.x,
+        z: nearestTower.z,
+        radius: TOWERS[nearestTower.towerId].footprintRadius,
+        tower: nearestTower,
+      };
+    }
+
+    return { kind: 'beacon', x: 0, z: 0, radius: BEACON_COLLISION_RADIUS };
+  }
+
+  private performEnemyStandardAttack(
+    enemy: EnemyEntity,
+    target: { kind: 'beacon' | 'player' | 'tower'; x: number; z: number; tower?: TowerEntity }
+  ): void {
+    const cfg = ENEMIES[enemy.enemyId];
+
+    if (cfg.projectileSpeed > 0) {
+      // Ranged projectile attack (Spore Spitter, Void Carrier, Overlord Leviathan)
+      const dx = target.x - enemy.x;
+      const dz = target.z - enemy.z;
+      const dist = Math.max(0.1, Math.hypot(dx, dz));
+      const isAcid = enemy.enemyId === 'spore_spitter';
+      const mesh = new THREE.Mesh(
+        isAcid ? this.acidGlobGeo : this.playerBulletGeo,
+        isAcid ? this.acidGlobMat : this.voidOrbMat
+      );
+      if (!isAcid) mesh.scale.setScalar(cfg.isBoss ? 2.4 : 1.5);
+      mesh.position.set(enemy.x, enemy.y + 1.2, enemy.z);
+      this.entitiesRoot.add(mesh);
+
+      this.projectiles.push({
+        uid: this.uidCounter++,
+        owner: 'enemy',
+        kind: isAcid ? 'acid' : 'void_orb',
+        x: enemy.x,
+        y: enemy.y + 1.2,
+        z: enemy.z,
+        vx: (dx / dist) * cfg.projectileSpeed,
+        vy: 0,
+        vz: (dz / dist) * cfg.projectileSpeed,
+        startX: enemy.x,
+        startZ: enemy.z,
+        targetX: target.x,
+        targetZ: target.z,
+        flightTime: 0,
+        flightDuration: dist / cfg.projectileSpeed,
+        damage: enemy.damage,
+        isCrit: false,
+        splashRadius: cfg.splashRadius,
+        pierceRemaining: 0,
+        hitEnemyIds: new Set<number>(),
+        applyChill: false,
+        applyBurnDps: 0,
+        applyBurnDuration: 0,
+        applyArmorShred: 0,
+        triggerChainChance: 0,
+        triggerSkyBolt: false,
+        age: 0,
+        maxAge: 2.4,
+        mesh,
+      });
+      return;
+    }
+
+    // Melee strike
+    if (target.kind === 'player') {
+      this.damagePlayer(enemy.damage);
+    } else if (target.kind === 'tower' && target.tower) {
+      this.damageTower(target.tower, enemy.damage * cfg.structureDamageMult, enemy);
+    } else {
+      this.damageBeaconInternal(enemy.damage * cfg.structureDamageMult);
+    }
+    this.vfx.spawnBurst(new THREE.Vector3(target.x, 1.0, target.z), cfg.accentColor, 5, 5, 0.18);
+  }
+
+  private updateBossSpecials(boss: EnemyEntity, dt: number): boolean {
+    const cfg = ENEMIES[boss.enemyId];
+    if (!cfg.specialAttacks) return false;
+
+    for (const sk of cfg.specialAttacks) {
+      boss.skillCooldowns[sk.id] = Math.max(0, (boss.skillCooldowns[sk.id] ?? 0) - dt);
+    }
+
+    // Active skill execution
+    if (boss.activeSkill) {
+      const act = boss.activeSkill;
+      const sk = act.skill;
+      act.timer -= dt;
+
+      if (act.phase === 'windup') {
+        if (act.timer <= 0) {
+          // Execute skill!
+          if (sk.id === 'seismic_slam') {
+            this.vfx.spawnExplosion(new THREE.Vector3(boss.x, 0.4, boss.z), sk.radius, '#ef4444');
+            audioEngine.playExplosion(true);
+            this.addCameraShake(0.95);
+            if (dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= sk.radius) {
+              this.damagePlayer(sk.damage);
+              this.playerStunTimer = Math.max(this.playerStunTimer, 1.1);
+            }
+            for (let t = this.towers.length - 1; t >= 0; t--) {
+              if (dist2D(boss.x, boss.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
+                this.damageTower(this.towers[t], sk.damage);
+              }
+            }
+            if (dist2D(boss.x, boss.z, 0, 0) <= sk.radius + BEACON_COLLISION_RADIUS) {
+              this.damageBeaconInternal(sk.damage);
+            }
+            boss.activeSkill = null;
+          } else if (sk.id === 'rift_charge') {
+            act.phase = 'active';
+            act.timer = 1.05;
+            audioEngine.playWaveStart(true);
+          } else if (sk.id === 'brood_call') {
+            const count = sk.summonCount ?? 6;
+            const summonId = sk.summonEnemyId ?? 'skitterling';
+            this.vfx.spawnShockwave(new THREE.Vector3(boss.x, 0.2, boss.z), sk.radius, '#ef4444', 0.6);
+            audioEngine.playWaveStart(false);
+            for (let k = 0; k < count; k++) {
+              const ang = (k / count) * Math.PI * 2;
+              this.spawnEnemyAt(
+                summonId,
+                clamp(boss.x + Math.cos(ang) * 4.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+                clamp(boss.z + Math.sin(ang) * 4.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+                1.0
+              );
+            }
+            boss.activeSkill = null;
+          } else if (sk.id === 'void_barrage') {
+            audioEngine.playExplosion(true);
+            this.addCameraShake(0.85);
+            for (const spot of act.barrageSpots) {
+              this.vfx.spawnExplosion(new THREE.Vector3(spot.x, 0.4, spot.z), sk.radius, '#dc2626');
+              if (dist2D(spot.x, spot.z, this.playerX, this.playerZ) <= sk.radius) {
+                this.damagePlayer(sk.damage);
+              }
+              for (let t = this.towers.length - 1; t >= 0; t--) {
+                if (dist2D(spot.x, spot.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
+                  this.damageTower(this.towers[t], sk.damage);
+                }
+              }
+              if (dist2D(spot.x, spot.z, 0, 0) <= sk.radius + BEACON_COLLISION_RADIUS) {
+                this.damageBeaconInternal(sk.damage * 0.7);
+              }
+            }
+            boss.activeSkill = null;
+          } else if (sk.id === 'annihilation_beam') {
+            act.phase = 'active';
+            act.timer = 2.6;
+            act.beamTickAccum = 0;
+            audioEngine.playOrbitalStrike();
+          } else if (sk.id === 'hive_eclipse') {
+            boss.shield += 450;
+            this.vfx.spawnShockwave(new THREE.Vector3(boss.x, 1.2, boss.z), sk.radius, '#ec4899', 0.7);
+            audioEngine.playOverclock();
+            for (let k = 0; k < 4; k++) {
+              const ang = (k / 4) * Math.PI * 2;
+              this.spawnEnemyAt('mini_drone', boss.x + Math.cos(ang) * 4, boss.z + Math.sin(ang) * 4, 1.0);
+            }
+            for (let k = 0; k < 2; k++) {
+              const ang = k * Math.PI + 0.7;
+              this.spawnEnemyAt('phase_stalker', boss.x + Math.cos(ang) * 5, boss.z + Math.sin(ang) * 5, 1.0);
+            }
+            this.spawnFloatingText(boss.x, 4.5, boss.z, '+450 虚空护盾!', '#ec4899', 1.3);
+            boss.activeSkill = null;
+          } else {
+            boss.activeSkill = null;
+          }
+        }
+        return true;
+      }
+
+      // Active sustained phase ('rift_charge' or 'annihilation_beam')
+      if (sk.id === 'rift_charge') {
+        const chargeSpeed = 16.5;
+        boss.x = clamp(boss.x + act.chargeDirX * chargeSpeed * dt, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        boss.z = clamp(boss.z + act.chargeDirZ * chargeSpeed * dt, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        boss.yaw = Math.atan2(act.chargeDirX, act.chargeDirZ);
+
+        if (!act.chargeHitPlayer && dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= sk.radius) {
+          act.chargeHitPlayer = true;
+          this.damagePlayer(sk.damage);
+        }
+        for (let t = this.towers.length - 1; t >= 0; t--) {
+          const tower = this.towers[t];
+          if (!act.chargeHitUids.has(tower.uid) && dist2D(boss.x, boss.z, tower.x, tower.z) <= sk.radius) {
+            act.chargeHitUids.add(tower.uid);
+            this.damageTower(tower, sk.damage);
+          }
+        }
+        if (act.timer <= 0) {
+          this.vfx.spawnShockwave(new THREE.Vector3(boss.x, 0.2, boss.z), 5.0, '#ef4444', 0.45);
+          boss.activeSkill = null;
+        }
+        return true;
+      }
+
+      if (sk.id === 'annihilation_beam') {
+        const progress = 1 - Math.max(0, act.timer / 2.6);
+        const sweepAngle = act.beamStartAngle + (progress - 0.5) * (Math.PI / 3.5);
+        boss.yaw = sweepAngle;
+        const beamLen = sk.radius;
+        const endX = boss.x + Math.sin(sweepAngle) * beamLen;
+        const endZ = boss.z + Math.cos(sweepAngle) * beamLen;
+        this.vfx.spawnTracer(
+          new THREE.Vector3(boss.x, boss.y + 2.5, boss.z),
+          new THREE.Vector3(endX, 0.5, endZ),
+          '#ef4444',
+          0.32
+        );
+
+        act.beamTickAccum += dt;
+        if (act.beamTickAccum >= 0.25) {
+          act.beamTickAccum -= 0.25;
+          const dpsTick = 55 * 0.25;
+          if (this.pointNearSegment2D(this.playerX, this.playerZ, boss.x, boss.z, endX, endZ, 1.8)) {
+            this.damagePlayer(dpsTick);
+          }
+          for (let t = this.towers.length - 1; t >= 0; t--) {
+            const tw = this.towers[t];
+            if (this.pointNearSegment2D(tw.x, tw.z, boss.x, boss.z, endX, endZ, 1.8)) {
+              this.damageTower(tw, dpsTick);
+            }
+          }
+        }
+        if (act.timer <= 0) {
+          boss.activeSkill = null;
+        }
+        return true;
+      }
+
+      return true;
+    }
+
+    // Try triggering an off-cooldown special attack when within engagement radius
+    const distToCore = dist2D(boss.x, boss.z, 0, 0);
+    const distToPlayer = dist2D(boss.x, boss.z, this.playerX, this.playerZ);
+    if (distToCore > 38 && distToPlayer > 28) return false;
+
+    const hpRatio = boss.hp / Math.max(1, boss.maxHp);
+    for (const sk of cfg.specialAttacks) {
+      if ((boss.skillCooldowns[sk.id] ?? 0) > 0) continue;
+      if (sk.hpThreshold !== undefined && hpRatio > sk.hpThreshold) continue;
+
+      boss.skillCooldowns[sk.id] = sk.cooldown;
+      const targetX = distToPlayer < distToCore ? this.playerX : 0;
+      const targetZ = distToPlayer < distToCore ? this.playerZ : 0;
+      const dx = targetX - boss.x;
+      const dz = targetZ - boss.z;
+      const d = Math.max(0.01, Math.hypot(dx, dz));
+      boss.yaw = Math.atan2(dx, dz);
+
+      const barrageSpots: Array<{ x: number; z: number }> = [];
+      if (sk.id === 'seismic_slam') {
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, sk.windup, '#ef4444');
+      } else if (sk.id === 'rift_charge') {
+        const midX = boss.x + (dx / d) * 8;
+        const midZ = boss.z + (dz / d) * 8;
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(midX, 0, midZ), sk.radius * 1.4, sk.windup, '#f97316');
+      } else if (sk.id === 'brood_call' || sk.id === 'hive_eclipse') {
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, sk.windup, '#c084fc');
+      } else if (sk.id === 'void_barrage') {
+        barrageSpots.push({ x: this.playerX, z: this.playerZ });
+        for (let k = 0; k < 4; k++) {
+          const t = this.towers[k % Math.max(1, this.towers.length)];
+          const sx = t ? t.x + (Math.random() - 0.5) * 3 : (Math.random() - 0.5) * 24;
+          const sz = t ? t.z + (Math.random() - 0.5) * 3 : (Math.random() - 0.5) * 24;
+          barrageSpots.push({ x: sx, z: sz });
+        }
+        for (const spot of barrageSpots) {
+          this.vfx.spawnTelegraphRing(new THREE.Vector3(spot.x, 0, spot.z), sk.radius, sk.windup, '#dc2626');
+        }
+      } else if (sk.id === 'annihilation_beam') {
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(targetX, 0, targetZ), 4.5, sk.windup, '#ef4444');
+      }
+
+      boss.activeSkill = {
+        skill: sk,
+        timer: sk.windup,
+        phase: 'windup',
+        targetX,
+        targetZ,
+        barrageSpots,
+        beamStartAngle: boss.yaw,
+        beamTickAccum: 0,
+        chargeDirX: dx / d,
+        chargeDirZ: dz / d,
+        chargeHitUids: new Set<number>(),
+        chargeHitPlayer: false,
+      };
+      audioEngine.playAlert();
+      return true;
+    }
+
+    return false;
+  }
+
+  private pointNearSegment2D(
+    px: number,
+    pz: number,
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    threshold: number
+  ): boolean {
+    const abx = bx - ax;
+    const abz = bz - az;
+    const lenSq = abx * abx + abz * abz;
+    if (lenSq < 0.001) return dist2D(px, pz, ax, az) <= threshold;
+    const t = clamp(((px - ax) * abx + (pz - az) * abz) / lenSq, 0, 1);
+    const cx = ax + abx * t;
+    const cz = az + abz * t;
+    return dist2D(px, pz, cx, cz) <= threshold;
+  }
+
+  // ==========================================================================
+  // Damage Pipeline, Elemental Procs & Enemy Death Drops
+  // ==========================================================================
+
+  private applyBurnToEnemy(enemy: EnemyEntity, dps: number, duration: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const maxStacks = (stats.flags['synergy_scorched_earth_evo'] ?? 0) > 0 ? 3 : 1;
+    enemy.burnTimer = Math.max(enemy.burnTimer, duration);
+    enemy.burnDps = Math.max(enemy.burnDps, dps);
+    enemy.burnStacks = Math.min(maxStacks, enemy.burnStacks + 1);
+  }
+
+  private damageEnemy(
+    enemy: EnemyEntity,
+    rawDamage: number,
+    source: 'player' | 'tower',
+    isCrit: boolean,
+    sourceTower?: TowerEntity,
+    textColor?: string,
+    silentDot = false
+  ): void {
+    if (enemy.hp <= 0) return;
+
+    const cfg = ENEMIES[enemy.enemyId];
+    const stats = this.upgradeSystem.getStats();
+
+    // Armor + Armor Shred
+    const effArmor = clamp(enemy.armor - stats.armorShred - enemy.tempArmorShred, 0, 0.75);
+    let dmg = rawDamage * (1 - effArmor);
+
+    // Chilled / Brittle bonus damage
+    if (enemy.chillTimer > 0 || enemy.freezeTimer > 0) {
+      dmg *= 1 + stats.chillBonusDamage + (enemy.brittleTimer > 0 ? 0.12 : 0);
+    }
+
+    // Executioner Optics bonus vs low HP or Bosses
+    if (
+      source === 'player' &&
+      this.upgradeSystem.getOwnedStacks('executioner_optics') > 0 &&
+      (cfg.isBoss || enemy.hp / enemy.maxHp <= 0.35)
+    ) {
+      dmg *= 1.15;
+    }
+
+    const finalDamage = Math.max(1, dmg);
+
+    let remaining = finalDamage;
+    if (enemy.shield > 0) {
+      const absorbed = Math.min(enemy.shield, remaining);
+      enemy.shield -= absorbed;
+      remaining -= absorbed;
+    }
+    enemy.hp -= remaining;
+
+    if (source === 'player') {
+      this.runStats.damageDealtPlayer += Math.round(finalDamage);
+    } else {
+      this.runStats.damageDealtTowers += Math.round(finalDamage);
+      if (sourceTower) {
+        sourceTower.totalDamage += Math.round(finalDamage);
+      }
+    }
+
+    if (!silentDot) {
+      enemy.hitFlash = 1.0;
+      enemy.rig.setHitFlash(1.0);
+      audioEngine.playHit(isCrit);
+
+      const displayDmg = Math.round(finalDamage);
+      if (displayDmg >= 2) {
+        const col = isCrit ? '#fde047' : textColor ?? '#f8fafc';
+        this.spawnFloatingText(
+          enemy.x + (Math.random() - 0.5) * 0.6,
+          enemy.y + (cfg.isBoss ? 3.2 : 1.5),
+          enemy.z,
+          isCrit ? `${displayDmg}!` : `${displayDmg}`,
+          col,
+          isCrit ? 1.25 : 0.92
+        );
+      }
+    }
+
+    enemy.rig.setHealthRatio(enemy.hp / Math.max(1, enemy.maxHp));
+
+    if (enemy.hp <= 0) {
+      this.handleEnemyKilled(enemy, source, sourceTower);
+    }
+  }
+
+  private handleEnemyKilled(
+    enemy: EnemyEntity,
+    source: 'player' | 'tower',
+    sourceTower?: TowerEntity
+  ): void {
+    const idx = this.enemies.indexOf(enemy);
+    if (idx < 0) return;
+    this.enemies.splice(idx, 1);
+
+    const cfg = ENEMIES[enemy.enemyId];
+    const diffCfg = DIFFICULTIES[this.difficulty];
+    const stats = this.upgradeSystem.getStats();
+
+    this.entitiesRoot.remove(enemy.rig.group);
+    disposeObject3D(enemy.rig.group);
+
+    this.runStats.enemiesKilled += 1;
+    this.runStats.score += cfg.isBoss ? 2500 : cfg.xpDrop * 4;
+    if (cfg.isBoss) {
+      this.runStats.bossesKilled += 1;
+      const bossChrono = Math.round(cfg.chronoShardDrop * diffCfg.chronoShardMult);
+      this.runStats.chronoShardsEarned += bossChrono;
+      this.spawnFloatingText(enemy.x, 3.6, enemy.z, `+${bossChrono} 时空碎片!`, '#fde047', 1.45);
+      // Drop music back to night if no other boss remains
+      if (!this.enemies.some((e) => ENEMIES[e.enemyId].isBoss)) {
+        audioEngine.setGameIntensity('night');
+      }
+    }
+    if (sourceTower) {
+      sourceTower.kills += 1;
+    }
+
+    // Lifesteal on kill
+    if (stats.lifestealOnKill > 0 && (source === 'player' || this.playerHp < this.playerMaxHp)) {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + stats.lifestealOnKill);
+    }
+
+    // Cryo Shatter 4pc Evolution: chilled/frozen enemies explode in Frost Shatter Nova!
+    if (
+      (stats.flags['synergy_cryo_shatter_evo'] ?? 0) > 0 &&
+      (enemy.chillTimer > 0 || enemy.freezeTimer > 0)
+    ) {
+      this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.2, enemy.z), 4.5, '#22d3ee', 0.45);
+      audioEngine.playCryoPulse();
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const other = this.enemies[j];
+        if (dist2D(enemy.x, enemy.z, other.x, other.z) <= 4.5) {
+          other.freezeTimer = Math.max(other.freezeTimer, 1.2);
+          other.chillTimer = Math.max(other.chillTimer, 2.5);
+          other.chillStrength = Math.max(other.chillStrength, 0.45);
+          this.damageEnemy(other, 95, 'player', false, undefined, '#22d3ee');
+        }
+      }
+    }
+
+    // Scorched Earth 4pc Evolution: burning spreads on death
+    if ((stats.flags['synergy_scorched_earth_evo'] ?? 0) > 0 && enemy.burnTimer > 0) {
+      for (const other of this.enemies) {
+        if (dist2D(enemy.x, enemy.z, other.x, other.z) <= 4.5) {
+          this.applyBurnToEnemy(other, enemy.burnDps, 3.0);
+        }
+      }
+    }
+
+    // Void Carrier death burst spawns mini_drones
+    if (cfg.deathSpawnCount && cfg.spawnEnemyId) {
+      for (let k = 0; k < cfg.deathSpawnCount; k++) {
+        const ang = (k / cfg.deathSpawnCount) * Math.PI * 2;
+        this.spawnEnemyAt(cfg.spawnEnemyId, enemy.x + Math.cos(ang) * 1.4, enemy.z + Math.sin(ang) * 1.4, 1.0);
+      }
+    }
+
+    // Death VFX & Audio
+    audioEngine.playEnemyDeath(cfg.isBoss);
+    if (cfg.isBoss) {
+      this.vfx.spawnExplosion(new THREE.Vector3(enemy.x, 1.8, enemy.z), 8.5, cfg.accentColor);
+      this.addCameraShake(1.2);
+    } else {
+      this.vfx.spawnBurst(new THREE.Vector3(enemy.x, enemy.y + 0.8, enemy.z), cfg.accentColor, 10, 8, 0.22);
+    }
+
+    // Spawn magnetized loot orbs
+    if (cfg.xpDrop > 0) {
+      this.spawnPickup('xp', enemy.x, enemy.z, Math.round(cfg.xpDrop * stats.xpGainMult * diffCfg.xpMult));
+    }
+    if (cfg.scrapDrop > 0) {
+      this.spawnPickup(
+        'scrap',
+        enemy.x,
+        enemy.z,
+        Math.max(1, Math.round(cfg.scrapDrop * stats.scrapGainMult * diffCfg.resourceDropMult))
+      );
+    }
+    if (cfg.crystalDrop > 0) {
+      this.spawnPickup(
+        'crystal',
+        enemy.x,
+        enemy.z,
+        Math.max(1, Math.round(cfg.crystalDrop * stats.crystalGainMult * diffCfg.resourceDropMult))
+      );
+    }
+    if (this.playerHp < this.playerMaxHp * 0.78 && Math.random() < (cfg.isBoss ? 1.0 : 0.08)) {
+      this.spawnPickup('heal', enemy.x, enemy.z, Math.round(this.playerMaxHp * 0.16));
+    }
+  }
+
+  private triggerChainLightningProc(
+    originEnemy: EnemyEntity,
+    source: 'player' | 'tower',
+    sourceTower?: TowerEntity
+  ): void {
+    const stats = this.upgradeSystem.getStats();
+    const hops = 2 + stats.towerChainBonus;
+    const baseDmg = Math.max(25, stats.chainLightningDamage);
+    const visited = new Set<number>([originEnemy.uid]);
+    let prevPos = new THREE.Vector3(originEnemy.x, originEnemy.y + 0.9, originEnemy.z);
+    let refX = originEnemy.x;
+    let refZ = originEnemy.z;
+
+    audioEngine.playTeslaZap();
+
+    for (let h = 0; h < hops; h++) {
+      let next: EnemyEntity | null = null;
+      let bestSq = 8.0 * 8.0;
+      for (const cand of this.enemies) {
+        if (visited.has(cand.uid) || cand.hp <= 0) continue;
+        const dSq = distSq2D(refX, refZ, cand.x, cand.z);
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          next = cand;
+        }
+      }
+      if (!next) break;
+      visited.add(next.uid);
+      const nextPos = new THREE.Vector3(next.x, next.y + 0.9, next.z);
+      this.vfx.spawnLightning(prevPos, nextPos, '#a855f7');
+      refX = next.x;
+      refZ = next.z;
+      prevPos = nextPos;
+      this.damageEnemy(next, baseDmg * Math.pow(0.85, h), source, false, sourceTower, '#c084fc');
+    }
+  }
+
+  // ==========================================================================
+  // Projectiles Update
+  // ==========================================================================
+
+  private updateProjectiles(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const proj = this.projectiles[i];
+      proj.age += dt;
+
+      let remove = proj.age >= proj.maxAge;
+
+      if (proj.kind === 'mortar') {
+        // Parabolic Mortar Trajectory
+        proj.flightTime += dt;
+        const t = clamp(proj.flightTime / Math.max(0.05, proj.flightDuration), 0, 1);
+        proj.x = lerp(proj.startX, proj.targetX, t);
+        proj.z = lerp(proj.startZ, proj.targetZ, t);
+        const arcPeak = 6.5 + dist2D(proj.startX, proj.startZ, proj.targetX, proj.targetZ) * 0.24;
+        proj.y = 1.6 * (1 - t) + Math.sin(t * Math.PI) * arcPeak;
+        proj.mesh.position.set(proj.x, proj.y, proj.z);
+
+        if (t >= 1) {
+          remove = true;
+          const impactPos = new THREE.Vector3(proj.targetX, 0.2, proj.targetZ);
+          this.vfx.spawnExplosion(impactPos, proj.splashRadius, '#fb923c');
+          audioEngine.playExplosion(false);
+          this.addCameraShake(0.24);
+
+          const sourceTower =
+            proj.sourceTowerUid !== undefined
+              ? this.towers.find((tw) => tw.uid === proj.sourceTowerUid)
+              : undefined;
+
+          for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
+            const enemy = this.enemies[eIdx];
+            if (
+              dist2D(proj.targetX, proj.targetZ, enemy.x, enemy.z) <=
+              proj.splashRadius + ENEMIES[enemy.enemyId].collisionRadius
+            ) {
+              if (proj.applyBurnDps > 0) {
+                this.applyBurnToEnemy(enemy, proj.applyBurnDps, proj.applyBurnDuration);
+              }
+              if (proj.applyArmorShred > 0) {
+                enemy.tempArmorShred = Math.max(enemy.tempArmorShred, proj.applyArmorShred);
+                enemy.tempArmorShredTimer = 4.0;
+              }
+              this.damageEnemy(enemy, proj.damage, 'tower', false, sourceTower, '#fb923c');
+            }
+          }
+
+          if ((stats.flags['explosions_leave_napalm'] ?? 0) > 0) {
+            this.spawnNapalmZone(
+              proj.targetX,
+              proj.targetZ,
+              proj.splashRadius * 0.72,
+              Math.max(20, proj.applyBurnDps || stats.burnDpsBonus),
+              3.5
+            );
+          }
+        }
+      } else {
+        // Linear Bullet / Acid / Void Orb
+        proj.x += proj.vx * dt;
+        proj.z += proj.vz * dt;
+        proj.mesh.position.set(proj.x, proj.y, proj.z);
+
+        if (proj.owner === 'enemy') {
+          // Check hit on Player
+          if (dist2D(proj.x, proj.z, this.playerX, this.playerZ) <= PLAYER_RADIUS + 0.45) {
+            this.damagePlayer(proj.damage);
+            remove = true;
+          }
+          // Check hit on Towers
+          if (!remove) {
+            for (let tIdx = this.towers.length - 1; tIdx >= 0; tIdx--) {
+              const tw = this.towers[tIdx];
+              if (dist2D(proj.x, proj.z, tw.x, tw.z) <= TOWERS[tw.towerId].footprintRadius + 0.4) {
+                this.damageTower(tw, proj.damage);
+                remove = true;
+                break;
+              }
+            }
+          }
+          // Check hit on Beacon
+          if (!remove && dist2D(proj.x, proj.z, 0, 0) <= BEACON_COLLISION_RADIUS) {
+            this.damageBeaconInternal(proj.damage);
+            remove = true;
+          }
+          if (remove) {
+            this.vfx.spawnBurst(
+              new THREE.Vector3(proj.x, 0.9, proj.z),
+              proj.kind === 'acid' ? '#a3e635' : '#ec4899',
+              8,
+              6,
+              0.2
+            );
+          }
+        } else {
+          // Friendly projectile: check enemies
+          const sourceTower =
+            proj.sourceTowerUid !== undefined
+              ? this.towers.find((tw) => tw.uid === proj.sourceTowerUid)
+              : undefined;
+
+          for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
+            const enemy = this.enemies[eIdx];
+            if (proj.hitEnemyIds.has(enemy.uid)) continue;
+            const hitR = ENEMIES[enemy.enemyId].collisionRadius + 0.42;
+            if (distSq2D(proj.x, proj.z, enemy.x, enemy.z) <= hitR * hitR) {
+              proj.hitEnemyIds.add(enemy.uid);
+
+              if (proj.applyChill) {
+                enemy.chillTimer = Math.max(enemy.chillTimer, 2.0);
+                enemy.chillStrength = Math.max(enemy.chillStrength, 0.2);
+              }
+              if (proj.applyBurnDps > 0) {
+                this.applyBurnToEnemy(enemy, proj.applyBurnDps, proj.applyBurnDuration);
+              }
+              if (proj.applyArmorShred > 0) {
+                enemy.tempArmorShred = Math.max(enemy.tempArmorShred, proj.applyArmorShred);
+                enemy.tempArmorShredTimer = 3.0;
+              }
+
+              const hitX = enemy.x;
+              const hitZ = enemy.z;
+              this.damageEnemy(enemy, proj.damage, proj.owner, proj.isCrit, sourceTower);
+
+              if (proj.triggerChainChance > 0 && Math.random() < proj.triggerChainChance) {
+                this.triggerChainLightningProc(enemy, proj.owner, sourceTower);
+              }
+
+              // Stormfront 4pc Evolution: Sky Bolt on every 5th player shot!
+              if (proj.triggerSkyBolt) {
+                proj.triggerSkyBolt = false;
+                this.vfx.spawnLightning(
+                  new THREE.Vector3(hitX, 26, hitZ),
+                  new THREE.Vector3(hitX, 0.4, hitZ),
+                  '#c084fc'
+                );
+                this.vfx.spawnShockwave(new THREE.Vector3(hitX, 0.2, hitZ), 4.2, '#a855f7', 0.42);
+                audioEngine.playTeslaZap();
+                for (let k = this.enemies.length - 1; k >= 0; k--) {
+                  if (dist2D(hitX, hitZ, this.enemies[k].x, this.enemies[k].z) <= 4.2) {
+                    this.damageEnemy(this.enemies[k], 120, 'player', true, undefined, '#c084fc');
+                  }
+                }
+              }
+
+              if (proj.pierceRemaining > 0) {
+                proj.pierceRemaining--;
+              } else {
+                remove = true;
+                break;
+              }
+            }
+          }
+
+          // Player bullets can also mine Resource Nodes & crack Relic Pods!
+          if (!remove && proj.owner === 'player') {
+            for (let nIdx = this.resourceNodes.length - 1; nIdx >= 0; nIdx--) {
+              const node = this.resourceNodes[nIdx];
+              if (node.kind === 'field_log') continue;
+              if (distSq2D(proj.x, proj.z, node.x, node.z) <= 1.65 * 1.65) {
+                this.damageResourceNode(node, proj.damage);
+                remove = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (remove) {
+        this.entitiesRoot.remove(proj.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Exploration, Scavenging Nodes, Relics & 8 Field Logs
+  // ==========================================================================
+
+  private populateWastelandNodes(): void {
+    // 1. Place all 8 canonical Field Logs (skipping already-unlocked ones? Keep them all discoverable per run for rewards, highlight undiscovered!)
+    for (const log of FIELD_LOGS) {
+      const [lx, lz] = log.worldPos;
+      const rig = createResourceNodeMesh('field_log');
+      rig.group.position.set(lx, 0, lz);
+      this.entitiesRoot.add(rig.group);
+      this.resourceNodes.push({
+        uid: this.uidCounter++,
+        kind: 'field_log',
+        x: lx,
+        z: lz,
+        hp: 100,
+        maxHp: 100,
+        hitFlash: 0,
+        scrapAmount: log.rewardScrap,
+        crystalAmount: log.rewardCrystal,
+        fieldLog: log,
+        rig,
+      });
+    }
+
+    // 2. Populate Scrap Wrecks, Aether Crystal Clusters, and 5 Relic Drop Pods across the 4 Biomes
+    this.spawnBiomeResourceBatch(24, 18, 5);
+  }
+
+  private replenishWastelandNodes(): void {
+    const scrapCount = this.resourceNodes.filter((n) => n.kind === 'scrap').length;
+    const crystalCount = this.resourceNodes.filter((n) => n.kind === 'crystal').length;
+    const relicCount = this.resourceNodes.filter((n) => n.kind === 'relic').length;
+
+    const addScrap = Math.max(0, 22 - scrapCount);
+    const addCrystal = Math.max(0, 16 - crystalCount);
+    const addRelic = relicCount < 4 ? 1 : 0;
+
+    if (addScrap > 0 || addCrystal > 0 || addRelic > 0) {
+      this.spawnBiomeResourceBatch(addScrap, addCrystal, addRelic);
+    }
+  }
+
+  private spawnBiomeResourceBatch(scrapTarget: number, crystalTarget: number, relicTarget: number): void {
+    const pickWeightedBiome = (kind: 'scrap' | 'crystal' | 'relic') => {
+      let total = 0;
+      for (const b of BIOME_LIST) {
+        total += kind === 'scrap' ? b.scrapNodeDensity : kind === 'crystal' ? b.crystalNodeDensity : b.relicChance;
+      }
+      let r = Math.random() * total;
+      for (const b of BIOME_LIST) {
+        r -= kind === 'scrap' ? b.scrapNodeDensity : kind === 'crystal' ? b.crystalNodeDensity : b.relicChance;
+        if (r <= 0) return b;
+      }
+      return BIOME_LIST[0];
+    };
+
+    const trySpawnNode = (kind: 'scrap' | 'crystal' | 'relic'): void => {
+      const biome = pickWeightedBiome(kind);
+      const minR = kind === 'relic' ? 38 : Math.max(29, biome.innerRadius + 4);
+      const maxR = Math.min(81, biome.outerRadius - 3);
+      const centerRad = (biome.sectorAngleDeg * Math.PI) / 180;
+
+      for (let attempt = 0; attempt < 25; attempt++) {
+        // Quadrant sign matching Three.js Y-up (+X East, -Z North)
+        const angleOffset = (Math.random() - 0.5) * (Math.PI * 0.42);
+        const angle = centerRad + angleOffset;
+        const r = minR + Math.random() * (maxR - minR);
+        const x = clamp(Math.cos(angle) * r, -82, 82);
+        const z = clamp(-Math.sin(angle) * r, -82, 82); // +90 deg = North = -Z
+
+        if (!this.isValidResourceSpot(x, z)) continue;
+
+        const rig = createResourceNodeMesh(kind);
+        rig.group.position.set(x, 0, z);
+        this.entitiesRoot.add(rig.group);
+
+        const hazardScale = 1 + (biome.hazardLevel - 1) * 0.2;
+        this.resourceNodes.push({
+          uid: this.uidCounter++,
+          kind,
+          x,
+          z,
+          hp: kind === 'relic' ? 60 : kind === 'crystal' ? 75 : 65,
+          maxHp: kind === 'relic' ? 60 : kind === 'crystal' ? 75 : 65,
+          hitFlash: 0,
+          scrapAmount: kind === 'scrap' ? Math.round((26 + Math.random() * 14) * hazardScale) : kind === 'relic' ? 30 : 0,
+          crystalAmount: kind === 'crystal' ? Math.round((9 + Math.random() * 6) * hazardScale) : kind === 'relic' ? 12 : 0,
+          rig,
+        });
+        return;
+      }
+    };
+
+    for (let i = 0; i < scrapTarget; i++) trySpawnNode('scrap');
+    for (let i = 0; i < crystalTarget; i++) trySpawnNode('crystal');
+    for (let i = 0; i < relicTarget; i++) trySpawnNode('relic');
+  }
+
+  private isValidResourceSpot(x: number, z: number): boolean {
+    if (dist2D(0, 0, x, z) < 30) return false;
+    // Keep cardinal causeways clear
+    if (Math.abs(x) < 4.5 || Math.abs(z) < 4.5) return false;
+    for (const obs of this.environment.obstacles) {
+      if (dist2D(x, z, obs.x, obs.z) < obs.radius + 3.0) return false;
+    }
+    for (const n of this.resourceNodes) {
+      if (dist2D(x, z, n.x, n.z) < 5.5) return false;
+    }
+    return true;
+  }
+
+  private damageResourceNode(node: ResourceNodeEntity, damage: number): void {
+    node.hp -= damage;
+    node.hitFlash = 1.0;
+    node.rig.setHitFlash(1.0);
+    audioEngine.playMineHit();
+    this.vfx.spawnBurst(
+      new THREE.Vector3(node.x, 0.9, node.z),
+      node.kind === 'crystal' ? '#22d3ee' : node.kind === 'relic' ? '#fde047' : '#fb923c',
+      6,
+      6,
+      0.2
+    );
+
+    if (node.hp <= 0) {
+      this.harvestResourceNode(node);
+    }
+  }
+
+  private harvestResourceNode(node: ResourceNodeEntity): void {
+    const idx = this.resourceNodes.indexOf(node);
+    if (idx < 0) return;
+    this.resourceNodes.splice(idx, 1);
+
+    this.entitiesRoot.remove(node.rig.group);
+    disposeObject3D(node.rig.group);
+
+    const stats = this.upgradeSystem.getStats();
+    const diffCfg = DIFFICULTIES[this.difficulty];
+
+    if (node.kind === 'relic') {
+      this.runStats.relicsOpened += 1;
+      this.runStats.score += 350;
+      const bonusScrap = Math.round(node.scrapAmount * stats.scrapGainMult * diffCfg.resourceDropMult);
+      const bonusCrystal = Math.round(node.crystalAmount * stats.crystalGainMult * diffCfg.resourceDropMult);
+      if (bonusScrap > 0) this.spawnPickup('scrap', node.x, node.z, bonusScrap);
+      if (bonusCrystal > 0) this.spawnPickup('crystal', node.x, node.z, bonusCrystal);
+
+      this.vfx.spawnLevelUpPillar(new THREE.Vector3(node.x, 0, node.z));
+      audioEngine.playLevelUp();
+      this.narrative.trigger('relic_discovered');
+      this.spawnFloatingText(node.x, 2.8, node.z, '遗物解码!', '#fde047', 1.35);
+      this.enqueueDraft('relic');
+      return;
+    }
+
+    // Scrap or Crystal burst into 3-4 magnetized orbs
+    const orbCount = 3 + Math.floor(Math.random() * 2);
+    if (node.kind === 'scrap') {
+      const total = Math.round(node.scrapAmount * stats.scrapGainMult * diffCfg.resourceDropMult);
+      const perOrb = Math.max(1, Math.round(total / orbCount));
+      for (let k = 0; k < orbCount; k++) {
+        this.spawnPickup('scrap', node.x, node.z, perOrb);
+      }
+      this.vfx.spawnBurst(new THREE.Vector3(node.x, 0.8, node.z), '#fb923c', 14, 8, 0.24);
+    } else if (node.kind === 'crystal') {
+      const total = Math.round(node.crystalAmount * stats.crystalGainMult * diffCfg.resourceDropMult);
+      const perOrb = Math.max(1, Math.round(total / orbCount));
+      for (let k = 0; k < orbCount; k++) {
+        this.spawnPickup('crystal', node.x, node.z, perOrb);
+      }
+      this.vfx.spawnBurst(new THREE.Vector3(node.x, 1.0, node.z), '#22d3ee', 16, 8, 0.25);
+    }
+    audioEngine.playExplosion(false);
+  }
+
+  private updateResourceNodes(dt: number): void {
+    for (let i = this.resourceNodes.length - 1; i >= 0; i--) {
+      const node = this.resourceNodes[i];
+      if (node.hitFlash > 0) {
+        node.hitFlash = Math.max(0, node.hitFlash - dt * 5.0);
+        node.rig.setHitFlash(node.hitFlash);
+      }
+      node.rig.update(this.simTime, dt, node.hp / Math.max(1, node.maxHp));
+
+      const distToPlayer = dist2D(this.playerX, this.playerZ, node.x, node.z);
+
+      // Walk-up discovery for Field Logs (4.5m)
+      if (node.kind === 'field_log' && node.fieldLog && distToPlayer <= 4.5) {
+        const log = node.fieldLog;
+        this.resourceNodes.splice(i, 1);
+        this.entitiesRoot.remove(node.rig.group);
+        disposeObject3D(node.rig.group);
+
+        metaStore.unlockFieldLog(log.id);
+        this.scrap += log.rewardScrap;
+        this.crystal += log.rewardCrystal;
+        this.runStats.scrapHarvested += log.rewardScrap;
+        this.runStats.crystalHarvested += log.rewardCrystal;
+        this.runStats.chronoShardsEarned += log.rewardChronoShards;
+        this.runStats.logsDiscovered += 1;
+        this.runStats.score += 300;
+
+        this.narrative.showFieldLogToast(log);
+        audioEngine.playUpgrade();
+        this.vfx.spawnShockwave(new THREE.Vector3(node.x, 0.2, node.z), 5.0, '#38bdf8', 0.6);
+        this.spawnFloatingText(
+          node.x,
+          2.6,
+          node.z,
+          `日志解锁! +${log.rewardScrap}废料 +${log.rewardCrystal}晶核`,
+          '#38bdf8',
+          1.25
+        );
+        this.broadcastSnapshot();
+        continue;
+      }
+
+      // Walk-up auto-open for Orbital Relic Drop Pods (3.8m)
+      if (node.kind === 'relic' && distToPlayer <= 3.8) {
+        this.harvestResourceNode(node);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Magnetized Pickups & XP Level-Up Drafts
+  // ==========================================================================
+
+  private spawnPickup(kind: 'scrap' | 'crystal' | 'xp' | 'heal', x: number, z: number, amount: number): void {
+    if (amount <= 0) return;
+    // Cap total pickups gracefully by merging or skipping excess if overcrowded
+    if (this.pickups.length >= 140) {
+      this.collectPickupValue(kind, amount, x, z);
+      return;
+    }
+
+    const mesh = createPickupMesh(kind);
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 3.0 + Math.random() * 3.5;
+    mesh.position.set(x, 0.6, z);
+    this.entitiesRoot.add(mesh);
+
+    this.pickups.push({
+      uid: this.uidCounter++,
+      kind,
+      x,
+      y: 0.6,
+      z,
+      vx: Math.cos(angle) * speed,
+      vy: 4.5 + Math.random() * 2.5,
+      vz: Math.sin(angle) * speed,
+      amount,
+      age: 0,
+      magnetized: false,
+      mesh,
+    });
+  }
+
+  private updatePickups(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pickupRadius = stats.playerPickupRadius;
+
+    for (let i = this.pickups.length - 1; i >= 0; i--) {
+      const p = this.pickups[i];
+      p.age += dt;
+
+      const d = dist2D(this.playerX, this.playerZ, p.x, p.z);
+      if (d <= pickupRadius || p.age > 18) {
+        p.magnetized = true;
+      }
+
+      if (p.magnetized) {
+        const pullSpeed = 20 + Math.min(20, p.age * 4);
+        const inv = 1 / Math.max(0.01, d);
+        p.x += (this.playerX - p.x) * inv * pullSpeed * dt;
+        p.z += (this.playerZ - p.z) * inv * pullSpeed * dt;
+        p.y = lerp(p.y, 1.0, Math.min(1, dt * 10));
+      } else {
+        p.vy -= 16 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vx *= Math.exp(-4.5 * dt);
+        p.vz *= Math.exp(-4.5 * dt);
+        if (p.y < 0.45) {
+          p.y = 0.45;
+          p.vy = 0;
+        }
+      }
+
+      p.mesh.position.set(p.x, p.y + Math.sin(this.simTime * 5 + p.uid) * 0.08, p.z);
+      p.mesh.rotation.y += dt * 3.0;
+
+      if (d <= 1.25 || p.age > 35) {
+        this.entitiesRoot.remove(p.mesh);
+        disposeObject3D(p.mesh);
+        this.pickups.splice(i, 1);
+        this.collectPickupValue(p.kind, p.amount, this.playerX, this.playerZ);
+      }
+    }
+  }
+
+  private collectPickupValue(
+    kind: 'scrap' | 'crystal' | 'xp' | 'heal',
+    amount: number,
+    fxX: number,
+    fxZ: number
+  ): void {
+    const stats = this.upgradeSystem.getStats();
+    audioEngine.playPickup(kind);
+
+    if (kind === 'scrap') {
+      this.scrap += amount;
+      this.runStats.scrapHarvested += amount;
+      if ((stats.flags['scrap_heals_player'] ?? 0) > 0) {
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 4);
+      }
+      this.spawnFloatingText(fxX, 2.0, fxZ, `+${amount} 废料`, '#fb923c', 0.9);
+    } else if (kind === 'crystal') {
+      this.crystal += amount;
+      this.runStats.crystalHarvested += amount;
+      this.spawnFloatingText(fxX, 2.2, fxZ, `+${amount} 晶核`, '#22d3ee', 0.95);
+    } else if (kind === 'heal') {
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + amount);
+      this.spawnFloatingText(fxX, 2.2, fxZ, `+${amount} HP`, '#4ade80', 1.0);
+    } else {
+      this.addXp(amount);
+    }
+  }
+
+  private addXp(amount: number): void {
+    if (amount <= 0) return;
+    this.xp += amount;
+
+    let leveledUp = false;
+    while (this.xp >= this.xpToNext) {
+      this.xp -= this.xpToNext;
+      this.level += 1;
+      this.xpToNext = getXpForNextLevel(this.level);
+      leveledUp = true;
+      this.enqueueDraft('level_up');
+    }
+
+    if (leveledUp) {
+      audioEngine.playLevelUp();
+      this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.playerX, 0, this.playerZ));
+      this.spawnFloatingText(this.playerX, 3.0, this.playerZ, `LEVEL UP! LV.${this.level}`, '#fde047', 1.4);
+      this.broadcastSnapshot();
+    }
+  }
+
+  private enqueueDraft(source: DraftSource): void {
+    if (this.screen === 'draft' && this.activeDraft) {
+      this.pendingDraftQueue.push(source);
+      return;
+    }
+    const draft = this.upgradeSystem.rollDraftChoices(source);
+    if (draft.choices.length === 0) return;
+
+    this.activeDraft = draft;
+    this.screen = 'draft';
+    this.keysDown.clear();
+    this.mouseLeftDown = false;
+    this.broadcastSnapshot();
+  }
+
+  // ==========================================================================
+  // Spatial Query Helpers
+  // ==========================================================================
+
+  private findNearestEnemy(x: number, z: number, maxRange: number): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestSq = maxRange * maxRange;
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      const dSq = distSq2D(x, z, enemy.x, enemy.z);
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        best = enemy;
+      }
+    }
+    return best;
+  }
+
+  private findNearestHarvestableNode(x: number, z: number, maxRange: number): ResourceNodeEntity | null {
+    let best: ResourceNodeEntity | null = null;
+    let bestSq = maxRange * maxRange;
+    for (const node of this.resourceNodes) {
+      if (node.kind === 'field_log') continue;
+      const dSq = distSq2D(x, z, node.x, node.z);
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        best = node;
+      }
+    }
+    return best;
+  }
+
+  // ==========================================================================
+  // Floating Combat Text & Banners
+  // ==========================================================================
+
+  private showBanner(text: string, subtext: string | null, accent: string, durationSec: number): void {
+    this.bannerText = text;
+    this.bannerSubtext = subtext;
+    this.bannerAccent = accent;
+    this.bannerTimer = durationSec;
+  }
+
+  private spawnFloatingText(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    text: string,
+    color: string,
+    scale = 1.0
+  ): void {
+    if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
+      this.floatingTexts.shift();
+    }
+    const ev: FloatingTextEvent = {
+      id: this.uidCounter++,
+      worldX,
+      worldY,
+      worldZ,
+      screenX: 0,
+      screenY: 0,
+      visible: false,
+      text,
+      color,
+      scale,
+      age: 0,
+      duration: 0.95,
+    };
+    this.projectFloatingText(ev);
+    this.floatingTexts.push(ev);
+  }
+
+  private updateFloatingTexts(dt: number): void {
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const ft = this.floatingTexts[i];
+      ft.age += dt;
+      ft.worldY += dt * 1.45;
+      if (ft.age >= ft.duration) {
+        this.floatingTexts.splice(i, 1);
+      } else {
+        this.projectFloatingText(ft);
+      }
+    }
+  }
+
+  private updateFloatingTextProjections(): void {
+    for (const ft of this.floatingTexts) {
+      this.projectFloatingText(ft);
+    }
+  }
+
+  private projectFloatingText(ft: FloatingTextEvent): void {
+    TEMP_VEC3_B.set(ft.worldX, ft.worldY, ft.worldZ);
+    TEMP_VEC3_B.project(this.camera);
+    const inFront = TEMP_VEC3_B.z >= -1 && TEMP_VEC3_B.z <= 1;
+    const width = this.container.clientWidth || window.innerWidth || 1280;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+    ft.screenX = (TEMP_VEC3_B.x * 0.5 + 0.5) * width;
+    ft.screenY = (-TEMP_VEC3_B.y * 0.5 + 0.5) * height;
+    ft.visible = inFront && ft.screenX >= -60 && ft.screenX <= width + 60 && ft.screenY >= -40 && ft.screenY <= height + 40;
+  }
+
+  // ==========================================================================
+  // Snapshot Generation & Broadcast
+  // ==========================================================================
+
+  private buildSnapshot(): GameStateSnapshot {
+    const stats = this.upgradeSystem.getStats();
+
+    // Remaining enemies count (unspawned + alive)
+    let unspawned = 0;
+    for (const g of this.activeSpawnGroups) unspawned += g.remaining;
+    const enemiesRemaining = this.phase === 'night' ? unspawned + this.enemies.length : 0;
+
+    // Selected tower snapshot
+    let selectedTower: SelectedTowerSnapshot | null = null;
+    if (this.selectedTowerUid !== null) {
+      const t = this.towers.find((tw) => tw.uid === this.selectedTowerUid);
+      if (t) {
+        const cfg = TOWERS[t.towerId];
+        const canUpgrade = t.level < 3;
+        const nextLevelStats = t.level === 1 ? cfg.levels[1] : t.level === 2 ? cfg.levels[2] : null;
+        const nextCost = nextLevelStats
+          ? this.upgradeSystem.getDiscountedTowerCost(
+              nextLevelStats.scrapCost,
+              nextLevelStats.crystalCost
+            )
+          : { scrap: 0, crystal: 0 };
+        const refundRatio = this.phase === 'day' ? TOWER_SELL_REFUND_PREP : TOWER_SELL_REFUND_COMBAT;
+        selectedTower = {
+          uid: t.uid,
+          towerId: t.towerId,
+          level: t.level,
+          hp: Math.ceil(t.hp),
+          maxHp: t.maxHp,
+          kills: t.kills,
+          totalDamage: t.totalDamage,
+          canUpgrade,
+          upgradeScrapCost: nextCost.scrap,
+          upgradeCrystalCost: nextCost.crystal,
+          repairScrapCost: this.computeTowerRepairCost(t),
+          sellScrapRefund: Math.round(t.investedScrap * refundRatio),
+          sellCrystalRefund: Math.round(t.investedCrystal * refundRatio),
+          overclocked: t.overclockTimer > 0,
+        };
+      }
+    }
+
+    // Active Boss HUD Snapshot
+    let activeBoss: BossHudSnapshot | null = null;
+    const boss = this.enemies.find((e) => ENEMIES[e.enemyId].isBoss);
+    if (boss) {
+      const bCfg = ENEMIES[boss.enemyId];
+      activeBoss = {
+        enemyId: boss.enemyId,
+        name: bCfg.name,
+        callsign: bCfg.callsign,
+        hp: Math.max(0, Math.ceil(boss.hp)),
+        maxHp: boss.maxHp,
+        activeSkillName: boss.activeSkill ? boss.activeSkill.skill.name : null,
+      };
+    }
+
+    // Minimap Blips
+    const blips: MinimapBlip[] = [
+      { x: 0, z: 0, kind: 'beacon', color: '#38bdf8' },
+      { x: this.playerX, z: this.playerZ, kind: 'player', color: '#ffffff' },
+    ];
+    for (const t of this.towers) {
+      blips.push({ x: t.x, z: t.z, kind: 'tower', color: TOWERS[t.towerId].accentColor });
+    }
+    for (const e of this.enemies) {
+      const isBoss = ENEMIES[e.enemyId].isBoss;
+      blips.push({
+        x: e.x,
+        z: e.z,
+        kind: isBoss ? 'boss' : 'enemy',
+        color: isBoss ? '#ef4444' : '#f43f5e',
+      });
+    }
+    for (const n of this.resourceNodes) {
+      blips.push({
+        x: n.x,
+        z: n.z,
+        kind: n.kind,
+        color:
+          n.kind === 'relic'
+            ? '#fde047'
+            : n.kind === 'field_log'
+              ? '#38bdf8'
+              : n.kind === 'crystal'
+                ? '#22d3ee'
+                : '#fb923c',
+      });
+    }
+
+    const currentBiome: BiomeId = getBiomeAt(this.playerX, this.playerZ);
+    const inOutpostSafeZone = Math.hypot(this.playerX, this.playerZ) < GAME_CONSTANTS.beaconPlateauRadius;
+    const synergies: ActiveSynergyStatus[] = this.upgradeSystem.getSynergyStatuses();
+
+    return {
+      screen: this.screen,
+      difficulty: this.difficulty,
+      phase: this.phase,
+      waveNumber: this.waveNumber,
+      waveTitle: this.currentWaveConfig.title,
+      waveSubtitle: this.currentWaveConfig.subtitle,
+      isBossWave: this.currentWaveConfig.isBossWave,
+      isEndless: this.isEndless,
+      prepTimeRemaining: Math.max(0, this.prepTimeRemaining),
+      prepTimeTotal: this.prepTimeTotal,
+      earlyLaunchScrapBonus: this.computeEarlyLaunchBonus(),
+      enemiesRemaining,
+      enemiesTotalInWave: this.enemiesTotalInWave,
+      spawnDirections: this.currentWaveConfig.directions,
+      currentBiome,
+      inOutpostSafeZone,
+
+      scrap: Math.floor(this.scrap),
+      crystal: Math.floor(this.crystal),
+      level: this.level,
+      xp: Math.floor(this.xp),
+      xpToNext: this.xpToNext,
+
+      beaconHp: Math.max(0, Math.ceil(this.beaconHp)),
+      beaconMaxHp: this.beaconMaxHp,
+      beaconRepairCost: GAME_CONSTANTS.beaconManualRepairScrapCost,
+
+      playerHp: Math.max(0, Math.ceil(this.playerHp)),
+      playerMaxHp: this.playerMaxHp,
+      playerShield: Math.max(0, Math.ceil(this.playerShield)),
+      playerMaxShield: this.playerMaxShield,
+      dashCooldownRemaining: this.dashCooldownRemaining,
+      dashCooldownMax: stats.dashCooldown,
+      orbitalCooldownRemaining: this.orbitalCooldownRemaining,
+      orbitalCooldownMax: stats.orbitalCooldown,
+      orbitalAiming: this.orbitalAiming,
+      overclockCooldownRemaining: this.overclockCooldownRemaining,
+      overclockCooldownMax: stats.overclockCooldown,
+      autoAimEnabled: this.autoAimEnabled,
+      phoenixAvailable: this.phoenixAvailable,
+
+      buildModeTowerId: this.buildModeTowerId,
+      selectedTower,
+      towerCount: this.towers.length,
+
+      draft: this.activeDraft,
+      ownedUpgrades: this.upgradeSystem.getOwnedList(),
+      synergies,
+
+      activeBoss,
+      activeTransmission: this.narrative.getActiveTransmission(),
+      discoveredLogToast: this.narrative.getActiveLogToast(),
+      bannerText: this.bannerText,
+      bannerSubtext: this.bannerSubtext,
+      bannerAccent: this.bannerAccent,
+
+      stats: { ...this.runStats },
+      blips,
+      floatingTexts: this.floatingTexts.map((ft) => ({ ...ft })),
+      fps: Math.round(this.fpsSmoothed),
+      profile: metaStore.getProfile(),
+    };
+  }
+
+  private broadcastSnapshot(): void {
+    this.latestSnapshot = this.buildSnapshot();
+    for (const listener of this.listeners) {
+      listener(this.latestSnapshot);
+    }
+  }
+
+  // ==========================================================================
+  // Cleanup & Graphics Quality
+  // ==========================================================================
+
+  private clearRunEntities(): void {
+    for (const t of this.towers) {
+      this.entitiesRoot.remove(t.rig.group);
+      disposeObject3D(t.rig.group);
+    }
+    this.towers = [];
+
+    for (const e of this.enemies) {
+      this.entitiesRoot.remove(e.rig.group);
+      disposeObject3D(e.rig.group);
+    }
+    this.enemies = [];
+
+    for (const p of this.projectiles) {
+      this.entitiesRoot.remove(p.mesh);
+    }
+    this.projectiles = [];
+
+    for (const n of this.resourceNodes) {
+      this.entitiesRoot.remove(n.rig.group);
+      disposeObject3D(n.rig.group);
+    }
+    this.resourceNodes = [];
+
+    for (const pk of this.pickups) {
+      this.entitiesRoot.remove(pk.mesh);
+      disposeObject3D(pk.mesh);
+    }
+    this.pickups = [];
+
+    for (const nz of this.napalmZones) {
+      this.entitiesRoot.remove(nz.mesh);
+      (nz.mesh.material as THREE.Material).dispose();
+    }
+    this.napalmZones = [];
+
+    this.pendingOrbitalStrikes = [];
+    this.floatingTexts = [];
+    this.activeSpawnGroups = [];
+  }
+
+  private applyGraphicsQuality(q: GraphicsQuality): void {
+    const dpr = window.devicePixelRatio || 1;
+    if (q === 'high') {
+      this.renderer.setPixelRatio(Math.min(dpr, 2));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(2048, 2048);
+    } else if (q === 'medium') {
+      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+    } else {
+      this.renderer.setPixelRatio(1);
+      this.renderer.shadowMap.enabled = false;
+      this.sunLight.castShadow = false;
+    }
+
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    this.postFX.setQuality(q);
+  }
+
+  // ==========================================================================
+  // Input & Resize Event Wiring
+  // ==========================================================================
+
+  private bindEvents(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('resize', this.handleResize);
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointermove', this.onPointerMove);
+    dom.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointerup', this.onPointerUp);
+    dom.addEventListener('contextmenu', this.onContextMenu);
+    dom.addEventListener('wheel', this.onWheel, { passive: false });
+
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
+  }
+
+  private unbindEvents(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('resize', this.handleResize);
+
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointermove', this.onPointerMove);
+    dom.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    dom.removeEventListener('contextmenu', this.onContextMenu);
+    dom.removeEventListener('wheel', this.onWheel);
+
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+  }
+
+  private readonly handleResize = (): void => {
+    const width = this.container.clientWidth || window.innerWidth || 1280;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.postFX.setSize(width, height);
+  };
+
+  private readonly onWindowBlur = (): void => {
+    this.keysDown.clear();
+    this.mouseLeftDown = false;
+  };
+
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private readonly onWheel = (e: WheelEvent): void => {
+    if (this.screen !== 'playing') return;
+    e.preventDefault();
+    this.zoomHeight = clamp(this.zoomHeight + Math.sign(e.deltaY) * 2.0, 16, 36);
+  };
+
+  private updateMouseWorldFromEvent(e: PointerEvent): void {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.mouseNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouseNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.mouseNdc, this.camera);
+    const hit = this.raycaster.ray.intersectPlane(GROUND_PLANE, TEMP_VEC3);
+    if (hit) {
+      this.mouseWorld.copy(hit);
+      if (this.orbitalAiming) {
+        this.orbitalAimReticle.position.set(hit.x, 0.14, hit.z);
+      }
+    }
+  }
+
+  private readonly onPointerMove = (e: PointerEvent): void => {
+    this.updateMouseWorldFromEvent(e);
+  };
+
+  private readonly onPointerDown = (e: PointerEvent): void => {
+    audioEngine.unlock();
+    this.updateMouseWorldFromEvent(e);
+    if (this.screen !== 'playing') return;
+
+    // Right click cancels build / orbital / tower selection
+    if (e.button === 2) {
+      this.cancelBuildOrSelection();
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // 1. Orbital Strike targeting
+    if (this.orbitalAiming) {
+      this.launchOrbitalStrikeAt(this.mouseWorld.x, this.mouseWorld.z);
+      return;
+    }
+
+    // 2. Build Mode placement
+    if (this.buildModeTowerId !== null) {
+      this.placeTowerAt(this.buildModeTowerId, this.mouseWorld.x, this.mouseWorld.z);
+      return;
+    }
+
+    // 3. Click on an existing tower to select it (generous 2.15m ground-plane pick radius)
+    const clickedTower = this.findTowerNearPoint(this.mouseWorld.x, this.mouseWorld.z, 2.15);
+    if (clickedTower) {
+      this.setSelectedTower(clickedTower.uid);
+      audioEngine.playUiClick();
+      this.broadcastSnapshot();
+      return;
+    }
+
+    // 4. Deselect tower if clicking elsewhere & begin manual firing
+    if (this.selectedTowerUid !== null) {
+      this.setSelectedTower(null);
+      this.broadcastSnapshot();
+    }
+    this.mouseLeftDown = true;
+  };
+
+  private readonly onPointerUp = (e: PointerEvent): void => {
+    if (e.button === 0) {
+      this.mouseLeftDown = false;
+    }
+  };
+
+  private findTowerNearPoint(x: number, z: number, radius: number): TowerEntity | null {
+    let best: TowerEntity | null = null;
+    let bestSq = radius * radius;
+    for (const tower of this.towers) {
+      const dSq = distSq2D(x, z, tower.x, tower.z);
+      if (dSq < bestSq) {
+        bestSq = dSq;
+        best = tower;
+      }
+    }
+    return best;
+  }
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT')
+    ) {
+      return;
+    }
+
+    audioEngine.unlock();
+    this.keysDown.add(e.code);
+
+    if (e.code === 'Escape') {
+      if (this.screen === 'paused') {
+        e.preventDefault();
+        this.setPaused(false);
+      } else if (this.screen === 'playing') {
+        e.preventDefault();
+        if (this.buildModeTowerId !== null || this.orbitalAiming || this.selectedTowerUid !== null) {
+          this.cancelBuildOrSelection();
+        } else {
+          this.setPaused(true);
+        }
+      }
+      return;
+    }
+
+    if (this.screen !== 'playing') return;
+
+    if (e.code === 'Tab') {
+      e.preventDefault();
+      this.toggleAutoAim();
+      return;
+    }
+
+    if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      e.preventDefault();
+      this.triggerDash();
+      return;
+    }
+
+    if (e.code === 'KeyQ') {
+      this.triggerOrbitalStrikeMode();
+      return;
+    }
+
+    if (e.code === 'KeyE') {
+      this.triggerOverclockPulse();
+      return;
+    }
+
+    if (e.code === 'KeyG') {
+      this.launchWaveEarly();
+      return;
+    }
+
+    if (e.code === 'KeyB') {
+      this.selectBuildTower(this.buildModeTowerId ? null : this.lastBuildTowerId);
+      return;
+    }
+
+    // Tower hotkeys 1..6
+    const digitMatch = /^Digit([1-6])$/.exec(e.code);
+    if (digitMatch) {
+      const idx = Number(digitMatch[1]) - 1;
+      const towerCfg = TOWER_LIST[idx];
+      if (towerCfg) {
+        this.selectBuildTower(towerCfg.id);
+      }
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent): void => {
+    this.keysDown.delete(e.code);
+  };
+
+  // ==========================================================================
+  // Automated Headless Playwright QA Debug Hook (`window.__GAME_DEBUG__`)
+  // ==========================================================================
+
+  private installDebugHook(): void {
+    window.__GAME_DEBUG__ = {
+      getSnapshot: () => this.getSnapshot(),
+      getCameraInfo: () => ({
+        position: {
+          x: Number(this.camera.position.x.toFixed(2)),
+          y: Number(this.camera.position.y.toFixed(2)),
+          z: Number(this.camera.position.z.toFixed(2)),
+        },
+        zoomHeight: this.zoomHeight,
+        playerPos: {
+          x: Number(this.playerX.toFixed(2)),
+          z: Number(this.playerZ.toFixed(2)),
+        },
+      }),
+      getEntityCounts: () => ({
+        towers: this.towers.length,
+        enemies: this.enemies.length,
+        projectiles: this.projectiles.length,
+        resourceNodes: this.resourceNodes.length,
+        pickups: this.pickups.length,
+        floatingTexts: this.floatingTexts.length,
+      }),
+      grantResources: (scrap: number, crystal: number) => {
+        this.scrap = Math.max(0, this.scrap + scrap);
+        this.crystal = Math.max(0, this.crystal + crystal);
+        this.broadcastSnapshot();
+      },
+      grantXp: (amount: number) => {
+        this.addXp(amount);
+        this.broadcastSnapshot();
+      },
+      placeTowerAt: (towerId: TowerId, x: number, z: number) => this.placeTowerAt(towerId, x, z),
+      launchWaveNow: () => {
+        if (this.screen === 'playing' && this.phase === 'day') {
+          this.startNightWave();
+        }
+      },
+      killAllEnemies: () => {
+        for (const g of this.activeSpawnGroups) g.remaining = 0;
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          e.shield = 0;
+          const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
+          this.damageEnemy(e, exactKillDmg, 'player', false);
+        }
+        this.broadcastSnapshot();
+      },
+      spawnBoss: (enemyId: 'rift_behemoth' | 'overlord_leviathan') => {
+        if (this.screen === 'playing') {
+          if (this.phase === 'day') {
+            this.phase = 'night';
+          }
+          this.enemiesTotalInWave += 1;
+          this.spawnEnemyAt(enemyId, 0, -24, 1.0);
+          const bossCfg = ENEMIES[enemyId];
+          this.showBanner(`领主降临 · ${bossCfg.name}`, bossCfg.callsign, '#ef4444', 3.5);
+          this.broadcastSnapshot();
+        }
+      },
+      projectToScreen: (x: number, y: number, z: number) => {
+        const v = new THREE.Vector3(x, y, z).project(this.camera);
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        return {
+          sx: rect.left + (v.x * 0.5 + 0.5) * rect.width,
+          sy: rect.top + (-v.y * 0.5 + 0.5) * rect.height,
+          visible: v.z >= -1 && v.z <= 1,
+        };
+      },
+      damageBeacon: (amount: number) => {
+        this.damageBeaconInternal(amount);
+        this.checkEndConditions();
+        this.broadcastSnapshot();
+      },
+      movePlayerTo: (x: number, z: number) => {
+        this.playerX = clamp(x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        this.playerZ = clamp(z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
+        this.cameraTarget.set(this.playerX, 0, this.playerZ);
+        this.broadcastSnapshot();
+      },
+    };
+  }
+}

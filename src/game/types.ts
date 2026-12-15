@@ -1,0 +1,269 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// Runtime Gameplay, HUD Snapshot & Persistence Contracts
+// ============================================================================
+
+import type {
+  BiomeId,
+  DifficultyId,
+  EnemyId,
+  FieldLogEntry,
+  MetaUpgradeId,
+  NarrativeTransmission,
+  SpawnDirection,
+  SynergyId,
+  TowerId,
+  UpgradeConfig,
+  UpgradeId,
+} from '../data';
+
+export type GameScreen = 'title' | 'playing' | 'paused' | 'draft' | 'victory' | 'defeat';
+
+export type WavePhase = 'day' | 'night';
+
+export type GraphicsQuality = 'high' | 'medium' | 'low';
+
+export interface AudioSettings {
+  masterVolume: number;
+  sfxVolume: number;
+  musicVolume: number;
+  muted: boolean;
+}
+
+export interface HighScoreEntry {
+  score: number;
+  wave: number;
+  difficulty: DifficultyId;
+  victory: boolean;
+  kills: number;
+  dateIso: string;
+}
+
+export interface SaveProfile {
+  version: 1;
+  chronoShards: number;
+  totalChronoEarned: number;
+  runsPlayed: number;
+  victories: number;
+  bestWave: number;
+  metaLevels: Partial<Record<MetaUpgradeId, number>>;
+  unlockedLogIds: string[];
+  highScores: HighScoreEntry[];
+  graphicsQuality: GraphicsQuality;
+  audio: AudioSettings;
+  tutorialDismissed: boolean;
+}
+
+// ----------------------------------------------------------------------------
+// Computed Player, Tower & Economy Stats (Base + Meta + Roguelike + Synergies)
+// ----------------------------------------------------------------------------
+
+export interface ComputedStats {
+  // Player combat
+  playerDamage: number;
+  playerFireRate: number;
+  playerCritChance: number;
+  playerCritMult: number;
+  playerMoveSpeed: number;
+  playerMaxHp: number;
+  playerMaxShield: number;
+  playerPierce: number;
+  playerMultishot: number;
+  playerPickupRadius: number;
+  dashCooldown: number;
+  orbitalDamage: number;
+  orbitalCooldown: number;
+  orbitalRadius: number;
+  overclockCooldown: number;
+  overclockPower: number;
+
+  // Global tower modifiers
+  towerDamageMult: number;
+  towerFireRateMult: number;
+  towerRangeMult: number;
+  towerMaxHpMult: number;
+  towerCostDiscount: number; // 0..0.45
+  towerSplashBonus: number; // flat meters
+  towerChainBonus: number; // flat extra jumps
+  towerSlowBonus: number; // additive slow ratio
+  wallThornsBonus: number; // flat extra thorns
+
+  // Per-tower overrides
+  perTowerDamageMult: Partial<Record<TowerId, number>>;
+  perTowerFireRateMult: Partial<Record<TowerId, number>>;
+  perTowerRangeMult: Partial<Record<TowerId, number>>;
+
+  // Beacon
+  beaconMaxHp: number;
+  beaconRegenPerSec: number;
+
+  // Economy
+  scrapGainMult: number;
+  crystalGainMult: number;
+  xpGainMult: number;
+  solarIncomeMult: number;
+
+  // Status & Elemental
+  chillBonusDamage: number;
+  burnDpsBonus: number;
+  chainLightningChance: number;
+  chainLightningDamage: number;
+  lifestealOnKill: number;
+  armorShred: number;
+
+  // Special flags & meta flags
+  flags: Record<string, number>;
+}
+
+export interface ActiveSynergyStatus {
+  id: SynergyId;
+  count: number;
+  activeTier: 0 | 2 | 4;
+}
+
+export interface DraftState {
+  source: 'level_up' | 'relic' | 'starting_bonus';
+  title: string;
+  subtitle: string;
+  choices: UpgradeConfig[];
+  rerollsRemaining: number;
+}
+
+// ----------------------------------------------------------------------------
+// Live HUD Snapshot (Read-Only View for UI Layer)
+// ----------------------------------------------------------------------------
+
+export interface SelectedTowerSnapshot {
+  uid: number;
+  towerId: TowerId;
+  level: 1 | 2 | 3;
+  hp: number;
+  maxHp: number;
+  kills: number;
+  totalDamage: number;
+  canUpgrade: boolean;
+  upgradeScrapCost: number;
+  upgradeCrystalCost: number;
+  repairScrapCost: number;
+  sellScrapRefund: number;
+  sellCrystalRefund: number;
+  overclocked: boolean;
+}
+
+export interface BossHudSnapshot {
+  enemyId: EnemyId;
+  name: string;
+  callsign: string;
+  hp: number;
+  maxHp: number;
+  activeSkillName: string | null;
+}
+
+export interface MinimapBlip {
+  x: number;
+  z: number;
+  kind: 'player' | 'beacon' | 'tower' | 'enemy' | 'boss' | 'scrap' | 'crystal' | 'relic' | 'field_log';
+  color?: string;
+}
+
+export interface FloatingTextEvent {
+  id: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+  text: string;
+  color: string;
+  scale: number;
+  age: number;
+  duration: number;
+}
+
+export interface RunStats {
+  score: number;
+  wavesCleared: number;
+  enemiesKilled: number;
+  bossesKilled: number;
+  towersBuilt: number;
+  scrapHarvested: number;
+  crystalHarvested: number;
+  relicsOpened: number;
+  logsDiscovered: number;
+  damageDealtPlayer: number;
+  damageDealtTowers: number;
+  elapsedSeconds: number;
+  chronoShardsEarned: number;
+}
+
+export interface GameStateSnapshot {
+  screen: GameScreen;
+  difficulty: DifficultyId;
+  phase: WavePhase;
+  waveNumber: number;
+  waveTitle: string;
+  waveSubtitle: string;
+  isBossWave: boolean;
+  isEndless: boolean;
+  prepTimeRemaining: number;
+  prepTimeTotal: number;
+  earlyLaunchScrapBonus: number;
+  enemiesRemaining: number;
+  enemiesTotalInWave: number;
+  spawnDirections: readonly SpawnDirection[];
+  currentBiome: BiomeId;
+  inOutpostSafeZone: boolean;
+
+  // Resources
+  scrap: number;
+  crystal: number;
+  level: number;
+  xp: number;
+  xpToNext: number;
+
+  // Beacon
+  beaconHp: number;
+  beaconMaxHp: number;
+  beaconRepairCost: number;
+
+  // Survivor
+  playerHp: number;
+  playerMaxHp: number;
+  playerShield: number;
+  playerMaxShield: number;
+  dashCooldownRemaining: number;
+  dashCooldownMax: number;
+  orbitalCooldownRemaining: number;
+  orbitalCooldownMax: number;
+  orbitalAiming: boolean;
+  overclockCooldownRemaining: number;
+  overclockCooldownMax: number;
+  autoAimEnabled: boolean;
+  phoenixAvailable: boolean;
+
+  // Building & Selection
+  buildModeTowerId: TowerId | null;
+  selectedTower: SelectedTowerSnapshot | null;
+  towerCount: number;
+
+  // Roguelike
+  draft: DraftState | null;
+  ownedUpgrades: Array<{ id: UpgradeId; stacks: number }>;
+  synergies: ActiveSynergyStatus[];
+
+  // Boss & Narrative
+  activeBoss: BossHudSnapshot | null;
+  activeTransmission: NarrativeTransmission | null;
+  discoveredLogToast: FieldLogEntry | null;
+  bannerText: string | null;
+  bannerSubtext: string | null;
+  bannerAccent: string;
+
+  // Stats, Minimap & Profile
+  stats: RunStats;
+  blips: MinimapBlip[];
+  floatingTexts: FloatingTextEvent[];
+  fps: number;
+  profile: SaveProfile;
+}

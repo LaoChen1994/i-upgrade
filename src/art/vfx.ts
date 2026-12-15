@@ -1,0 +1,1486 @@
+// ============================================================================
+// LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
+// AAA Layered Real-Time 3D Combat & Ability VFX Engine (Zero External Assets)
+// ============================================================================
+
+import * as THREE from 'three';
+import { createHoloShieldMaterial, createVolumetricBeamMaterial } from './shaders';
+import {
+  getGlowSpriteTexture,
+  getRingDecalTexture,
+  getSoftSmokeTexture,
+  getSparkStreakTexture,
+} from './textures';
+
+interface ManagedEffect {
+  object: THREE.Object3D;
+  age: number;
+  duration: number;
+  ownGeometries: THREE.BufferGeometry[];
+  ownMaterials: THREE.Material[];
+  update(t: number, dt: number): void;
+}
+
+interface SparkParticle {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  gravity: number;
+  drag: number;
+  age: number;
+  duration: number;
+  startScale: number;
+  elongate: boolean;
+  spinSpeed: number;
+}
+
+interface SmokeParticle {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  drag: number;
+  age: number;
+  duration: number;
+  startScale: number;
+  endScale: number;
+  maxOpacity: number;
+  rotSpeed: number;
+}
+
+const MAX_ACTIVE_SPARKS = 420;
+const MAX_ACTIVE_SMOKE = 96;
+
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+const RIGHT_VEC = new THREE.Vector3(1, 0, 0);
+const TEMP_DIR = new THREE.Vector3();
+const TEMP_MID = new THREE.Vector3();
+const TEMP_COLOR = new THREE.Color();
+
+function makeHdrColor(colorHex: string, boost = 1.6): THREE.Color {
+  return new THREE.Color(colorHex).multiplyScalar(boost);
+}
+
+/** Detects icy cyan/blue cryo hues so shockwaves automatically layer frost mist & crystal shards */
+function isCryoHue(colorHex: string): boolean {
+  const c = new THREE.Color(colorHex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  return hsl.h >= 0.48 && hsl.h <= 0.62 && hsl.s >= 0.45 && hsl.l >= 0.48;
+}
+
+/**
+ * Builds a crossed-quad 3D ribbon along a polyline so lightning bolts have real world-space
+ * thickness from every camera angle (avoiding WebGL's 1px lineWidth limitation).
+ */
+function createCrossRibbonGeometry(points: THREE.Vector3[], halfWidth: number): THREE.BufferGeometry {
+  const segCount = points.length - 1;
+  if (segCount < 1) return new THREE.BufferGeometry();
+
+  // 2 orthogonal ribbons per polyline -> 4 vertices per sample point
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const tangent = new THREE.Vector3();
+  const sideA = new THREE.Vector3();
+  const sideB = new THREE.Vector3();
+
+  for (let i = 0; i < points.length; i++) {
+    if (i === 0) {
+      tangent.subVectors(points[1], points[0]);
+    } else if (i === points.length - 1) {
+      tangent.subVectors(points[i], points[i - 1]);
+    } else {
+      tangent.subVectors(points[i + 1], points[i - 1]);
+    }
+    if (tangent.lengthSq() < 1e-6) tangent.set(0, 1, 0);
+    else tangent.normalize();
+
+    const ref = Math.abs(tangent.y) > 0.9 ? RIGHT_VEC : UP_VEC;
+    sideA.crossVectors(tangent, ref).normalize();
+    sideB.crossVectors(tangent, sideA).normalize();
+
+    // Subtle taper at very start and end of bolt
+    const frac = i / segCount;
+    const taper = 0.55 + 0.45 * Math.sin(frac * Math.PI);
+    const w = halfWidth * taper;
+
+    const p = points[i];
+    // Ribbon A (-sideA, +sideA)
+    positions.push(
+      p.x - sideA.x * w,
+      p.y - sideA.y * w,
+      p.z - sideA.z * w,
+      p.x + sideA.x * w,
+      p.y + sideA.y * w,
+      p.z + sideA.z * w
+    );
+    uvs.push(frac, 0, frac, 1);
+
+    // Ribbon B (-sideB, +sideB)
+    positions.push(
+      p.x - sideB.x * w,
+      p.y - sideB.y * w,
+      p.z - sideB.z * w,
+      p.x + sideB.x * w,
+      p.y + sideB.y * w,
+      p.z + sideB.z * w
+    );
+    uvs.push(frac, 0, frac, 1);
+  }
+
+  for (let i = 0; i < segCount; i++) {
+    const a = i * 4;
+    const b = (i + 1) * 4;
+    // Ribbon A quad
+    indices.push(a, a + 1, b, a + 1, b + 1, b);
+    // Ribbon B quad
+    indices.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+/** Builds a crossed orthogonal double-quad oriented along +Y (length 1) for volumetric plasma streaks */
+function createCrossedTracerGeometry(): THREE.BufferGeometry {
+  // UV.x runs along length (0 = tail at y=-0.5, 1 = nose at y=+0.5) to match getSparkStreakTexture()
+  const positions = new Float32Array([
+    // Plane XY
+    -0.5, -0.5, 0,
+     0.5, -0.5, 0,
+     0.5,  0.5, 0,
+    -0.5,  0.5, 0,
+    // Plane ZY
+    0, -0.5, -0.5,
+    0, -0.5,  0.5,
+    0,  0.5,  0.5,
+    0,  0.5, -0.5,
+  ]);
+  const uvs = new Float32Array([
+    0, 0,
+    0, 1,
+    1, 1,
+    1, 0,
+    0, 0,
+    0, 1,
+    1, 1,
+    1, 0,
+  ]);
+  const indices = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
+
+export class VFXSystem {
+  private readonly scene: THREE.Scene;
+  private readonly root: THREE.Group;
+  private readonly effects: ManagedEffect[] = [];
+  private readonly sparks: SparkParticle[] = [];
+  private readonly smokes: SmokeParticle[] = [];
+
+  // Shared geometries reused across thousands of transient effects (zero GC churn)
+  private readonly sparkShardGeo: THREE.OctahedronGeometry;
+  private readonly fireballGeo: THREE.IcosahedronGeometry;
+  private readonly planeRingGeo: THREE.PlaneGeometry;
+  private readonly circleGeo: THREE.CircleGeometry;
+  private readonly tracerStreakGeo: THREE.BufferGeometry;
+  private readonly tracerCoreGeo: THREE.CylinderGeometry;
+  private readonly beamCylinderGeo: THREE.CylinderGeometry;
+
+  // Shared sculpted exo-suit silhouette geometries for Phase Dash holographic ghost
+  private readonly ghostTorsoGeo: THREE.CylinderGeometry;
+  private readonly ghostHeadGeo: THREE.SphereGeometry;
+  private readonly ghostShoulderGeo: THREE.BoxGeometry;
+  private readonly ghostLegGeo: THREE.CylinderGeometry;
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+    this.root = new THREE.Group();
+    this.root.name = 'VFXSystemRoot';
+    this.scene.add(this.root);
+
+    // Tapered elongated diamond shard for glowing sparks, embers & cryo shards
+    this.sparkShardGeo = new THREE.OctahedronGeometry(0.55, 0);
+    this.sparkShardGeo.scale(0.42, 1.55, 0.42);
+
+    // Faceted low-poly plasma fireball sphere
+    this.fireballGeo = new THREE.IcosahedronGeometry(1, 1);
+
+    this.planeRingGeo = new THREE.PlaneGeometry(2, 2);
+    this.planeRingGeo.rotateX(-Math.PI / 2);
+
+    this.circleGeo = new THREE.CircleGeometry(1, 32);
+    this.circleGeo.rotateX(-Math.PI / 2);
+
+    this.tracerStreakGeo = createCrossedTracerGeometry();
+    this.tracerCoreGeo = new THREE.CylinderGeometry(0.18, 0.08, 0.88, 6, 1, true);
+
+    // High-segment open cylinder with clean radial UVs for volumetric GLSL beam shaders
+    this.beamCylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
+
+    // Sculpted holographic dash silhouette parts
+    this.ghostTorsoGeo = new THREE.CylinderGeometry(0.32, 0.23, 0.72, 8);
+    this.ghostHeadGeo = new THREE.SphereGeometry(0.22, 10, 8);
+    this.ghostShoulderGeo = new THREE.BoxGeometry(0.24, 0.22, 0.34);
+    this.ghostLegGeo = new THREE.CylinderGeometry(0.11, 0.09, 0.68, 6);
+  }
+
+  // --------------------------------------------------------------------------
+  // Internal Helper: Billowing Volumetric Smoke / Cryo Mist Puff
+  // --------------------------------------------------------------------------
+  private spawnSmokePuff(
+    pos: THREE.Vector3,
+    options: {
+      colorHex: string;
+      vx: number;
+      vy: number;
+      vz: number;
+      startScale: number;
+      endScale: number;
+      duration: number;
+      opacity: number;
+      additive?: boolean;
+      drag?: number;
+    }
+  ): void {
+    if (this.smokes.length >= MAX_ACTIVE_SMOKE) {
+      // Recycle oldest puff smoothly under heavy combat load
+      const oldest = this.smokes.shift();
+      if (oldest) {
+        this.root.remove(oldest.sprite);
+        oldest.mat.dispose();
+      }
+    }
+
+    const mat = new THREE.SpriteMaterial({
+      map: getSoftSmokeTexture(),
+      color: options.additive
+        ? makeHdrColor(options.colorHex, 1.15)
+        : new THREE.Color(options.colorHex),
+      transparent: true,
+      opacity: 0,
+      blending: options.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      depthWrite: false,
+      rotation: Math.random() * Math.PI * 2,
+    });
+
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(pos);
+    sprite.scale.setScalar(options.startScale);
+    sprite.renderOrder = options.additive ? 6 : 3;
+    this.root.add(sprite);
+
+    this.smokes.push({
+      sprite,
+      mat,
+      vx: options.vx,
+      vy: options.vy,
+      vz: options.vz,
+      drag: options.drag ?? 1.85,
+      age: 0,
+      duration: options.duration,
+      startScale: options.startScale,
+      endScale: options.endScale,
+      maxOpacity: options.opacity,
+      rotSpeed: (Math.random() - 0.5) * 1.6,
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 1. Directional / Radial HDR Glowing Spark & Shard Burst
+  // --------------------------------------------------------------------------
+  public spawnBurst(
+    pos: THREE.Vector3,
+    colorHex: string,
+    count = 12,
+    speed = 8,
+    scale = 0.24
+  ): void {
+    const budget = Math.max(0, MAX_ACTIVE_SPARKS - this.sparks.length);
+    const spawnCount = Math.min(count, budget);
+    if (spawnCount <= 0) return;
+
+    const hotColor = makeHdrColor(colorHex, 1.85);
+    const brightCore = new THREE.Color('#ffffff').lerp(new THREE.Color(colorHex), 0.35).multiplyScalar(2.0);
+
+    for (let i = 0; i < spawnCount; i++) {
+      const isHotCore = i % 3 === 0;
+      const mat = new THREE.MeshBasicMaterial({
+        color: isHotCore ? brightCore : hotColor,
+        transparent: true,
+        opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const mesh = new THREE.Mesh(this.sparkShardGeo, mat);
+      const startScale = scale * (0.65 + Math.random() * 0.8);
+      mesh.scale.setScalar(startScale);
+      mesh.position.copy(pos);
+
+      const theta = Math.random() * Math.PI * 2;
+      const elev = 0.22 + Math.random() * 0.92;
+      const spd = speed * (0.45 + Math.random() * 0.85);
+
+      const vx = Math.cos(theta) * Math.cos(elev) * spd;
+      const vy = Math.sin(elev) * spd + 1.6;
+      const vz = Math.sin(theta) * Math.cos(elev) * spd;
+
+      this.root.add(mesh);
+      this.sparks.push({
+        mesh,
+        mat,
+        vx,
+        vy,
+        vz,
+        gravity: 16.5,
+        drag: 2.0,
+        age: 0,
+        duration: 0.3 + Math.random() * 0.38,
+        startScale,
+        elongate: true,
+        spinSpeed: (Math.random() - 0.5) * 10,
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 2. Crisp Tactical Ground Shockwave (+ Cryo Frost Mist & Ice Shards)
+  // --------------------------------------------------------------------------
+  public spawnShockwave(
+    pos: THREE.Vector3,
+    maxRadius: number,
+    colorHex: string,
+    duration = 0.45
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, Math.max(0.11, pos.y + 0.08), pos.z);
+
+    // Primary crisp rotating tactical reticle ring (HDR boosted)
+    const ringMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor(colorHex, 1.55),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(this.planeRingGeo, ringMat);
+    ring.scale.set(0.2, 1, 0.2);
+    ring.renderOrder = 5;
+    group.add(ring);
+
+    // Secondary soft luminous energy wash hugging the expanding shockwave
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor(colorHex, 1.25),
+      transparent: true,
+      opacity: 0.52,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const glowDisc = new THREE.Mesh(this.planeRingGeo, glowMat);
+    glowDisc.position.y = -0.02;
+    glowDisc.scale.set(0.2, 1, 0.2);
+    glowDisc.renderOrder = 4;
+    group.add(glowDisc);
+
+    this.root.add(group);
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration,
+      ownGeometries: [],
+      ownMaterials: [ringMat, glowMat],
+      update: (t) => {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const r = Math.max(0.18, maxRadius * ease);
+        ring.scale.set(r, 1, r);
+        ring.rotation.y = t * 0.85;
+        ringMat.opacity = Math.pow(1 - t, 1.35) * 0.95;
+
+        const rGlow = Math.max(0.2, maxRadius * (0.25 + ease * 0.82));
+        glowDisc.scale.set(rGlow, 1, rGlow);
+        glowMat.opacity = Math.pow(1 - t, 1.8) * 0.46;
+      },
+    });
+
+    // Cryo Shockwave enhancement: swirling icy frost mist puffs + sparkling crystal shards!
+    if (isCryoHue(colorHex) && maxRadius >= 1.8) {
+      const mistCount = Math.min(8, Math.max(4, Math.round(maxRadius * 1.1)));
+      for (let i = 0; i < mistCount; i++) {
+        const a = (i / mistCount) * Math.PI * 2 + Math.random() * 0.5;
+        const rad = maxRadius * (0.18 + Math.random() * 0.42);
+        const speed = 1.6 + Math.random() * 2.2;
+        this.spawnSmokePuff(
+          new THREE.Vector3(pos.x + Math.cos(a) * rad, Math.max(0.35, pos.y + 0.25), pos.z + Math.sin(a) * rad),
+          {
+            colorHex: i % 2 === 0 ? '#bae6fd' : '#67e8f9',
+            vx: Math.cos(a + 0.55) * speed,
+            vy: 0.9 + Math.random() * 1.1,
+            vz: Math.sin(a + 0.55) * speed,
+            startScale: 0.75 + Math.random() * 0.45,
+            endScale: 2.1 + maxRadius * 0.28,
+            duration: 0.55 + Math.random() * 0.35,
+            opacity: 0.42,
+            additive: true,
+            drag: 2.4,
+          }
+        );
+      }
+
+      // Sparkling frost crystal shards
+      this.spawnBurst(
+        new THREE.Vector3(pos.x, Math.max(0.35, pos.y + 0.2), pos.z),
+        '#e0f2fe',
+        Math.min(10, Math.round(4 + maxRadius)),
+        5.5 + maxRadius * 0.5,
+        0.18
+      );
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 3. Multi-Layered AAA Explosion
+  //    (HDR Flash Sprite + Faceted Fireball + Billowing Smoke + Shockwave + Embers + Scorch)
+  // --------------------------------------------------------------------------
+  public spawnExplosion(pos: THREE.Vector3, radius: number, colorHex = '#fb923c'): void {
+    const clampedR = Math.max(1.2, radius);
+    const expGroup = new THREE.Group();
+    expGroup.position.set(pos.x, Math.max(0.35, pos.y), pos.z);
+
+    // Layer 1: Blinding HDR flash flare sprite (blasts bloom for ~140ms)
+    const flashMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: new THREE.Color(2.6, 2.35, 1.9),
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const flashSprite = new THREE.Sprite(flashMat);
+    flashSprite.scale.setScalar(clampedR * 1.8);
+    flashSprite.renderOrder = 8;
+    expGroup.add(flashSprite);
+
+    // Layer 2: Faceted plasma fireball shifting from white-gold -> orange -> deep crimson
+    const hotGold = new THREE.Color('#fff7d6').multiplyScalar(2.1);
+    const midFlame = makeHdrColor(colorHex, 1.65);
+    const deepCrimson = new THREE.Color('#7f1d1d').multiplyScalar(1.05);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: hotGold.clone(),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: midFlame.clone(),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const coreSphere = new THREE.Mesh(this.fireballGeo, coreMat);
+    const outerSphere = new THREE.Mesh(this.fireballGeo, outerMat);
+    outerSphere.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    expGroup.add(coreSphere, outerSphere);
+
+    this.root.add(expGroup);
+
+    const duration = 0.44 + Math.min(0.36, clampedR * 0.045);
+    this.effects.push({
+      object: expGroup,
+      age: 0,
+      duration,
+      ownGeometries: [],
+      ownMaterials: [flashMat, coreMat, outerMat],
+      update: (t, dt) => {
+        const ease = 1 - Math.pow(1 - t, 3);
+        const rOuter = clampedR * 0.62 * (0.24 + ease * 0.88);
+        const rCore = clampedR * 0.40 * (0.22 + ease * 0.72);
+
+        outerSphere.scale.setScalar(rOuter);
+        outerSphere.rotation.y += dt * 2.4;
+        outerSphere.rotation.x += dt * 1.5;
+
+        coreSphere.scale.setScalar(rCore);
+        coreSphere.rotation.y -= dt * 3.6;
+
+        // Blinding flash peaks immediately and dies swiftly
+        const flashFade = Math.max(0, 1 - t * 2.8);
+        flashMat.opacity = flashFade * flashFade;
+        flashSprite.scale.setScalar(clampedR * (1.45 + t * 1.8));
+
+        // Fireball cools from incandescent gold -> flame orange -> crimson ember
+        if (t < 0.42) {
+          const p = t / 0.42;
+          outerMat.color.copy(hotGold).lerp(midFlame, p);
+        } else {
+          const p = (t - 0.42) / 0.58;
+          outerMat.color.copy(midFlame).lerp(deepCrimson, p);
+        }
+        coreMat.opacity = Math.max(0, (1 - t * 1.55) * 0.96);
+        outerMat.opacity = Math.pow(1 - t, 1.35) * 0.85;
+      },
+    });
+
+    // Layer 3: Soft billowing dark charcoal/ash smoke puffs (gives real explosion weight!)
+    const smokeCount = Math.min(9, Math.max(4, Math.round(3 + clampedR * 1.1)));
+    for (let i = 0; i < smokeCount; i++) {
+      const a = (i / smokeCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
+      const dist = clampedR * (0.1 + Math.random() * 0.36);
+      const speed = 1.4 + clampedR * 0.45 * (0.5 + Math.random() * 0.8);
+      this.spawnSmokePuff(
+        new THREE.Vector3(
+          pos.x + Math.cos(a) * dist,
+          Math.max(0.45, pos.y + 0.25 + Math.random() * 0.4),
+          pos.z + Math.sin(a) * dist
+        ),
+        {
+          colorHex: i % 3 === 0 ? '#3f3530' : '#262120',
+          vx: Math.cos(a) * speed,
+          vy: 1.8 + Math.random() * 2.2,
+          vz: Math.sin(a) * speed,
+          startScale: clampedR * (0.42 + Math.random() * 0.24),
+          endScale: clampedR * (1.15 + Math.random() * 0.55),
+          duration: 0.85 + Math.random() * 0.55,
+          opacity: 0.62,
+          additive: false,
+          drag: 2.2,
+        }
+      );
+    }
+
+    // Layer 4: Temporary scorched ground crater + glowing ember rim cooling over 1.4s
+    const scorchGroup = new THREE.Group();
+    scorchGroup.position.set(pos.x, 0.09, pos.z);
+
+    const sootMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: '#171210',
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const sootMesh = new THREE.Mesh(this.planeRingGeo, sootMat);
+    sootMesh.scale.set(clampedR * 0.92, 1, clampedR * 0.92);
+    sootMesh.renderOrder = 1;
+    scorchGroup.add(sootMesh);
+
+    const emberMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor(colorHex, 1.45),
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const emberMesh = new THREE.Mesh(this.planeRingGeo, emberMat);
+    emberMesh.position.y = 0.01;
+    emberMesh.scale.set(clampedR * 0.72, 1, clampedR * 0.72);
+    emberMesh.renderOrder = 2;
+    scorchGroup.add(emberMesh);
+
+    this.root.add(scorchGroup);
+    this.effects.push({
+      object: scorchGroup,
+      age: 0,
+      duration: 1.45,
+      ownGeometries: [],
+      ownMaterials: [sootMat, emberMat],
+      update: (t) => {
+        emberMat.opacity = Math.pow(Math.max(0, 1 - t * 1.45), 1.6) * 0.78;
+        sootMat.opacity = (t < 0.55 ? 1 : (1 - t) / 0.45) * 0.58;
+      },
+    });
+
+    // Layer 5: Ground shockwave ring
+    this.spawnShockwave(pos, clampedR * 1.2, colorHex, duration * 1.15);
+
+    // Layer 6: 18-28 flying glowing HDR ember sparks
+    const sparkCount = Math.min(28, Math.max(18, Math.round(14 + clampedR * 2.8)));
+    this.spawnBurst(
+      new THREE.Vector3(pos.x, Math.max(0.45, pos.y + 0.15), pos.z),
+      colorHex,
+      sparkCount,
+      8.5 + clampedR * 1.6,
+      0.24 + Math.min(0.22, clampedR * 0.03)
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. Dual-Layer 3D Jagged Chain Lightning Ribbons + Branches + Impact Burst
+  // --------------------------------------------------------------------------
+  public spawnLightning(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    colorHex = '#c084fc'
+  ): void {
+    const boltGroup = new THREE.Group();
+    const ownGeometries: THREE.BufferGeometry[] = [];
+    const ownMaterials: THREE.Material[] = [];
+
+    const buildJaggedPoints = (
+      start: THREE.Vector3,
+      end: THREE.Vector3,
+      segments: number,
+      jitter: number
+    ): THREE.Vector3[] => {
+      const pts: THREE.Vector3[] = [start.clone()];
+      const dir = new THREE.Vector3().subVectors(end, start);
+      const len = dir.length();
+      if (len < 0.02) {
+        pts.push(end.clone());
+        return pts;
+      }
+      const perpA = new THREE.Vector3(-dir.z, 0, dir.x);
+      if (perpA.lengthSq() < 0.001) perpA.set(1, 0, 0);
+      else perpA.normalize();
+      const perpB = new THREE.Vector3().crossVectors(dir, perpA).normalize();
+
+      for (let i = 1; i < segments; i++) {
+        const frac = i / segments;
+        const p = new THREE.Vector3().lerpVectors(start, end, frac);
+        const envelope = Math.sin(frac * Math.PI);
+        const jA = (Math.random() - 0.5) * 2 * jitter * envelope;
+        const jB = (Math.random() - 0.5) * 2 * jitter * envelope;
+        p.addScaledVector(perpA, jA).addScaledVector(perpB, jB);
+        pts.push(p);
+      }
+      pts.push(end.clone());
+      return pts;
+    };
+
+    const dist = from.distanceTo(to);
+    const segments = Math.max(6, Math.min(13, Math.round(dist * 0.95)));
+    const mainPts = buildJaggedPoints(from, to, segments, Math.min(1.15, 0.28 + dist * 0.065));
+
+    // Inner razor-sharp HDR white plasma ribbon
+    const coreGeo = createCrossRibbonGeometry(mainPts, 0.055);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.4, 2.45, 2.65),
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    boltGroup.add(new THREE.Mesh(coreGeo, coreMat));
+    ownGeometries.push(coreGeo);
+    ownMaterials.push(coreMat);
+
+    // Wider glowing colored outer energy sheath ribbon
+    const sheathGeo = createCrossRibbonGeometry(mainPts, 0.19);
+    const sheathMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor(colorHex, 1.75),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    boltGroup.add(new THREE.Mesh(sheathGeo, sheathMat));
+    ownGeometries.push(sheathGeo);
+    ownMaterials.push(sheathMat);
+
+    // 2 jagged micro-branches forking off mid-arc
+    const branchMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor(colorHex, 1.5),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    ownMaterials.push(branchMat);
+
+    for (let b = 0; b < 2; b++) {
+      const idx = Math.max(
+        1,
+        Math.min(mainPts.length - 2, Math.floor(mainPts.length * (0.3 + b * 0.35)))
+      );
+      const forkStart = mainPts[idx];
+      const forkLen = Math.min(2.4, Math.max(0.75, dist * 0.25));
+      const forkEnd = forkStart
+        .clone()
+        .add(
+          new THREE.Vector3(
+            (Math.random() - 0.5) * forkLen * 1.6,
+            (Math.random() - 0.35) * forkLen * 1.1,
+            (Math.random() - 0.5) * forkLen * 1.6
+          )
+        );
+      const branchPts = buildJaggedPoints(forkStart, forkEnd, 4, 0.28);
+      const branchGeo = createCrossRibbonGeometry(branchPts, 0.042);
+      boltGroup.add(new THREE.Mesh(branchGeo, branchMat));
+      ownGeometries.push(branchGeo);
+    }
+
+    // Bright impact arc flare sprite at target point
+    const hitFlareMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor(colorHex, 2.0),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const hitFlare = new THREE.Sprite(hitFlareMat);
+    hitFlare.position.copy(to);
+    hitFlare.scale.setScalar(1.45);
+    boltGroup.add(hitFlare);
+    ownMaterials.push(hitFlareMat);
+
+    this.root.add(boltGroup);
+    this.effects.push({
+      object: boltGroup,
+      age: 0,
+      duration: 0.2,
+      ownGeometries,
+      ownMaterials,
+      update: (t) => {
+        // High-frequency electrical crackle flicker
+        const flicker = 0.72 + 0.28 * Math.sin(t * Math.PI * 10);
+        const fade = Math.pow(1 - t, 1.3) * flicker;
+        coreMat.opacity = fade;
+        sheathMat.opacity = fade * 0.75;
+        branchMat.opacity = Math.max(0, (1 - t * 1.35)) * 0.85;
+        hitFlareMat.opacity = (1 - t) * 0.95;
+        hitFlare.scale.setScalar(1.45 * (1 - t * 0.45));
+      },
+    });
+
+    // Crisp electric impact spark burst at destination
+    this.spawnBurst(to, colorHex, 6, 7.5, 0.16);
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. Elongated Luminous HDR Plasma Streak Tracer
+  // --------------------------------------------------------------------------
+  public spawnTracer(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    colorHex: string,
+    width = 0.09
+  ): void {
+    TEMP_DIR.subVectors(to, from);
+    const len = TEMP_DIR.length();
+    if (len < 0.05) return;
+
+    const group = new THREE.Group();
+    TEMP_MID.addVectors(from, to).multiplyScalar(0.5);
+    group.position.copy(TEMP_MID);
+
+    const dirNorm = TEMP_DIR.clone().normalize();
+    group.quaternion.setFromUnitVectors(UP_VEC, dirNorm);
+
+    // Outer glowing plasma streak (crossed textured quads with spark streak sprite)
+    const streakMat = new THREE.MeshBasicMaterial({
+      map: getSparkStreakTexture(),
+      color: makeHdrColor(colorHex, 1.9),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const streakMesh = new THREE.Mesh(this.tracerStreakGeo, streakMat);
+    const streakW = Math.max(0.24, width * 3.8);
+    streakMesh.scale.set(streakW, len, streakW);
+    group.add(streakMesh);
+
+    // Razor-sharp incandescent white inner core filament
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.2, 2.25, 2.35),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const coreMesh = new THREE.Mesh(this.tracerCoreGeo, coreMat);
+    const coreW = Math.max(0.055, width * 0.95);
+    coreMesh.scale.set(coreW, len, coreW);
+    group.add(coreMesh);
+
+    this.root.add(group);
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: 0.095,
+      ownGeometries: [],
+      ownMaterials: [streakMat, coreMat],
+      update: (t) => {
+        const fade = 1 - t;
+        streakMat.opacity = fade * 0.96;
+        coreMat.opacity = Math.pow(fade, 1.4) * 0.92;
+        const wFactor = 0.45 + fade * 0.55;
+        streakMesh.scale.set(streakW * wFactor, len, streakW * wFactor);
+        coreMesh.scale.set(coreW * wFactor, len, coreW * wFactor);
+      },
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 6. Orbital Strike Telegraph (Triple Rotating Reticle + Volumetric Laser Sight)
+  // --------------------------------------------------------------------------
+  public spawnOrbitalTelegraph(
+    pos: THREE.Vector3,
+    radius: number,
+    duration: number
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0.12, pos.z);
+
+    // Ring 1: Outer crimson danger perimeter
+    const outerMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#ef4444', 1.55),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const outerRing = new THREE.Mesh(this.planeRingGeo, outerMat);
+    outerRing.scale.set(radius, 1, radius);
+    outerRing.renderOrder = 5;
+    group.add(outerRing);
+
+    // Ring 2: Counter-rotating cyan orbital lock-on reticle
+    const midMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#38bdf8', 1.6),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const midRing = new THREE.Mesh(this.planeRingGeo, midMat);
+    midRing.position.y = 0.02;
+    midRing.renderOrder = 5;
+    group.add(midRing);
+
+    // Ring 3: Fast-converging inner amber calibration ring
+    const innerMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#fbbf24', 1.65),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const innerRing = new THREE.Mesh(this.planeRingGeo, innerMat);
+    innerRing.position.y = 0.03;
+    innerRing.renderOrder = 5;
+    group.add(innerRing);
+
+    // Central laser convergence ground glow
+    const coreGlowMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#f87171', 1.7),
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const coreGlow = new THREE.Mesh(this.planeRingGeo, coreGlowMat);
+    coreGlow.position.y = 0.04;
+    coreGlow.scale.set(radius * 0.45, 1, radius * 0.45);
+    group.add(coreGlow);
+
+    // Volumetric Shader descending orbital targeting laser column
+    const sightMat = createVolumetricBeamMaterial('#ef4444', 0.55);
+    const sightBeam = new THREE.Mesh(this.beamCylinderGeo, sightMat);
+    sightBeam.scale.set(0.32, 74, 0.32);
+    sightBeam.position.y = 37;
+    group.add(sightBeam);
+
+    this.root.add(group);
+    let elapsed = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: Math.max(0.15, duration),
+      ownGeometries: [],
+      ownMaterials: [outerMat, midMat, innerMat, coreGlowMat, sightMat],
+      update: (t, dt) => {
+        elapsed += dt;
+        sightMat.uniforms.uTime.value = elapsed * 2.2;
+
+        outerRing.rotation.y = t * 1.8;
+        midRing.rotation.y = -t * 3.6;
+        innerRing.rotation.y = t * 6.0;
+
+        const midR = Math.max(0.35, radius * (1.0 - t * 0.82));
+        midRing.scale.set(midR, 1, midR);
+
+        const innerR = Math.max(0.18, radius * 0.65 * (1.0 - t * 0.94));
+        innerRing.scale.set(innerR, 1, innerR);
+
+        const pulse = 0.72 + 0.28 * Math.sin(t * Math.PI * 10);
+        outerMat.opacity = (0.65 + t * 0.35) * pulse;
+        coreGlowMat.opacity = 0.35 + t * 0.65;
+        coreGlow.scale.set(radius * (0.28 + t * 0.35), 1, radius * (0.28 + t * 0.35));
+
+        sightMat.uniforms.uOpacity.value = 0.3 + t * 0.65;
+        const beamR = 0.16 + Math.pow(t, 1.5) * 0.48;
+        sightBeam.scale.set(beamR, 74, beamR);
+      },
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. Epic Orbital Strike Volumetric Skybeam + Twin Shockwaves + Crater Glow
+  // --------------------------------------------------------------------------
+  public spawnOrbitalBeam(pos: THREE.Vector3, radius: number): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0.05, pos.z);
+
+    const beamHeight = 82;
+    const beamRadius = Math.max(1.6, radius * 0.46);
+
+    // Outer Volumetric GLSL Plasma Sheath
+    const sheathMat = createVolumetricBeamMaterial('#38bdf8', 0.9);
+    const sheathBeam = new THREE.Mesh(this.beamCylinderGeo, sheathMat);
+    sheathBeam.position.y = beamHeight * 0.5;
+    group.add(sheathBeam);
+
+    // Inner White-Hot Incandescent Volumetric Core
+    const coreMat = createVolumetricBeamMaterial('#ffffff', 1.0);
+    const coreBeam = new THREE.Mesh(this.beamCylinderGeo, coreMat);
+    coreBeam.position.y = beamHeight * 0.5;
+    group.add(coreBeam);
+
+    // Blinding HDR Ground Impact Flare Sprite
+    const impactFlareMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: new THREE.Color(2.4, 2.7, 3.0),
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const impactFlare = new THREE.Sprite(impactFlareMat);
+    impactFlare.position.y = 1.6;
+    impactFlare.scale.setScalar(radius * 2.6);
+    impactFlare.renderOrder = 9;
+    group.add(impactFlare);
+
+    // Lingering molten scorched plasma crater glow on the ground
+    const craterMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#fb923c', 1.75),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const craterGlow = new THREE.Mesh(this.planeRingGeo, craterMat);
+    craterGlow.position.y = 0.08;
+    craterGlow.scale.set(radius * 1.25, 1, radius * 1.25);
+    group.add(craterGlow);
+
+    const sootMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: '#120e0d',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const sootDisc = new THREE.Mesh(this.planeRingGeo, sootMat);
+    sootDisc.position.y = 0.05;
+    sootDisc.scale.set(radius * 1.15, 1, radius * 1.15);
+    group.add(sootDisc);
+
+    this.root.add(group);
+    let elapsed = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: 1.35,
+      ownGeometries: [],
+      ownMaterials: [sheathMat, coreMat, impactFlareMat, craterMat, sootMat],
+      update: (t, dt) => {
+        elapsed += dt;
+        sheathMat.uniforms.uTime.value = elapsed * 2.6;
+        coreMat.uniforms.uTime.value = elapsed * 3.8;
+
+        // Beam punches in violently over first 10%, holds briefly, then dissipates cleanly by t=0.72
+        const beamLife = Math.min(1, t / 0.72);
+        const punch =
+          beamLife < 0.14
+            ? beamLife / 0.14
+            : Math.max(0, 1 - (beamLife - 0.14) / 0.86);
+
+        const wCore = Math.max(0.05, beamRadius * 0.54 * punch);
+        const wSheath = Math.max(0.08, beamRadius * (0.95 + beamLife * 0.75) * punch);
+        coreBeam.scale.set(wCore, beamHeight, wCore);
+        sheathBeam.scale.set(wSheath, beamHeight, wSheath);
+
+        coreMat.uniforms.uOpacity.value = Math.max(0, punch * 1.0);
+        sheathMat.uniforms.uOpacity.value = Math.max(0, punch * 0.88);
+
+        // Impact flare bursts fiercely on contact
+        const flareFade = Math.max(0, 1 - t * 2.2);
+        impactFlareMat.opacity = flareFade * flareFade;
+        impactFlare.scale.setScalar(radius * (2.2 + t * 2.4));
+
+        // Molten plasma crater lingers and cools gracefully
+        craterMat.opacity = Math.pow(1 - t, 1.35) * 0.92;
+        sootMat.opacity = (t < 0.65 ? 1 : (1 - t) / 0.35) * 0.68;
+      },
+    });
+
+    // Twin expanding ground shockwaves (cyan plasma + fiery orange blast)
+    this.spawnShockwave(pos, radius * 1.35, '#38bdf8', 0.72);
+    this.spawnShockwave(pos, radius * 1.02, '#fb923c', 0.52);
+
+    // Billowing radial blast smoke ring
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.random() * 0.35;
+      const spd = 3.2 + Math.random() * 2.4;
+      this.spawnSmokePuff(
+        new THREE.Vector3(pos.x + Math.cos(a) * radius * 0.35, 0.5, pos.z + Math.sin(a) * radius * 0.35),
+        {
+          colorHex: i % 2 === 0 ? '#2b2422' : '#433834',
+          vx: Math.cos(a) * spd,
+          vy: 2.2 + Math.random() * 1.8,
+          vz: Math.sin(a) * spd,
+          startScale: radius * 0.35,
+          endScale: radius * 1.1,
+          duration: 1.15 + Math.random() * 0.4,
+          opacity: 0.58,
+          additive: false,
+          drag: 1.9,
+        }
+      );
+    }
+
+    // Rising plasma embers & blazing thermal sparks
+    this.spawnBurst(new THREE.Vector3(pos.x, 0.9, pos.z), '#38bdf8', 24, 15, 0.34);
+    this.spawnBurst(new THREE.Vector3(pos.x, 0.6, pos.z), '#fb923c', 22, 12, 0.32);
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. Graceful Hero Level-Up Volumetric Column + Spiraling Ascending Motes
+  // --------------------------------------------------------------------------
+  public spawnLevelUpPillar(pos: THREE.Vector3): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0.06, pos.z);
+
+    // Outer golden volumetric shader energy column
+    const goldMat = createVolumetricBeamMaterial('#fde047', 0.78);
+    const goldPillar = new THREE.Mesh(this.beamCylinderGeo, goldMat);
+    goldPillar.position.y = 9.5;
+    goldPillar.scale.set(1.5, 19, 1.5);
+    group.add(goldPillar);
+
+    // Inner cyan Ark resonance column
+    const cyanMat = createVolumetricBeamMaterial('#38bdf8', 0.68);
+    const cyanPillar = new THREE.Mesh(this.beamCylinderGeo, cyanMat);
+    cyanPillar.position.y = 8.5;
+    cyanPillar.scale.set(0.75, 17, 0.75);
+    group.add(cyanPillar);
+
+    // 14 spiraling upward light motes orbiting helically around the pillar
+    const moteCount = 14;
+    const moteMatGold = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#fde047', 2.0),
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const moteMatCyan = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#38bdf8', 2.0),
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    interface SpiralMote {
+      sprite: THREE.Sprite;
+      baseAngle: number;
+      radius: number;
+      speed: number;
+      heightGain: number;
+      phase: number;
+    }
+
+    const motes: SpiralMote[] = [];
+    for (let i = 0; i < moteCount; i++) {
+      const sprite = new THREE.Sprite(i % 2 === 0 ? moteMatGold : moteMatCyan);
+      sprite.scale.setScalar(0.55 + Math.random() * 0.35);
+      group.add(sprite);
+      motes.push({
+        sprite,
+        baseAngle: (i / moteCount) * Math.PI * 2,
+        radius: 0.9 + (i % 3) * 0.45,
+        speed: 4.5 + (i % 4) * 0.8,
+        heightGain: 7.5 + (i % 5) * 1.4,
+        phase: (i / moteCount) * 0.35,
+      });
+    }
+
+    this.root.add(group);
+    let elapsed = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: 1.15,
+      ownGeometries: [],
+      ownMaterials: [goldMat, cyanMat, moteMatGold, moteMatCyan],
+      update: (t, dt) => {
+        elapsed += dt;
+        goldMat.uniforms.uTime.value = elapsed * 2.0;
+        cyanMat.uniforms.uTime.value = elapsed * 2.8;
+
+        const env = t < 0.16 ? t / 0.16 : Math.pow(1 - (t - 0.16) / 0.84, 1.35);
+        const sGold = 1.35 * (1 + t * 0.72);
+        goldPillar.scale.set(sGold, 19, sGold);
+        goldMat.uniforms.uOpacity.value = env * 0.78;
+
+        const sCyan = 0.72 * (1 + t * 0.5);
+        cyanPillar.scale.set(sCyan, 17, sCyan);
+        cyanMat.uniforms.uOpacity.value = env * 0.68;
+
+        moteMatGold.opacity = env;
+        moteMatCyan.opacity = env;
+
+        for (const m of motes) {
+          const mt = Math.min(1, t + m.phase * 0.4);
+          const ang = m.baseAngle + mt * m.speed;
+          const r = m.radius * (1.0 + t * 0.35);
+          m.sprite.position.set(
+            Math.cos(ang) * r,
+            0.3 + Math.pow(t, 0.85) * m.heightGain,
+            Math.sin(ang) * r
+          );
+        }
+      },
+    });
+
+    // Double tactical ground rings (gold outer + cyan inner)
+    this.spawnShockwave(pos, 5.8, '#fde047', 0.72);
+    this.spawnShockwave(pos, 3.8, '#38bdf8', 0.52);
+    this.spawnBurst(new THREE.Vector3(pos.x, 1.1, pos.z), '#fde047', 16, 8.5, 0.22);
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. Sleek Holographic Phase-Thruster Dash Exo-Silhouette + Thruster Sparks
+  // --------------------------------------------------------------------------
+  public spawnDashGhost(pos: THREE.Vector3, yaw: number): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, pos.y, pos.z);
+    group.rotation.y = yaw;
+
+    const holoMat = createHoloShieldMaterial('#38bdf8', 0.62);
+    holoMat.uniforms.uHexScale.value = 6.0;
+
+    // Sculpted exo-suit silhouette (torso, pauldrons, visor helmet, twin legs)
+    const torso = new THREE.Mesh(this.ghostTorsoGeo, holoMat);
+    torso.position.y = 1.05;
+    group.add(torso);
+
+    const head = new THREE.Mesh(this.ghostHeadGeo, holoMat);
+    head.position.set(0, 1.56, 0.04);
+    group.add(head);
+
+    const leftShoulder = new THREE.Mesh(this.ghostShoulderGeo, holoMat);
+    leftShoulder.position.set(-0.38, 1.28, 0);
+    leftShoulder.rotation.z = 0.22;
+    group.add(leftShoulder);
+
+    const rightShoulder = new THREE.Mesh(this.ghostShoulderGeo, holoMat);
+    rightShoulder.position.set(0.38, 1.28, 0);
+    rightShoulder.rotation.z = -0.22;
+    group.add(rightShoulder);
+
+    const leftLeg = new THREE.Mesh(this.ghostLegGeo, holoMat);
+    leftLeg.position.set(-0.16, 0.38, -0.06);
+    leftLeg.rotation.x = 0.22;
+    group.add(leftLeg);
+
+    const rightLeg = new THREE.Mesh(this.ghostLegGeo, holoMat);
+    rightLeg.position.set(0.16, 0.38, 0.08);
+    rightLeg.rotation.x = -0.22;
+    group.add(rightLeg);
+
+    this.root.add(group);
+    let elapsed = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: 0.28,
+      ownGeometries: [],
+      ownMaterials: [holoMat],
+      update: (t, dt) => {
+        elapsed += dt;
+        holoMat.uniforms.uTime.value = elapsed * 4.0;
+        const fade = Math.pow(1 - t, 1.4);
+        holoMat.uniforms.uOpacity.value = fade * 0.62;
+        group.scale.set(1 - t * 0.16, 1 + t * 0.1, 1 - t * 0.16);
+      },
+    });
+
+    // Subtle cyan thruster sparks trailing behind dash
+    this.spawnBurst(
+      new THREE.Vector3(pos.x, pos.y + 0.95, pos.z),
+      '#38bdf8',
+      4,
+      4.2,
+      0.13
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Boss Slam / Artillery Danger Telegraph Ring (Outer Reticle + Fill Pulse)
+  // --------------------------------------------------------------------------
+  public spawnTelegraphRing(
+    pos: THREE.Vector3,
+    radius: number,
+    duration: number,
+    colorHex = '#ef4444'
+  ): void {
+    const group = new THREE.Group();
+    group.position.set(pos.x, 0.11, pos.z);
+
+    const borderMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor(colorHex, 1.5),
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const borderRing = new THREE.Mesh(this.planeRingGeo, borderMat);
+    borderRing.scale.set(radius, 1, radius);
+    borderRing.renderOrder = 5;
+    group.add(borderRing);
+
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(colorHex),
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const fillCircle = new THREE.Mesh(this.circleGeo, fillMat);
+    fillCircle.position.y = 0.01;
+    fillCircle.scale.set(0.05, 1, 0.05);
+    fillCircle.renderOrder = 4;
+    group.add(fillCircle);
+
+    // Crisp leading edge ring on the expanding danger fill
+    const edgeMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#ffffff', 1.3),
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const edgeRing = new THREE.Mesh(this.planeRingGeo, edgeMat);
+    edgeRing.position.y = 0.02;
+    edgeRing.scale.set(0.05, 1, 0.05);
+    edgeRing.renderOrder = 5;
+    group.add(edgeRing);
+
+    this.root.add(group);
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: Math.max(0.15, duration),
+      ownGeometries: [],
+      ownMaterials: [borderMat, fillMat, edgeMat],
+      update: (t) => {
+        const r = Math.max(0.12, radius * t);
+        fillCircle.scale.set(r, 1, r);
+        edgeRing.scale.set(r, 1, r);
+        edgeRing.rotation.y = -t * 2.4;
+
+        fillMat.opacity = 0.12 + t * 0.34;
+        edgeMat.opacity = 0.45 + t * 0.5;
+        borderRing.rotation.y = t * 1.4;
+        borderMat.opacity = 0.72 + Math.sin(t * Math.PI * 8) * 0.24;
+      },
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Per-Frame Update & Clean Disposal
+  // --------------------------------------------------------------------------
+  public update(dt: number): void {
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+
+    // 1. Update managed composite effects
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const fx = this.effects[i];
+      fx.age += safeDt;
+      if (fx.age >= fx.duration) {
+        this.root.remove(fx.object);
+        for (const g of fx.ownGeometries) g.dispose();
+        for (const m of fx.ownMaterials) m.dispose();
+        this.effects.splice(i, 1);
+      } else {
+        fx.update(fx.age / fx.duration, safeDt);
+      }
+    }
+
+    // 2. Update velocity-aligned glowing spark & shard particles
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const p = this.sparks[i];
+      p.age += safeDt;
+      if (p.age >= p.duration) {
+        this.root.remove(p.mesh);
+        p.mat.dispose();
+        this.sparks.splice(i, 1);
+        continue;
+      }
+
+      const damping = Math.exp(-p.drag * safeDt);
+      p.vx *= damping;
+      p.vz *= damping;
+      p.vy -= p.gravity * safeDt;
+
+      p.mesh.position.x += p.vx * safeDt;
+      p.mesh.position.y += p.vy * safeDt;
+      p.mesh.position.z += p.vz * safeDt;
+
+      // Ground bounce with realistic friction
+      if (p.mesh.position.y < 0.08) {
+        p.mesh.position.y = 0.08;
+        p.vy = Math.abs(p.vy) * 0.38;
+        p.vx *= 0.64;
+        p.vz *= 0.64;
+      }
+
+      const t = p.age / p.duration;
+      const fade = Math.pow(1 - t, 1.2);
+      p.mat.opacity = fade;
+
+      const speedSq = p.vx * p.vx + p.vy * p.vy + p.vz * p.vz;
+      if (p.elongate && speedSq > 0.25) {
+        TEMP_DIR.set(p.vx, p.vy, p.vz).normalize();
+        p.mesh.quaternion.setFromUnitVectors(UP_VEC, TEMP_DIR);
+        const stretch = 1.0 + Math.min(2.4, Math.sqrt(speedSq) * 0.14);
+        const s = Math.max(0.015, p.startScale * fade);
+        p.mesh.scale.set(s, s * stretch, s);
+      } else {
+        p.mesh.rotation.y += p.spinSpeed * safeDt;
+        const s = Math.max(0.015, p.startScale * fade);
+        p.mesh.scale.setScalar(s);
+      }
+
+      // Gently cool down spark color brightness as it dies
+      if (t > 0.65) {
+        TEMP_COLOR.copy(p.mat.color).multiplyScalar(0.96);
+        p.mat.color.copy(TEMP_COLOR);
+      }
+    }
+
+    // 3. Update billowing smoke & cryo mist sprites
+    for (let i = this.smokes.length - 1; i >= 0; i--) {
+      const s = this.smokes[i];
+      s.age += safeDt;
+      if (s.age >= s.duration) {
+        this.root.remove(s.sprite);
+        s.mat.dispose();
+        this.smokes.splice(i, 1);
+        continue;
+      }
+
+      const damping = Math.exp(-s.drag * safeDt);
+      s.vx *= damping;
+      s.vz *= damping;
+      s.vy *= Math.exp(-s.drag * 0.45 * safeDt);
+
+      s.sprite.position.x += s.vx * safeDt;
+      s.sprite.position.y += s.vy * safeDt;
+      s.sprite.position.z += s.vz * safeDt;
+
+      const t = s.age / s.duration;
+      const easeOut = 1 - Math.pow(1 - t, 2.2);
+      const scale = s.startScale + (s.endScale - s.startScale) * easeOut;
+      s.sprite.scale.setScalar(scale);
+
+      // Soft fade-in over first 15%, smooth billowing dissipation after
+      const fadeIn = Math.min(1, t / 0.15);
+      const fadeOut = Math.pow(1 - t, 1.5);
+      s.mat.opacity = fadeIn * fadeOut * s.maxOpacity;
+      s.mat.rotation += s.rotSpeed * safeDt;
+    }
+  }
+
+  public dispose(): void {
+    for (const fx of this.effects) {
+      this.root.remove(fx.object);
+      for (const g of fx.ownGeometries) g.dispose();
+      for (const m of fx.ownMaterials) m.dispose();
+    }
+    this.effects.length = 0;
+
+    for (const p of this.sparks) {
+      this.root.remove(p.mesh);
+      p.mat.dispose();
+    }
+    this.sparks.length = 0;
+
+    for (const s of this.smokes) {
+      this.root.remove(s.sprite);
+      s.mat.dispose();
+    }
+    this.smokes.length = 0;
+
+    this.sparkShardGeo.dispose();
+    this.fireballGeo.dispose();
+    this.planeRingGeo.dispose();
+    this.circleGeo.dispose();
+    this.tracerStreakGeo.dispose();
+    this.tracerCoreGeo.dispose();
+    this.beamCylinderGeo.dispose();
+    this.ghostTorsoGeo.dispose();
+    this.ghostHeadGeo.dispose();
+    this.ghostShoulderGeo.dispose();
+    this.ghostLegGeo.dispose();
+
+    this.scene.remove(this.root);
+  }
+}
