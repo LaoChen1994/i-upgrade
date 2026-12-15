@@ -9,3 +9,5 @@ export * from './postfx';
 export * from './environment';
 export * from './meshes';
 export * from './vfx';
+export * from './dysonTypes';
+export * from './dysonMegastructures';

@@ -284,13 +284,14 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         ${INTRO_BRIEFING.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}
       </div>
       <div class="controls-grid">
-        <div class="ctrl-item"><kbd>WASD</kbd><span>移动回声七号探索废土与走位</span></div>
+        <div class="ctrl-item"><kbd>WASD</kbd><span>移动回声七号探索废土、占领能源中继站与走位</span></div>
         <div class="ctrl-item"><kbd>左键 / 瞄准</kbd><span>主武器射击 / 放置或选中防御塔</span></div>
+        <div class="ctrl-item"><kbd>Z / C / V</kbd><span>切换武器模式（脉冲卡宾 / 散射霰弹 / 采掘激光）</span></div>
         <div class="ctrl-item"><kbd>右键 / ESC</kbd><span>取消建造 / 取消选中 / 暂停游戏</span></div>
         <div class="ctrl-item"><kbd>Space</kbd><span>相位冲刺（短暂无敌并穿越敌群）</span></div>
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
-        <div class="ctrl-item"><kbd>1 - 6</kbd><span>快速选择 6 种战术防御塔蓝图</span></div>
+        <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
         <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
         <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>

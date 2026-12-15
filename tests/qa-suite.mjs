@@ -580,7 +580,7 @@ async function main() {
         'HUD displays HP, Shield, Scrap, Crystal, Beacon HP, and Minimap canvas',
         JSON.stringify(hudCheck)
       );
-      assert(hudCheck.towerSlots === 6, 'Build hotbar displays all 6 tower slots', `slots=${hudCheck.towerSlots}`);
+      assert(hudCheck.towerSlots === 8, 'Build hotbar displays all 8 tower slots', `slots=${hudCheck.towerSlots}`);
       assert(hudCheck.commsToast, 'A.R.I.A. intro comm transmission is visible on Wave 1 deploy');
 
       // Move Echo-7 with KeyD + KeyW for ~0.8s of simulated game time, then press Space to Dash
@@ -1239,6 +1239,136 @@ async function main() {
         `total=${medalCount}, unlocked=${unlockedMedalCount}`
       );
       await saveShot(page, '13-v3-codex-medals.png');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+    }
+
+    // ========================================================================
+    // TEST 11: V4 Dyson Power Grid, 8 Towers, Drones, 3 Weapons, Priority & Relays
+    // ========================================================================
+    console.log('\n--- Test 11: V4 Dyson Power Grid, 8 Towers, Drones, 3 Weapons & Relays ---');
+    {
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 6);
+
+      // 1. Verify 3-Weapon Switcher (Z / C / V + clickable HUD buttons)
+      const wStart = await getSnap(page);
+      assert(wStart.weaponMode === 'carbine', 'Starts with MK-IV Pulse Carbine weapon mode', wStart.weaponMode);
+
+      await page.locator('[data-testid="weapon-shotgun"]').click();
+      await waitForFrames(page, 2);
+      const wShotgun = await getSnap(page);
+      assert(wShotgun.weaponMode === 'shotgun', 'Clicking Shotgun HUD button switches to Plasma Shotgun', wShotgun.weaponMode);
+
+      await page.keyboard.press('KeyV');
+      await waitForFrames(page, 2);
+      const wBeam = await getSnap(page);
+      assert(wBeam.weaponMode === 'beam', 'Pressing KeyV switches to Phase Mining/Siege Beam', wBeam.weaponMode);
+
+      // 2. Verify Power Grid MW, Railgun Spire (#7), Drone Hub (#8), Autonomous Drones & Target Priority
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1800, 500);
+        window.__GAME_DEBUG__.placeTowerAt('solar_collector', -10, 6);
+        window.__GAME_DEBUG__.placeTowerAt('railgun_spire', 0, -12);
+        window.__GAME_DEBUG__.placeTowerAt('drone_hub', 10, -8);
+        window.__GAME_DEBUG__.placeTowerAt('arc_tesla', -10, -8);
+        window.__GAME_DEBUG__.movePlayerTo(0, -12);
+      });
+      await waitForFrames(page, 6);
+
+      const gridSnap = await getSnap(page);
+      assert(
+        gridSnap.powerProducedMw >= 70 && gridSnap.powerConsumedMw >= 35 && gridSnap.powerOverdrive === true,
+        'Dyson Power Grid computes MW produced/consumed and activates Surplus Overdrive (+15%)',
+        `produced=${gridSnap.powerProducedMw}MW, consumed=${gridSnap.powerConsumedMw}MW, overdrive=${gridSnap.powerOverdrive}`
+      );
+      assert(
+        gridSnap.activeDronesCount >= 4,
+        'Autonomous Builder + Drone Hub Interceptor Drones spawn and patrol cleanly',
+        `drones=${gridSnap.activeDronesCount}`
+      );
+
+      // Click Railgun Spire & verify Target Priority toggle ('strongest')
+      const railProj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(0, 0.5, -12));
+      await page.mouse.click(Math.round(railProj.sx), Math.round(railProj.sy));
+      await waitForFrames(page, 3);
+      await page.locator('[data-testid="priority-strongest"]').click();
+      await waitForFrames(page, 2);
+      const prioSnap = await getSnap(page);
+      assert(
+        prioSnap.selectedTower?.towerId === 'railgun_spire' && prioSnap.selectedTower?.targetPriority === 'strongest',
+        'Railgun Spire Target Priority switches cleanly to Strongest (Boss/Tank Priority)',
+        `${prioSnap.selectedTower?.towerId} -> ${prioSnap.selectedTower?.targetPriority}`
+      );
+      await saveShot(page, '14-v4-dyson-grid-railgun-drones.png');
+
+      // 3. Verify World Relay Capture boosts MW power & Ark Megastructure %
+      const powerBeforeRelay = prioSnap.powerProducedMw;
+      const arkBeforeRelay = prioSnap.arkMegastructurePct;
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.captureRelay?.('relay_crystal');
+        window.__GAME_DEBUG__.movePlayerTo(40, -40);
+      });
+      await waitForFrames(page, 6);
+      const afterRelay = await getSnap(page);
+      assert(
+        afterRelay.capturedRelayIds.includes('relay_crystal') &&
+          afterRelay.powerProducedMw > powerBeforeRelay &&
+          afterRelay.arkMegastructurePct > arkBeforeRelay,
+        'Capturing Ancient World Relay boosts MW grid power and Orbital Ark Megastructure %',
+        `power ${powerBeforeRelay}->${afterRelay.powerProducedMw}MW, ark ${arkBeforeRelay}%->${afterRelay.arkMegastructurePct}%`
+      );
+      await saveShot(page, '15-v4-captured-world-relay.png');
+
+      // 4. Verify 1280x720 zero-overlap with full 8-slot build bar + 3-weapon switcher + power strip!
+      await page.keyboard.press('Escape'); // deselect tower
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.waitForTimeout(400);
+      await waitForFrames(page, 4);
+      const v4CompactCheck = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const defs = [
+          { name: 'survivor-panel', sel: '.survivor-panel' },
+          { name: 'wave-panel', sel: '.wave-panel' },
+          { name: 'resource-panel', sel: '.resource-panel' },
+          { name: 'minimap-panel', sel: '.minimap-panel' },
+          { name: 'weapon-bar', sel: '[data-testid="weapon-bar"]' },
+          { name: 'skill-bar', sel: '.skill-bar' },
+          { name: 'build-hotbar', sel: '.build-hotbar' },
+        ];
+        const boxes = [];
+        const overflows = [];
+        for (const d of defs) {
+          const el = document.querySelector(d.sel);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const b = { name: d.name, left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) };
+          boxes.push(b);
+          if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) overflows.push(b);
+        }
+        const overlaps = [];
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i], b = boxes[j];
+            const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (ox > 2 && oy > 2) overlaps.push(`${a.name}<->${b.name}(${ox}x${oy})`);
+          }
+        }
+        return { boxes: boxes.length, overflows, overlaps };
+      });
+      assert(
+        v4CompactCheck.overflows.length === 0 && v4CompactCheck.overlaps.length === 0,
+        'V4 8-slot build bar + 3-weapon bar + power HUD have ZERO overflow & ZERO overlap at 1280x720',
+        JSON.stringify(v4CompactCheck)
+      );
+      await saveShot(page, '16-v4-hud-1280x720-8towers.png');
     }
 
     // ========================================================================

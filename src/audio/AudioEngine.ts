@@ -587,6 +587,34 @@ export class AudioEngine {
         });
         break;
       }
+      case 'railgun_spire': {
+        this.playRailgunShot();
+        break;
+      }
+      case 'drone_hub': {
+        const ctx = this.canPlay('turret_drone_hub', 62);
+        if (!ctx) return;
+        const j = 0.94 + Math.random() * 0.14;
+        // Crisp twin turquoise plasma chirps
+        this.playTone(ctx, {
+          type: 'triangle',
+          startFreq: 1240 * j,
+          endFreq: 520 * j,
+          duration: 0.055,
+          volume: 0.11,
+          filterType: 'bandpass',
+          filterFreq: 1850,
+        });
+        this.playTone(ctx, {
+          type: 'sine',
+          startFreq: 1480 * j,
+          endFreq: 660 * j,
+          duration: 0.055,
+          volume: 0.095,
+          delay: 0.042,
+        });
+        break;
+      }
     }
   }
 
@@ -1006,6 +1034,224 @@ export class AudioEngine {
         delay: idx * 0.2,
         filterFreq: 520,
       });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // V4.0 Audio V2 — Railgun, Multi-Mode Weapons, Orbital Rockets & Relays
+  // --------------------------------------------------------------------------
+
+  public playRailgunShot(): void {
+    const ctx = this.canPlay('railgun', 110);
+    if (!ctx) return;
+    // Brief electromagnetic coil charge snap
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 420,
+      endFreq: 1960,
+      duration: 0.048,
+      volume: 0.14,
+      filterType: 'bandpass',
+      filterFreq: 2400,
+    });
+    // Colossal sub-bass hypersonic rail crack
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 235,
+      endFreq: 34,
+      duration: 0.34,
+      volume: 0.34,
+      delay: 0.032,
+      attack: 0.002,
+    });
+    // Supersonic magnetic shockwave transient + harmonic ring
+    this.playNoise(ctx, {
+      duration: 0.22,
+      volume: 0.24,
+      delay: 0.032,
+      filterType: 'bandpass',
+      startFreq: 3800,
+      endFreq: 480,
+      q: 1.1,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 1320,
+      endFreq: 290,
+      duration: 0.24,
+      volume: 0.12,
+      delay: 0.036,
+    });
+  }
+
+  public playShotgunBlast(): void {
+    const ctx = this.canPlay('shotgun', 90);
+    if (!ctx) return;
+    const j = 0.94 + Math.random() * 0.12;
+    // Punchy wide low-mid plasma scatter thump
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 195 * j,
+      endFreq: 46,
+      duration: 0.19,
+      volume: 0.3,
+      attack: 0.002,
+    });
+    this.playNoise(ctx, {
+      duration: 0.17,
+      volume: 0.26,
+      filterType: 'lowpass',
+      startFreq: 3100 * j,
+      endFreq: 380,
+      q: 0.85,
+    });
+    // Crisp high-frequency pellet scatter snap
+    this.playNoise(ctx, {
+      duration: 0.085,
+      volume: 0.14,
+      delay: 0.025,
+      filterType: 'bandpass',
+      startFreq: 4200,
+      endFreq: 1600,
+      q: 1.4,
+    });
+  }
+
+  public playBeamTick(): void {
+    const ctx = this.canPlay('beam_tick', 95);
+    if (!ctx) return;
+    // Smooth harmonic thermal cutting laser hum
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 480,
+      endFreq: 510,
+      duration: 0.12,
+      volume: 0.085,
+      attack: 0.018,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 720,
+      endFreq: 745,
+      duration: 0.12,
+      volume: 0.055,
+      attack: 0.018,
+      filterType: 'lowpass',
+      filterFreq: 1650,
+    });
+    this.playNoise(ctx, {
+      duration: 0.09,
+      volume: 0.035,
+      filterType: 'bandpass',
+      startFreq: 3400,
+      endFreq: 3900,
+      q: 3.2,
+    });
+  }
+
+  public playRocketLaunch(): void {
+    const ctx = this.canPlay('rocket_launch', 220);
+    if (!ctx) return;
+    // Deep ignition sub-rumble
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 96,
+      endFreq: 42,
+      duration: 0.95,
+      volume: 0.28,
+      attack: 0.04,
+    });
+    // Filtered rising rocket turbine roar
+    this.playNoise(ctx, {
+      duration: 1.15,
+      volume: 0.26,
+      filterType: 'bandpass',
+      startFreq: 260,
+      endFreq: 1950,
+      q: 1.1,
+    });
+    // Ascending telemetry booster whine
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 190,
+      endFreq: 920,
+      duration: 0.92,
+      volume: 0.13,
+      delay: 0.06,
+      attack: 0.08,
+      filterFreq: 2100,
+    });
+  }
+
+  public playRelayCaptured(): void {
+    const ctx = this.canPlay('relay_captured', 250);
+    if (!ctx) return;
+    // Heroic triumphant sci-fi 4-note ascending chord (D4 -> F#4 -> A4 -> D5) + crystalline octave
+    const chord = [293.66, 369.99, 440.0, 587.33];
+    chord.forEach((freq, idx) => {
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        duration: 0.62,
+        volume: 0.16,
+        delay: idx * 0.085,
+        attack: 0.016,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq * 2,
+        duration: 0.48,
+        volume: 0.075,
+        delay: idx * 0.085 + 0.02,
+        attack: 0.02,
+      });
+    });
+  }
+
+  public playWeaponSwitch(): void {
+    const ctx = this.canPlay('weapon_switch', 45);
+    if (!ctx) return;
+    // Tactile mechanical latch click + lock snap
+    this.playTone(ctx, {
+      type: 'square',
+      startFreq: 1180,
+      endFreq: 640,
+      duration: 0.032,
+      volume: 0.09,
+      filterType: 'bandpass',
+      filterFreq: 2200,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 420,
+      endFreq: 760,
+      duration: 0.055,
+      volume: 0.11,
+      delay: 0.026,
+    });
+  }
+
+  public playDroneWhir(): void {
+    const ctx = this.canPlay('drone_whir', 140);
+    if (!ctx) return;
+    const j = 0.94 + Math.random() * 0.12;
+    // Gentle soft hi-tech servo chirp
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 640 * j,
+      endFreq: 980 * j,
+      duration: 0.075,
+      volume: 0.075,
+      attack: 0.01,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 960 * j,
+      endFreq: 780 * j,
+      duration: 0.085,
+      volume: 0.06,
+      delay: 0.055,
+      attack: 0.01,
     });
   }
 

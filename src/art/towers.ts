@@ -1,6 +1,6 @@
 // ============================================================================
 // LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
-// AAA-Indie Stylized 3D Defense Tower Library (6 Towers × 3 Upgrade Tiers)
+// AAA-Indie Stylized 3D Defense Tower Library (8 Towers × 3 Upgrade Tiers)
 // 100% Procedural PBR + Custom GLSL Shaders (Zero External Assets)
 // ============================================================================
 
@@ -177,7 +177,7 @@ function buildIndustrialFoundation(
 }
 
 // ============================================================================
-// Main Tower Visual Factory (6 Distinct Archetypes × Lv1-3)
+// Main Tower Visual Factory (8 Distinct Archetypes × Lv1-3)
 // ============================================================================
 
 export function createTowerMesh(id: TowerId, level: 1 | 2 | 3): TowerVisualRig {
@@ -285,6 +285,7 @@ export function createTowerMesh(id: TowerId, level: 1 | 2 | 3): TowerVisualRig {
   const customAnimators: Array<
     (time: number, dt: number, aimYaw: number, recoil: number, oc: boolean) => void
   > = [];
+  const noShadowMeshes: THREE.Object3D[] = [];
 
   const rFoot = cfg.footprintRadius;
 
@@ -1706,9 +1707,781 @@ export function createTowerMesh(id: TowerId, level: 1 | 2 | 3): TowerVisualRig {
       });
       break;
     }
+
+    // ========================================================================
+    // 7. RAILGUN SPIRE (HYPER-RAIL) — Electromagnetic Hyper-Rail Sniper Turret
+    // ========================================================================
+    case 'railgun_spire': {
+      const railPBR = getSciFiArmorPBR('#334155', '#60a5fa', true);
+      const railArmorMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#dbe6f5',
+          map: railPBR.map,
+          bumpMap: railPBR.bumpMap,
+          bumpScale: 0.042,
+          roughnessMap: railPBR.roughnessMap,
+          roughness: 0.3,
+          metalness: 0.78,
+        })
+      );
+
+      const railTrimMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#1e293b',
+          roughness: 0.28,
+          metalness: 0.88,
+        })
+      );
+
+      const railCoreMat = createEnergyCoreMaterial('#e0f2fe', '#2563eb');
+      railCoreMat.uniforms.uIntensity.value = 1.9;
+
+      buildIndustrialFoundation(
+        group,
+        rFoot,
+        8,
+        level,
+        cfg.accentColor,
+        concreteMat,
+        railArmorMat,
+        darkSteelMat,
+        4
+      );
+
+      // Towering armored octagonal sniper pedestal + geared azimuth collar
+      const pedestalHeight = 0.88 + (level - 1) * 0.16;
+      const pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.72, 0.96, pedestalHeight, 8),
+        railArmorMat
+      );
+      pedestal.position.y = 0.56 + pedestalHeight * 0.5;
+      group.add(pedestal);
+
+      // Vertical stabilizer spine ribs around the pedestal
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const rib = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, pedestalHeight * 0.88, 0.26),
+          darkSteelMat
+        );
+        rib.position.set(
+          Math.cos(a) * 0.84,
+          0.56 + pedestalHeight * 0.45,
+          Math.sin(a) * 0.84
+        );
+        rib.rotation.y = -a;
+        group.add(rib);
+      }
+
+      const azimuthRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.76, 0.075, 8, 24),
+        copperMat
+      );
+      azimuthRing.rotation.x = Math.PI / 2;
+      azimuthRing.position.y = 0.56 + pedestalHeight;
+      group.add(azimuthRing);
+
+      // Rotating armored sniper gunhouse
+      const turretHead = new THREE.Group();
+      turretHead.position.y = 0.94 + pedestalHeight;
+      group.add(turretHead);
+      head = turretHead;
+
+      const houseWidth = 0.92 + (level - 1) * 0.14;
+      const houseGeo = createBeveledExtrude(
+        [
+          [-1.08, -0.26],
+          [0.56, -0.28],
+          [0.74, -0.02],
+          [0.44, 0.36],
+          [-0.92, 0.34],
+          [-1.18, 0.06],
+        ],
+        houseWidth,
+        0.045,
+        0.045
+      );
+      houseGeo.rotateY(-Math.PI / 2);
+      const gunhouse = new THREE.Mesh(houseGeo, railArmorMat);
+      turretHead.add(gunhouse);
+
+      // Glowing dorsal charge bus bar along spine
+      const dorsalBus = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.08, 1.28),
+        accentGlowMat
+      );
+      dorsalBus.position.set(0, 0.38, -0.24);
+      turretHead.add(dorsalBus);
+
+      // Glowing electromagnetic capacitor reactor core peeking from rear breech
+      const breechCore = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28 + (level - 1) * 0.04, 14, 12),
+        railCoreMat
+      );
+      breechCore.position.set(0, 0.05, -0.96);
+      turretHead.add(breechCore);
+
+      // Rear supercapacitor drums (Lv1-2: Twin angled drums; Lv3: Colossal quad-capacitor bank!)
+      const capRows: Array<{ y: number; xOff: number; zOff: number; r: number; len: number }> =
+        level === 3
+          ? [
+              { y: 0.24, xOff: 0.68, zOff: -0.68, r: 0.21, len: 0.86 },
+              { y: -0.14, xOff: 0.74, zOff: -0.62, r: 0.21, len: 0.82 },
+            ]
+          : [{ y: 0.08, xOff: 0.58 + (level - 1) * 0.06, zOff: -0.64, r: 0.22, len: 0.78 }];
+
+      for (const row of capRows) {
+        for (const side of [-1, 1]) {
+          const drum = new THREE.Mesh(
+            new THREE.CylinderGeometry(row.r, row.r, row.len, 10),
+            railTrimMat
+          );
+          drum.rotation.x = Math.PI / 2;
+          drum.position.set(side * row.xOff, row.y, row.zOff);
+          turretHead.add(drum);
+
+          const capCoil = new THREE.Mesh(
+            new THREE.TorusGeometry(row.r + 0.015, 0.032, 6, 16),
+            copperMat
+          );
+          capCoil.position.set(side * row.xOff, row.y, row.zOff - row.len * 0.18);
+          turretHead.add(capCoil);
+
+          const capGlow = new THREE.Mesh(
+            new THREE.TorusGeometry(row.r + 0.012, 0.028, 6, 16),
+            accentGlowMat
+          );
+          capGlow.position.set(side * row.xOff, row.y, row.zOff + row.len * 0.22);
+          turretHead.add(capGlow);
+        }
+      }
+
+      // Optical laser rangefinder pod mounted on right turret cheek
+      const rangefinderPod = new THREE.Group();
+      rangefinderPod.position.set(houseWidth * 0.5 + 0.18, 0.26, 0.26);
+      turretHead.add(rangefinderPod);
+
+      const rfBody = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 0.22, 0.58),
+        darkSteelMat
+      );
+      rangefinderPod.add(rfBody);
+
+      const rfLens = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.08, 0.1, 12),
+        accentGlowMat
+      );
+      rfLens.rotation.x = Math.PI / 2;
+      rfLens.position.z = 0.31;
+      rangefinderPod.add(rfLens);
+
+      // Subtle holographic optical rangefinder laser sight
+      const sightLen = level === 1 ? 1.8 : level === 2 ? 2.4 : 3.2;
+      const sightMat = new THREE.MeshBasicMaterial({
+        color: '#60a5fa',
+        transparent: true,
+        opacity: 0.35 + (level - 1) * 0.1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sightBeam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.01, 0.01, sightLen, 6),
+        sightMat
+      );
+      sightBeam.rotation.x = Math.PI / 2;
+      sightBeam.position.set(0, 0, 0.34 + sightLen * 0.5);
+      rangefinderPod.add(sightBeam);
+      noShadowMeshes.push(sightBeam);
+
+      // Lv3: Heavy angled armored shield cheeks flanking the breech
+      if (level === 3) {
+        for (const side of [-1, 1]) {
+          const shieldGeo = createBeveledExtrude(
+            [
+              [-0.65, -0.34],
+              [0.92, -0.26],
+              [0.64, 0.42],
+              [-0.48, 0.44],
+            ],
+            0.14,
+            0.03,
+            0.03
+          );
+          shieldGeo.rotateY(Math.PI / 2);
+          const cheekShield = new THREE.Mesh(shieldGeo, railArmorMat);
+          cheekShield.position.set(side * 0.72, 0.04, 0.24);
+          cheekShield.rotation.y = side * 0.14;
+          cheekShield.rotation.z = -side * 0.12;
+          turretHead.add(cheekShield);
+
+          // Glowing edge trim stripe along cheek armor
+          const cheekStripe = new THREE.Mesh(
+            new THREE.BoxGeometry(0.04, 0.08, 1.1),
+            accentGlowMat
+          );
+          cheekStripe.position.set(side * 0.8, 0.14, 0.28);
+          cheekStripe.rotation.y = side * 0.14;
+          turretHead.add(cheekStripe);
+        }
+      }
+
+      // Long cantilevered twin-rail accelerator barrel assembly (recoils on -Z)
+      const barrelGroup = new THREE.Group();
+      turretHead.add(barrelGroup);
+
+      const railLength = level === 1 ? 2.25 : level === 2 ? 2.75 : 3.25;
+      const railStartZ = 0.36;
+      const railGapX = 0.19 + (level - 1) * 0.025;
+
+      // Twin parallel heavy electromagnetic accelerator rails (left & right)
+      for (const side of [-1, 1]) {
+        const mainRail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.13 + (level - 1) * 0.015, 0.24 + (level - 1) * 0.02, railLength),
+          railTrimMat
+        );
+        mainRail.position.set(side * railGapX, 0.02, railStartZ + railLength * 0.5);
+        barrelGroup.add(mainRail);
+
+        // Sleek armored outer shroud flange along rear 65% of rail
+        const shroud = new THREE.Mesh(
+          new THREE.BoxGeometry(0.075, 0.3 + (level - 1) * 0.02, railLength * 0.62),
+          railArmorMat
+        );
+        shroud.position.set(side * (railGapX + 0.085), 0.03, railStartZ + railLength * 0.31);
+        barrelGroup.add(shroud);
+
+        // Glowing inner plasma conductor edge strip lining the barrel slot
+        const innerStrip = new THREE.Mesh(
+          new THREE.BoxGeometry(0.03, 0.08, railLength * 0.94),
+          accentGlowMat
+        );
+        innerStrip.position.set(side * (railGapX - 0.068), 0.02, railStartZ + railLength * 0.5);
+        barrelGroup.add(innerStrip);
+      }
+
+      // Glowing open central electromagnetic plasma slot core
+      const slotGlowMat = new THREE.MeshStandardMaterial({
+        color: '#e0f2fe',
+        emissive: '#38bdf8',
+        emissiveIntensity: 2.2,
+        roughness: 0.1,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.82,
+      });
+      const slotCore = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.06, railLength * 0.92),
+        slotGlowMat
+      );
+      slotCore.position.set(0, 0.02, railStartZ + railLength * 0.5);
+      barrelGroup.add(slotCore);
+      noShadowMeshes.push(slotCore);
+
+      // Glowing electromagnetic induction rings along barrel slot (Lv1: 2, Lv2: 4, Lv3: 6)
+      const ringCount = level === 1 ? 2 : level === 2 ? 4 : 6;
+      const inductionMats: THREE.MeshStandardMaterial[] = [];
+      for (let i = 0; i < ringCount; i++) {
+        const frac = (i + 0.7) / (ringCount + 0.45);
+        const rz = railStartZ + frac * railLength * 0.92;
+        const ringMat = new THREE.MeshStandardMaterial({
+          color: '#e0f2fe',
+          emissive: '#38bdf8',
+          emissiveIntensity: 1.9,
+          roughness: 0.12,
+          metalness: 0.18,
+        });
+        inductionMats.push(ringMat);
+
+        // Octagonal electromagnetic induction frame collar
+        const outerClamp = new THREE.Mesh(
+          new THREE.TorusGeometry(railGapX + 0.16, 0.042, 6, 8),
+          copperMat
+        );
+        outerClamp.position.set(0, 0.02, rz);
+        outerClamp.rotation.z = Math.PI / 8;
+        barrelGroup.add(outerClamp);
+
+        // Inner glowing cyan induction ring
+        const innerRing = new THREE.Mesh(
+          new THREE.TorusGeometry(railGapX + 0.1, 0.032, 8, 16),
+          ringMat
+        );
+        innerRing.position.set(0, 0.02, rz);
+        barrelGroup.add(innerRing);
+      }
+
+      // Lv2 & Lv3: Twin hydraulic recoil dampeners flanking the barrel breech
+      const dampenerPistons: THREE.Mesh[] = [];
+      if (level >= 2) {
+        for (const side of [-1, 1]) {
+          const dampHousing = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.085, 0.095, 0.72, 8),
+            darkSteelMat
+          );
+          dampHousing.rotation.x = Math.PI / 2;
+          dampHousing.position.set(side * (railGapX + 0.22), -0.16, railStartZ + 0.32);
+          turretHead.add(dampHousing);
+
+          const dampRod = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.048, 0.048, 0.96, 8),
+            copperMat
+          );
+          dampRod.rotation.x = Math.PI / 2;
+          dampRod.position.set(side * (railGapX + 0.22), -0.16, railStartZ + 0.64);
+          barrelGroup.add(dampRod);
+          dampenerPistons.push(dampRod);
+        }
+
+        // Reinforced upper stabilizer tie-bridge
+        const topBridge = new THREE.Mesh(
+          new THREE.BoxGeometry(railGapX * 2.15, 0.06, railLength * 0.36),
+          railArmorMat
+        );
+        topBridge.position.set(0, 0.19, railStartZ + railLength * 0.24);
+        barrelGroup.add(topBridge);
+      }
+
+      // Lv3: Glowing holographic muzzle prism + additive muzzle bloom halo!
+      let muzzlePrismPivot: THREE.Group | undefined;
+      let muzzleHaloMat: THREE.SpriteMaterial | undefined;
+      if (level === 3) {
+        muzzlePrismPivot = new THREE.Group();
+        muzzlePrismPivot.position.set(0, 0.02, railStartZ + railLength + 0.14);
+        barrelGroup.add(muzzlePrismPivot);
+
+        const prismRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.32, 0.028, 8, 8),
+          accentGlowMat
+        );
+        muzzlePrismPivot.add(prismRing);
+        noShadowMeshes.push(prismRing);
+
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+          const blade = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.11, 0),
+            accentGlowMat
+          );
+          blade.scale.set(0.45, 1.55, 0.45);
+          blade.position.set(Math.cos(a) * 0.34, Math.sin(a) * 0.34, 0);
+          blade.rotation.z = a + Math.PI / 2;
+          muzzlePrismPivot.add(blade);
+          noShadowMeshes.push(blade);
+        }
+
+        muzzleHaloMat = new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: '#60a5fa',
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const muzzleHalo = new THREE.Sprite(muzzleHaloMat);
+        muzzleHalo.scale.set(1.35, 1.35, 1);
+        muzzlePrismPivot.add(muzzleHalo);
+      }
+
+      muzzleLocalPos.set(0, turretHead.position.y + 0.02, railStartZ + railLength + 0.12);
+      hpBarHeight = 3.35 + (level - 1) * 0.24;
+
+      customAnimators.push((time, dt, aimYaw, recoil, oc) => {
+        turretHead.rotation.y = aimYaw;
+        const rec = Math.min(1, recoil);
+        barrelGroup.position.z = -rec * 0.4;
+
+        // Traveling electromagnetic induction pulse wave along barrel coils
+        const waveSpeed = (oc ? 9.5 : 4.2) + rec * 12.0;
+        for (let i = 0; i < inductionMats.length; i++) {
+          const wave = Math.sin(time * waveSpeed - i * 1.15) * 0.5 + 0.5;
+          inductionMats[i].emissiveIntensity =
+            1.25 + wave * 1.65 + rec * 1.8 + (oc ? 0.65 : 0);
+        }
+
+        slotGlowMat.emissiveIntensity =
+          1.7 + Math.sin(time * (oc ? 11.0 : 5.0)) * 0.45 + rec * 2.2;
+        railCoreMat.uniforms.uTime.value = time * (oc ? 1.9 : 1.0);
+        railCoreMat.uniforms.uIntensity.value = 1.8 + rec * 1.4 + (oc ? 0.55 : 0);
+
+        if (muzzlePrismPivot) {
+          muzzlePrismPivot.rotation.z += dt * (1.8 + rec * 7.5 + (oc ? 2.4 : 0));
+          const s = 1 + rec * 0.32 + Math.sin(time * 5.2) * 0.06;
+          muzzlePrismPivot.scale.setScalar(s);
+        }
+        if (muzzleHaloMat) {
+          muzzleHaloMat.opacity = 0.52 + rec * 0.45 + Math.sin(time * 6.0) * 0.12;
+        }
+        // Subtle piston glint scale
+        for (const rod of dampenerPistons) {
+          rod.position.z = railStartZ + 0.64 + rec * 0.12;
+        }
+      });
+      break;
+    }
+
+    // ========================================================================
+    // 8. DRONE HUB (AEGIS HANGAR) — Hexagonal Flight Deck + Launch Cradles
+    // ========================================================================
+    case 'drone_hub': {
+      const deckArmorPBR = getSciFiArmorPBR('#2b3748', '#f59e0b', true);
+      const deckArmorMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#dce5f0',
+          map: deckArmorPBR.map,
+          bumpMap: deckArmorPBR.bumpMap,
+          bumpScale: 0.045,
+          roughnessMap: deckArmorPBR.roughnessMap,
+          roughness: 0.36,
+          metalness: 0.72,
+        })
+      );
+
+      const hangarWhitePBR = getSciFiArmorPBR('#cbd5e1', '#2dd4bf', false);
+      const hangarSpireMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#eef6f8',
+          map: hangarWhitePBR.map,
+          bumpMap: hangarWhitePBR.bumpMap,
+          bumpScale: 0.032,
+          roughnessMap: hangarWhitePBR.roughnessMap,
+          roughness: 0.28,
+          metalness: 0.64,
+        })
+      );
+
+      const amberBeaconMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#fef08a',
+          emissive: '#f59e0b',
+          emissiveIntensity: 1.85,
+          roughness: 0.18,
+          metalness: 0.2,
+        })
+      );
+
+      buildIndustrialFoundation(
+        group,
+        rFoot,
+        6,
+        level,
+        cfg.accentColor,
+        concreteMat,
+        deckArmorMat,
+        darkSteelMat,
+        6
+      );
+
+      // Wide hexagonal armored flight deck slab with diagonal amber/cyan chevron trim
+      const deckRadius = rFoot * 0.98;
+      const flightDeck = new THREE.Mesh(
+        new THREE.CylinderGeometry(deckRadius * 0.96, deckRadius * 1.04, 0.34, 6),
+        deckArmorMat
+      );
+      flightDeck.position.y = 0.64;
+      group.add(flightDeck);
+
+      // Angled outer flight-deck blast rim lip
+      const deckTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(deckRadius * 0.97, 0.055, 6, 6),
+        darkSteelMat
+      );
+      deckTrim.rotation.x = Math.PI / 2;
+      deckTrim.rotation.z = Math.PI / 6;
+      deckTrim.position.y = 0.81;
+      group.add(deckTrim);
+
+      // Glowing turquoise energy docking ring embedded on top of the flight deck
+      const dockingRingMat = new THREE.MeshStandardMaterial({
+        color: '#ccfbf1',
+        emissive: '#2dd4bf',
+        emissiveIntensity: 2.0,
+        roughness: 0.12,
+        metalness: 0.18,
+      });
+      const dockingRing = new THREE.Mesh(
+        new THREE.TorusGeometry(deckRadius * 0.72, 0.048, 8, 24),
+        dockingRingMat
+      );
+      dockingRing.rotation.x = Math.PI / 2;
+      dockingRing.position.y = 0.83;
+      group.add(dockingRing);
+
+      // Rotating holographic landing pad reticle decal on deck surface
+      const padDecalMat = new THREE.MeshBasicMaterial({
+        map: getRingDecalTexture(),
+        color: '#2dd4bf',
+        transparent: true,
+        opacity: 0.68,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const padDecalGeo = new THREE.PlaneGeometry(deckRadius * 1.65, deckRadius * 1.65);
+      padDecalGeo.rotateX(-Math.PI / 2);
+      const padDecal = new THREE.Mesh(padDecalGeo, padDecalMat);
+      padDecal.position.y = 0.84;
+      group.add(padDecal);
+      noShadowMeshes.push(padDecal);
+
+      // 2 / 3 / 4 miniature autonomous drone launch cradle pylons around deck perimeter
+      const cradleCount = level === 1 ? 2 : level === 2 ? 3 : 4;
+      const cradleBeacons: THREE.MeshStandardMaterial[] = [];
+      for (let i = 0; i < cradleCount; i++) {
+        const a = (i / cradleCount) * Math.PI * 2 + Math.PI / 4;
+        const cradleGroup = new THREE.Group();
+        cradleGroup.rotation.y = a;
+
+        // Angled magnetic launch pad bed
+        const padBase = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.26, 0.31, 0.14, 6),
+          darkSteelMat
+        );
+        padBase.position.set(0, 0.88, deckRadius * 0.68);
+        cradleGroup.add(padBase);
+
+        // Glowing launch pad guide ring
+        const padRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.2, 0.025, 6, 12),
+          dockingRingMat
+        );
+        padRing.rotation.x = Math.PI / 2;
+        padRing.position.set(0, 0.96, deckRadius * 0.68);
+        cradleGroup.add(padRing);
+
+        // Twin curved docking clamp pylons bracketing the pad
+        for (const side of [-1, 1]) {
+          const clamp = new THREE.Mesh(
+            createBeveledExtrude(
+              [
+                [-0.07, 0],
+                [0.07, 0],
+                [0.04, 0.44],
+                [-0.06, 0.4],
+              ],
+              0.1,
+              0.015,
+              0.015
+            ),
+            hangarSpireMat
+          );
+          clamp.position.set(side * 0.24, 0.88, deckRadius * 0.68);
+          clamp.rotation.z = side * 0.22;
+          cradleGroup.add(clamp);
+        }
+
+        // Amber/teal launch status beacon tip
+        const bMat = new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          emissive: i % 2 === 0 ? '#2dd4bf' : '#f59e0b',
+          emissiveIntensity: 1.9,
+          roughness: 0.15,
+          metalness: 0.15,
+        });
+        cradleBeacons.push(bMat);
+        const beaconBulb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.065, 0),
+          bMat
+        );
+        beaconBulb.position.set(0, 1.06, deckRadius * 0.92);
+        cradleGroup.add(beaconBulb);
+
+        group.add(cradleGroup);
+      }
+
+      // Central armored ATC control spire rising from deck center
+      const spireHeight = 1.15 + (level - 1) * 0.26;
+      const spireBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.56, spireHeight, 6),
+        hangarSpireMat
+      );
+      spireBody.position.y = 0.8 + spireHeight * 0.5;
+      group.add(spireBody);
+
+      // Panoramic glowing turquoise control-room visor band
+      const visorBand = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.41, 0.44, 0.18, 6),
+        accentGlowMat
+      );
+      visorBand.position.y = 0.8 + spireHeight * 0.72;
+      group.add(visorBand);
+
+      // Spire armored cap collar
+      const spireCap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.44, 0.38, 0.18, 6),
+        darkSteelMat
+      );
+      spireCap.position.y = 0.8 + spireHeight + 0.06;
+      group.add(spireCap);
+
+      // Lv2 & Lv3: Armored radial buttress fins reinforcing the control spire
+      if (level >= 2) {
+        const finCount = level === 2 ? 3 : 6;
+        for (let i = 0; i < finCount; i++) {
+          const a = (i / finCount) * Math.PI * 2;
+          const fin = new THREE.Mesh(
+            createBeveledExtrude(
+              [
+                [0, 0],
+                [0.42, 0],
+                [0.14, spireHeight * 0.86],
+                [0, spireHeight * 0.92],
+              ],
+              0.08,
+              0.015,
+              0.015
+            ),
+            deckArmorMat
+          );
+          fin.position.set(0, 0.82, 0);
+          fin.rotation.y = a;
+          group.add(fin);
+        }
+      }
+
+      // Slowly rotating dual-bar telemetry radar dish atop the control spire
+      const radarBaseY = 0.8 + spireHeight + 0.22;
+      const radarPivot = new THREE.Group();
+      radarPivot.position.y = radarBaseY;
+      group.add(radarPivot);
+      head = radarPivot;
+
+      const radarMast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.08, 0.12, 0.42, 8),
+        darkSteelMat
+      );
+      radarMast.position.y = 0.18;
+      radarPivot.add(radarMast);
+
+      // Dual-bar horizontal phased-array telemetry radar assembly
+      const barSpan = 1.25 + (level - 1) * 0.22;
+      for (const yBar of [0.28, 0.44]) {
+        const radarBar = new THREE.Mesh(
+          new THREE.BoxGeometry(barSpan, 0.065, 0.12),
+          hangarSpireMat
+        );
+        radarBar.position.set(0, yBar, 0);
+        radarPivot.add(radarBar);
+
+        const barGlow = new THREE.Mesh(
+          new THREE.BoxGeometry(barSpan * 0.84, 0.028, 0.14),
+          accentGlowMat
+        );
+        barGlow.position.set(0, yBar, 0);
+        radarPivot.add(barGlow);
+      }
+
+      // Curved endcap telemetry reflectors on both tips of dual-bar radar
+      for (const side of [-1, 1]) {
+        const endPod = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.07, 0.07, 0.34, 6),
+          darkSteelMat
+        );
+        endPod.position.set(side * (barSpan * 0.5 + 0.04), 0.36, 0);
+        radarPivot.add(endPod);
+
+        const tipLight = new THREE.Mesh(
+          new THREE.SphereGeometry(0.055, 8, 6),
+          amberBeaconMat
+        );
+        tipLight.position.set(side * (barSpan * 0.5 + 0.04), 0.56, 0);
+        radarPivot.add(tipLight);
+      }
+
+      // Subtle floating holo-status orb hovering gracefully above the radar dish
+      const holoOrbY = radarBaseY + 0.92;
+      const holoOrbGroup = new THREE.Group();
+      holoOrbGroup.position.y = holoOrbY;
+      group.add(holoOrbGroup);
+
+      const holoCoreMat = createEnergyCoreMaterial('#ccfbf1', '#0d9488');
+      holoCoreMat.uniforms.uIntensity.value = 1.85;
+      const holoOrb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.2 + (level - 1) * 0.04, 1),
+        holoCoreMat
+      );
+      holoOrbGroup.add(holoOrb);
+      noShadowMeshes.push(holoOrb);
+
+      const holoRingA = new THREE.Mesh(
+        new THREE.TorusGeometry(0.36 + (level - 1) * 0.05, 0.022, 6, 20),
+        dockingRingMat
+      );
+      holoRingA.rotation.x = 0.65;
+      holoOrbGroup.add(holoRingA);
+      noShadowMeshes.push(holoRingA);
+
+      let holoRingB: THREE.Mesh | undefined;
+      if (level >= 2) {
+        holoRingB = new THREE.Mesh(
+          new THREE.TorusGeometry(0.48 + (level - 2) * 0.08, 0.018, 6, 24),
+          amberBeaconMat
+        );
+        holoRingB.rotation.y = 0.8;
+        holoOrbGroup.add(holoRingB);
+        noShadowMeshes.push(holoRingB);
+      }
+
+      const holoSpriteMat = new THREE.SpriteMaterial({
+        map: getGlowSpriteTexture(),
+        color: '#2dd4bf',
+        transparent: true,
+        opacity: 0.58 + (level - 1) * 0.1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const holoSprite = new THREE.Sprite(holoSpriteMat);
+      holoSprite.scale.set(1.5 + level * 0.28, 1.5 + level * 0.28, 1);
+      holoOrbGroup.add(holoSprite);
+
+      muzzleLocalPos.set(0, radarBaseY + 0.35, 0);
+      hpBarHeight = holoOrbY + 0.82;
+
+      customAnimators.push((time, dt, _aimYaw, recoil, oc) => {
+        const surge = Math.min(1, recoil);
+        const radarSpeed = (0.72 + (level - 1) * 0.12) * (oc ? 1.9 : 1.0) + surge * 1.4;
+        radarPivot.rotation.y += dt * radarSpeed;
+
+        // Floating holo-status orb gentle levitation & orbital rings
+        holoOrbGroup.position.y = holoOrbY + Math.sin(time * 2.8) * 0.09;
+        holoOrb.rotation.y -= dt * 1.6;
+        holoRingA.rotation.z += dt * (1.4 + (oc ? 1.2 : 0));
+        holoRingA.rotation.y += dt * 0.9;
+        if (holoRingB) {
+          holoRingB.rotation.x -= dt * 1.3;
+          holoRingB.rotation.z -= dt * 0.8;
+        }
+        holoCoreMat.uniforms.uTime.value = time * (oc ? 1.8 : 1.0);
+        holoCoreMat.uniforms.uIntensity.value = 1.75 + surge * 0.9 + (oc ? 0.55 : 0);
+        holoSpriteMat.opacity = 0.52 + Math.sin(time * 3.8) * 0.12 + surge * 0.25;
+
+        // Rotating landing pad holo-decal & sequential cradle status beacons
+        padDecal.rotation.z = -time * (0.35 + (oc ? 0.45 : 0));
+        padDecalMat.opacity = 0.55 + Math.sin(time * 3.2) * 0.14 + (oc ? 0.16 : 0);
+        dockingRingMat.emissiveIntensity = 1.7 + Math.sin(time * 4.0) * 0.35 + surge * 0.9;
+
+        for (let i = 0; i < cradleBeacons.length; i++) {
+          const blink = Math.sin(time * 5.0 + i * 1.6) * 0.5 + 0.5;
+          cradleBeacons[i].emissiveIntensity = 1.2 + blink * 1.5 + surge * 0.8;
+        }
+      });
+      break;
+    }
   }
 
   enableShadows(group, true, true);
+  for (const obj of noShadowMeshes) {
+    obj.traverse((c) => {
+      if (c instanceof THREE.Mesh) {
+        c.castShadow = false;
+        c.receiveShadow = false;
+      }
+    });
+  }
   overclockGroup.traverse((c) => {
     if (c instanceof THREE.Mesh) {
       c.castShadow = false;

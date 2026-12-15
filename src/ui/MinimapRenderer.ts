@@ -3,7 +3,7 @@
 // Live Tactical Radar Minimap Canvas Renderer (Zero Per-Frame DOM Allocation)
 // ============================================================================
 
-import { GAME_CONSTANTS, type SpawnDirection } from '../data';
+import { GAME_CONSTANTS, WORLD_RELAYS, type SpawnDirection } from '../data';
 import type { GameStateSnapshot } from '../game/types';
 
 const DIRECTION_ANGLES: Record<SpawnDirection, number> = {
@@ -165,7 +165,7 @@ export class MinimapRenderer {
       }
     }
 
-    // Pass 2: Relics & Field Logs (pulsing exploration POIs)
+    // Pass 2: Relics, Field Logs & World Energy Relays (pulsing POIs)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'relic' || b.kind === 'field_log') {
@@ -183,10 +183,59 @@ export class MinimapRenderer {
         ctx.beginPath();
         ctx.arc(x, y, 2.2, 0, Math.PI * 2);
         ctx.fill();
+      } else if (b.kind === 'relay') {
+        const x = toX(b.x);
+        const y = toY(b.z);
+        let isCaptured = false;
+        for (let r = 0; r < WORLD_RELAYS.length; r++) {
+          const relayCfg = WORLD_RELAYS[r];
+          const dx = b.x - relayCfg.worldPos[0];
+          const dz = b.z - relayCfg.worldPos[1];
+          if (dx * dx + dz * dz <= 36) {
+            isCaptured = snapshot.capturedRelayIds.includes(relayCfg.id);
+            break;
+          }
+        }
+        const color = b.color || (isCaptured ? '#22d3ee' : '#f59e0b');
+        const outerR = 4.6 + pulse * 2.2;
+
+        // Pulsing outer hexagonal beacon halo
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = isCaptured ? 0.5 + 0.42 * pulse : 0.45 + 0.5 * pulse;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const ang = (k * Math.PI) / 3 - Math.PI / 6;
+          const px = x + Math.cos(ang) * outerR;
+          const py = y + Math.sin(ang) * outerR;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        // Prominent diamond/hex core
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 3.6);
+        ctx.lineTo(x + 3.4, y);
+        ctx.lineTo(x, y + 3.6);
+        ctx.lineTo(x - 3.4, y);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crisp center spark
+        ctx.fillStyle = isCaptured ? '#ecfeff' : '#fef3c7';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 
-    // Pass 3: Towers & Beacon
+    // Pass 3: Towers, Autonomous Drones & Beacon
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'tower') {
@@ -194,6 +243,17 @@ export class MinimapRenderer {
         const y = toY(b.z);
         ctx.fillStyle = b.color || '#38bdf8';
         ctx.fillRect(x - 2, y - 2, 4, 4);
+      } else if (b.kind === 'drone') {
+        const x = toX(b.x);
+        const y = toY(b.z);
+        ctx.fillStyle = 'rgba(45, 212, 191, 0.34)';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = b.color || '#2dd4bf';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
       } else if (b.kind === 'beacon') {
         const x = toX(b.x);
         const y = toY(b.z);

@@ -15,9 +15,12 @@ import type {
   SpawnDirection,
   SynergyId,
   TowerId,
+  TowerTargetPriority,
   UpgradeConfig,
   UpgradeId,
+  WeaponModeId,
 } from '../data';
+import type { WeatherState } from '../art/dysonTypes';
 
 export type GameScreen = 'title' | 'playing' | 'paused' | 'draft' | 'victory' | 'defeat';
 
@@ -151,6 +154,9 @@ export interface SelectedTowerSnapshot {
   sellScrapRefund: number;
   sellCrystalRefund: number;
   overclocked: boolean;
+  targetPriority: TowerTargetPriority;
+  powerMw: number;
+  isPowered: boolean;
 }
 
 export interface BossHudSnapshot {
@@ -165,7 +171,18 @@ export interface BossHudSnapshot {
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'player' | 'beacon' | 'tower' | 'enemy' | 'boss' | 'scrap' | 'crystal' | 'relic' | 'field_log';
+  kind:
+    | 'player'
+    | 'beacon'
+    | 'tower'
+    | 'enemy'
+    | 'boss'
+    | 'scrap'
+    | 'crystal'
+    | 'relic'
+    | 'field_log'
+    | 'relay'
+    | 'drone';
   color?: string;
 }
 
@@ -244,6 +261,18 @@ export interface GameStateSnapshot {
   overclockCooldownMax: number;
   autoAimEnabled: boolean;
   phoenixAvailable: boolean;
+  weaponMode: WeaponModeId;
+
+  // Dyson Power Grid, Megastructure, Relays & Weather (V4)
+  powerProducedMw: number;
+  powerConsumedMw: number;
+  powerEfficiency: number;
+  powerOverdrive: boolean;
+  arkMegastructurePct: number;
+  capturedRelayIds: string[];
+  capturingRelay: { id: string; name: string; progress: number } | null;
+  activeDronesCount: number;
+  weatherState: WeatherState;
 
   // Building & Selection
   buildModeTowerId: TowerId | null;

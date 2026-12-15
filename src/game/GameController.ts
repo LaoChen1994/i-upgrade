@@ -3,7 +3,7 @@
 // Engine <-> UI Decoupled Controller Interface
 // ============================================================================
 
-import type { DifficultyId, MetaUpgradeId, TowerId } from '../data';
+import type { DifficultyId, MetaUpgradeId, TowerId, TowerTargetPriority, WeaponModeId } from '../data';
 import type { AudioSettings, GameStateSnapshot, GraphicsQuality } from './types';
 
 export type SnapshotListener = (snapshot: GameStateSnapshot) => void;
@@ -27,11 +27,14 @@ export interface IGameController {
   repairSelectedTower(): boolean;
   repairAllTowers(): boolean;
   sellSelectedTower(): boolean;
+  setSelectedTowerPriority(priority: TowerTargetPriority): void;
   repairBeacon(): boolean;
 
   // Wave & Combat actions
   launchWaveEarly(): void;
   toggleAutoAim(): void;
+  setWeaponMode(mode: WeaponModeId): void;
+  cycleWeaponMode(): void;
   triggerDashAction(): void;
   triggerOrbitalStrikeMode(): void;
   triggerOverclockPulse(): void;

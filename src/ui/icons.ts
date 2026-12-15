@@ -10,6 +10,8 @@ import type {
   SynergyTag,
   TowerConfig,
   TowerId,
+  TowerTargetPriority,
+  WeaponModeId,
 } from '../data';
 
 export function escapeHtml(raw: string): string {
@@ -46,6 +48,21 @@ export const TOWER_ROLE_LABELS: Record<TowerConfig['role'], string> = {
   chain: '连锁雷击',
   defense: '重装壁垒',
   economy: '后勤增幅',
+  sniper: '超远穿甲',
+  drone: '无人机群',
+};
+
+export const TOWER_PRIORITY_LABELS: Record<TowerTargetPriority, string> = {
+  nearest: '最近',
+  strongest: '强敌',
+  weakest: '残血',
+  air_first: '防空',
+};
+
+export const WEAPON_SHORT_LABELS: Record<WeaponModeId, string> = {
+  carbine: '卡宾',
+  shotgun: '散弹',
+  beam: '光束',
 };
 
 export const TAG_LABELS: Record<SynergyTag, string> = {
@@ -130,6 +147,52 @@ export const TOWER_ICONS: Record<TowerId, string> = {
     <path d="M17 5l1.4-1.4"/>
     <path d="M6 17h12l-2 4H8l-2-4z"/>
   </svg>`,
+
+  railgun_spire: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 20h14"/>
+    <path d="M8.5 20V5.5"/>
+    <path d="M15.5 20V5.5"/>
+    <path d="M8.5 14h7"/>
+    <path d="M8.5 9.5h7"/>
+    <path d="M12.6 2.5L10.3 7h2.4l-1.3 4.2 3.3-5.2h-2.3l.2-3.5z" fill="currentColor" stroke="none"/>
+  </svg>`,
+
+  drone_hub: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="12,5 18,8.5 18,15.5 12,19 6,15.5 6,8.5"/>
+    <circle cx="12" cy="12" r="2.1"/>
+    <path d="M8.5 8.5L5 5M15.5 8.5L19 5M8.5 15.5L5 19M15.5 15.5L19 19"/>
+    <circle cx="4.5" cy="4.5" r="1.4"/>
+    <circle cx="19.5" cy="4.5" r="1.4"/>
+    <circle cx="4.5" cy="19.5" r="1.4"/>
+    <circle cx="19.5" cy="19.5" r="1.4"/>
+  </svg>`,
+};
+
+export const WEAPON_ICONS: Record<WeaponModeId, string> = {
+  carbine: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M2.5 10h11"/>
+    <path d="M13.5 10l4-1.2v2.4l-4-1.2z" fill="currentColor" stroke="none"/>
+    <path d="M5 10l-1.5 4.2h2.4L7.2 10"/>
+    <path d="M7.5 7.5h4.5v2.5H7.5z"/>
+    <path d="M9.5 10v3.2"/>
+  </svg>`,
+
+  shotgun: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M2.5 11.5h7.5v-3H2.5z"/>
+    <path d="M4.5 11.5l-1.5 3.8"/>
+    <path d="M12 10l5.5-4"/>
+    <path d="M12.2 10h5.8"/>
+    <path d="M12 10l5.5 4"/>
+    <circle cx="17.5" cy="6" r="1" fill="currentColor" stroke="none"/>
+    <circle cx="18" cy="10" r="1" fill="currentColor" stroke="none"/>
+    <circle cx="17.5" cy="14" r="1" fill="currentColor" stroke="none"/>
+  </svg>`,
+
+  beam: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="7.5" width="4.5" height="5" rx="1"/>
+    <path d="M6.5 10h11" stroke-width="2.2"/>
+    <path d="M14.5 5.5l1.5 2M14.5 14.5l1.5-2M17.5 10l.8-2.5M17.5 10l.8 2.5"/>
+  </svg>`,
 };
 
 export const UI_ICONS = {
@@ -211,5 +274,9 @@ export const UI_ICONS = {
 
   phoenix: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M10 3c2.5 2.5 6 3.5 7 7-2.2.2-3.8 1.2-5 2.5 0 1.8-.8 3.5-2 4.5-1.2-1-2-2.7-2-4.5-1.2-1.3-2.8-2.3-5-2.5 1-3.5 4.5-4.5 7-7z"/>
+  </svg>`,
+
+  power: `<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+    <path d="M11.6 1.8L4.5 11h4.6l-1.1 7.2 7.5-9.5h-4.7l.8-6.9z"/>
   </svg>`,
 } as const;

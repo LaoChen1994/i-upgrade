@@ -10,12 +10,16 @@ import type {
   FieldLogEntry,
   SpawnDirection,
   TowerId,
+  TowerTargetPriority,
+  WeaponModeId,
+  WorldRelayConfig,
 } from '../data';
 import type {
   EnemyVisualRig,
   ResourceNodeRig,
   TowerVisualRig,
 } from '../art';
+import type { AutonomousDroneRig, WorldRelayRig } from '../art/dysonTypes';
 import type { GameStateSnapshot } from './types';
 
 export interface TowerEntity {
@@ -40,6 +44,8 @@ export interface TowerEntity {
   combatIncomeTimer: number;
   kills: number;
   totalDamage: number;
+  targetPriority: TowerTargetPriority;
+  isPowered: boolean;
   rig: TowerVisualRig;
 }
 
@@ -96,6 +102,7 @@ export interface EnemyEntity {
   guardianHomeZ?: number;
   guardianAggro?: boolean;
   // Boss state
+  phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
   activeSkill: BossActiveSkill | null;
   rig: EnemyVisualRig;
@@ -127,6 +134,8 @@ export interface ProjectileEntity {
   applyBurnDps: number;
   applyBurnDuration: number;
   applyArmorShred: number;
+  armorIgnore?: number;
+  knockback?: number;
   triggerChainChance: number;
   triggerSkyBolt: boolean;
   age: number;
@@ -193,6 +202,42 @@ export interface ActiveSpawnGroup {
   eliteScale: number;
 }
 
+export interface WorldRelayEntity {
+  config: WorldRelayConfig;
+  x: number;
+  z: number;
+  captureProgress: number;
+  captured: boolean;
+  rig: WorldRelayRig;
+}
+
+export interface AutonomousDroneEntity {
+  uid: number;
+  role: 'builder' | 'interceptor';
+  ownerTowerUid: number | null;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  orbitAngle: number;
+  fireCooldown: number;
+  weldTimer: number;
+  weldTargetX: number;
+  weldTargetY: number;
+  weldTargetZ: number;
+  weldBeamAccum: number;
+  working: boolean;
+  rig: AutonomousDroneRig;
+}
+
+export interface PendingRocketSalvo {
+  timer: number;
+  x: number;
+  y: number;
+  z: number;
+  color: string;
+}
+
 export interface GameDebugHook {
   getSnapshot(): GameStateSnapshot;
   getCameraInfo(): {
@@ -216,6 +261,8 @@ export interface GameDebugHook {
   spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan'): void;
   damageBeacon(amount: number): void;
   movePlayerTo(x: number, z: number): void;
+  captureRelay(relayId: string): boolean;
+  setWeaponMode(mode: WeaponModeId): void;
   projectToScreen?(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean };
 }
 
