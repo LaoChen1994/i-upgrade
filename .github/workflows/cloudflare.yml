@@ -36,3 +36,4 @@ jobs:
         run: |
           curl -fsS --retry 4 --retry-all-errors https://game.pidanzz.com/wasteland-survival/ | grep 'id="canvas-container"'
           curl -fsS --retry 4 --retry-all-errors https://game.pidanzz.com/panda/ | grep 'id="game"'
+          test "$(curl -fsS --retry 4 --retry-all-errors -o /dev/null -w '%{redirect_url}' https://panda.pidanzz.com/)" = 'https://game.pidanzz.com/panda/'

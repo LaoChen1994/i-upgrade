@@ -6,7 +6,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    { "pattern": "game.pidanzz.com", "custom_domain": true }
+    { "pattern": "game.pidanzz.com", "custom_domain": true },
+    { "pattern": "panda.pidanzz.com/*", "zone_name": "pidanzz.com" }
   ],
   "assets": {
     "directory": "./dist",
