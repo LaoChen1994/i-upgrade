@@ -121,6 +121,14 @@ textarea {
   color: var(--crimson);
 }
 
+/* Highlighted numeric stats inside plain-Chinese descriptions */
+.copy-num {
+  color: #fde047;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .inline-icon {
   display: inline-flex;
   align-items: center;
@@ -5123,6 +5131,17 @@ button.skill-chip:active {
   color: var(--text-muted);
 }
 
+.draft-card-short {
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--rarity-color, #38bdf8) 14%, rgba(15, 23, 42, 0.92));
+  border-left: 2px solid var(--rarity-color, #38bdf8);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.35;
+}
+
 .draft-card-desc {
   margin: 0;
   font-size: 13px;
@@ -5689,6 +5708,14 @@ button.skill-chip:active {
   flex-wrap: wrap;
   min-width: 0;
   flex: 1;
+}
+
+.armory-set-strip-label {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  margin-right: 2px;
 }
 
 .armory-set-pill {
@@ -7161,6 +7188,11 @@ button.skill-chip:active {
 
   .draft-card-name {
     font-size: 16px;
+  }
+
+  .draft-card-short {
+    padding: 4px 7px;
+    font-size: 11.5px;
   }
 
   .summary-banner {

@@ -48,57 +48,57 @@ export interface WorldVaultConfig {
 export const TACTICAL_MUTATORS: Record<MutatorId, MutatorConfig> = {
   mut_swarm_surge: {
     id: 'mut_swarm_surge',
-    name: '虫潮倍增',
+    name: '怪多 30%',
     callsign: 'SWARM SURGE',
     accentColor: '#4ade80',
     chronoBonusPct: 25,
-    riskDesc: '每波异星敌军数量 +30%',
-    perkDesc: '敌军废料掉落收益 +15%，时空碎片 +25%',
+    riskDesc: '每波刷怪数量 +30%',
+    perkDesc: '怪多掉 15% 废料 · 碎片 +25%',
   },
   mut_iron_shell: {
     id: 'mut_iron_shell',
-    name: '黑曜硬化',
+    name: '怪更肉',
     callsign: 'IRON SHELL',
     accentColor: '#94a3b8',
     chronoBonusPct: 25,
-    riskDesc: '全敌军生命 +20%、护甲 +12%',
-    perkDesc: '晶核掉落收益 +18%，时空碎片 +25%',
+    riskDesc: '怪血量 +20% · 护甲 +12%',
+    perkDesc: '怪多掉 18% 晶核 · 碎片 +25%',
   },
   mut_elite_protocol: {
     id: 'mut_elite_protocol',
-    name: '精英狂潮',
+    name: '精英扎堆',
     callsign: 'ELITE PROTOCOL',
     accentColor: '#e879f9',
     chronoBonusPct: 30,
-    riskDesc: '第 1 波起即生成精英变异体，且精英刷新率翻倍（30%）',
-    perkDesc: '海量精英晶核与时空碎片掉落，结算时空碎片 +30%',
+    riskDesc: '第 1 波就刷精英怪，精英概率翻倍(30%)',
+    perkDesc: '精英掉大量晶核与碎片 · 碎片 +30%',
   },
   mut_blitz_night: {
     id: 'mut_blitz_night',
-    name: '极夜急袭',
+    name: '极速夜袭',
     callsign: 'BLITZ NIGHT',
     accentColor: '#f97316',
     chronoBonusPct: 20,
-    riskDesc: '白昼整备时间 -30%，敌军移速 +12%',
-    perkDesc: '提前迎战奖励 +35%，结算时空碎片 +20%',
+    riskDesc: '准备时间少 30%，怪跑快 12%',
+    perkDesc: '提前开波奖励 +35% · 碎片 +20%',
   },
   mut_glass_cannon: {
     id: 'mut_glass_cannon',
-    name: '过载玻璃炮',
+    name: '玻璃大炮',
     callsign: 'GLASS CANNON',
     accentColor: '#ef4444',
     chronoBonusPct: 35,
-    riskDesc: '机甲与方舟信标最大生命 -25%',
-    perkDesc: '机甲与全防线炮塔伤害 +45%，结算时空碎片 +35%',
+    riskDesc: '自己和基地脆 25%（血量 -25%）',
+    perkDesc: '打怪伤害猛增 45% · 碎片 +35%',
   },
   mut_dyson_overload: {
     id: 'mut_dyson_overload',
-    name: '戴森极核',
+    name: '高压超载',
     callsign: 'DYSON OVERLOAD',
     accentColor: '#facc15',
     chronoBonusPct: 20,
-    riskDesc: '敌军攻击伤害 +35%',
-    perkDesc: '天基超武充能 +40% 且永久 +30 MW 电网，时空碎片 +20%',
+    riskDesc: '怪打人痛 35%',
+    perkDesc: '大招充能快 40% 且加 30 电 · 碎片 +20%',
   },
 };
 
@@ -126,12 +126,12 @@ export function computeMutatorChronoMult(activeIds: readonly MutatorId[]): numbe
 }
 
 const DAILY_TITLES = [
-  '焦土极核协议',
-  '星蚀突围演习',
-  '黑曜孤城守望',
-  '戴森超频死战',
-  '虚空猎杀时刻',
-  '黎明终焉试炼',
+  '焦土硬仗',
+  '极限突围',
+  '孤城死守',
+  '高压暴走',
+  '精英猎杀日',
+  '黎明终极战',
 ] as const;
 
 export function getDailyTrialConfig(now = new Date()): DailyTrialConfig {
@@ -169,7 +169,7 @@ export function getDailyTrialConfig(now = new Date()): DailyTrialConfig {
 export const WORLD_VAULTS: readonly WorldVaultConfig[] = [
   {
     id: 'vault_crystal',
-    name: '晶穹星核密室',
+    name: '水晶秘境宝箱',
     callsign: 'VAULT-ALPHA',
     biomeId: 'crystal_crater',
     // Clear of relay_crystal [44,-46] (27m), log_crystal_01 [42,-36] (21.6m), log_crystal_02 [64,-58] (34m)
@@ -179,11 +179,11 @@ export const WORLD_VAULTS: readonly WorldVaultConfig[] = [
     rewardScrap: 180,
     rewardCrystal: 65,
     rewardChrono: 55,
-    description: '唤醒沉睡于晶簇陨坑的星核密室：击溃 2 名精英秘境守卫即可开启密室，必得免费遗物三选一与装备空投！',
+    description: '激活后清掉 2 只精英守卫，白拿免费强化三选一 + 装备空投！',
   },
   {
     id: 'vault_sunken',
-    name: '沉没军械密室',
+    name: '军械秘境宝箱',
     callsign: 'VAULT-OMEGA',
     biomeId: 'sunken_relay',
     // Clear of relay_sunken [-54,44] (33m), log_relay_01 [-40,42] (24.4m), log_relay_02 [-66,56] (40.4m)
@@ -193,6 +193,6 @@ export const WORLD_VAULTS: readonly WorldVaultConfig[] = [
     rewardScrap: 200,
     rewardCrystal: 60,
     rewardChrono: 60,
-    description: '解锁沉没中继站深处的军械密室：剿灭守卫精英后斩获海量战备补给、遗物强化与随机实体装备！',
+    description: '激活后打完精英守卫，立得大量资源 + 免费抽卡 + 随机装备！',
   },
 ];

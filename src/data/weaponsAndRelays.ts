@@ -36,10 +36,10 @@ export const POWER_CONSTANTS = {
 export const WEAPON_MODES: Record<WeaponModeId, WeaponModeConfig> = {
   carbine: {
     id: 'carbine',
-    name: '脉冲卡宾',
+    name: '脉冲步枪',
     callsign: 'MK-IV PULSE',
     hotkey: 'Z',
-    description: '高射速均衡脉冲步枪，射程远、弹道精准，适合全距离持续压制与点杀远程虫群。',
+    description: '射得远又准的全能步枪，平时清怪、点杀远程怪都顺手。',
     accentColor: '#38bdf8',
     damageMult: 1.0,
     fireRateMult: 1.0,
@@ -54,10 +54,10 @@ export const WEAPON_MODES: Record<WeaponModeId, WeaponModeConfig> = {
 
   shotgun: {
     id: 'shotgun',
-    name: '散射霰弹',
+    name: '爆裂霰弹',
     callsign: 'BREACHER-6',
     hotkey: 'C',
-    description: '近距6弹丸扇形爆裂散射，附带强力击退冲击，瞬间撕裂近身虫潮与相位猎杀者。',
+    description: '近身一枪喷 6 发子弹还带强力击退，贴脸清怪保命神器。',
     accentColor: '#fb923c',
     damageMult: 0.44,
     fireRateMult: 0.48,
@@ -72,10 +72,10 @@ export const WEAPON_MODES: Record<WeaponModeId, WeaponModeConfig> = {
 
   beam: {
     id: 'beam',
-    name: '采掘激光',
+    name: '采矿激光',
     callsign: 'HELIO-CUTTER',
     hotkey: 'V',
-    description: '持续聚焦工业切割光束，对废土矿脉具备2.4倍极速采集效率，并融穿65%重甲防御。',
+    description: '持续激光束：挖矿速度快 2.4 倍，打怪还能无视 65% 护甲。',
     accentColor: '#22d3ee',
     damageMult: 0.34,
     fireRateMult: 3.2,
@@ -102,7 +102,7 @@ export const WEAPON_MODE_LIST: readonly WeaponModeConfig[] = [
 export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
   {
     id: 'relay_crystal',
-    name: '晶簇聚能中继塔',
+    name: '晶核发电站',
     callsign: 'RELAY-CRYSTAL',
     biomeId: 'crystal_crater',
     // Nearest FIELD_LOG: log_crystal_01 [42, -36] -> 10.20m; log_crystal_02 [64, -58] -> 23.32m
@@ -112,11 +112,11 @@ export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
     waveScrapBonus: 20,
     waveCrystalBonus: 12,
     accentColor: '#22d3ee',
-    description: '占领晶簇陨坑的战前地热晶能中继站，永久并网 +30 MW 电力并每波额外回传废料与高纯以太晶核。',
+    description: '占下来永久多 +30 电力，每波白送 20 废料和 12 晶核。',
   },
   {
     id: 'relay_sunken',
-    name: '沉没轨道补给中继',
+    name: '沉没补给站',
     callsign: 'RELAY-SUNKEN',
     biomeId: 'sunken_relay',
     // Adjusted from [-46, 44] (6.32m to log_relay_01) to [-54, 44] -> 14.14m to log_relay_01 [-40, 42], 16.97m to log_relay_02 [-66, 56]
@@ -126,11 +126,11 @@ export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
     waveScrapBonus: 45,
     waveCrystalBonus: 6,
     accentColor: '#38bdf8',
-    description: '重启沉没中继站的地下聚变阵列，永久并网 +35 MW 电力并每波向曙光前哨空投大量废金属与晶核补给。',
+    description: '占下来永久多 +35 电力，每波白送 45 废料和 6 晶核。',
   },
   {
     id: 'relay_ashen_bastion',
-    name: '灰烬前哨重炮堡',
+    name: '西北重炮堡',
     callsign: 'BASTION-ASHEN',
     biomeId: 'ashen_flats',
     // Wide-open clearing: >=12.2m from all overpasses, >=12.6m from FIELD_LOGS [-38,-34] & [-62,-52]
@@ -140,7 +140,7 @@ export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
     waveScrapBonus: 18,
     waveCrystalBonus: 4,
     accentColor: '#fb923c',
-    description: '重启灰烬平原的战前重型等离子炮堡：永久并网 +15 MW，并自动以 36m 超远射程轰击西北部入侵虫潮。',
+    description: '占下来永久多 +15 电力且每波送资源，还会自动用 36m 重炮帮你轰西北怪。',
     isDefenseBastion: true,
     turretRange: 36,
     turretDamage: 88,
@@ -148,7 +148,7 @@ export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
   },
   {
     id: 'relay_obsidian_bastion',
-    name: '黑曜裂隙激光堡',
+    name: '东南狙击堡',
     callsign: 'BASTION-OBSIDIAN',
     biomeId: 'obsidian_rift',
     // Nearest FIELD_LOG: [46, 44] -> 16.12m; [68, 62] -> 30.26m
@@ -158,7 +158,7 @@ export const WORLD_RELAYS: readonly WorldRelayConfig[] = [
     waveScrapBonus: 15,
     waveCrystalBonus: 10,
     accentColor: '#c084fc',
-    description: '重启黑曜裂隙边缘的高能磁轨炮堡：永久并网 +20 MW，自动狙击 40m 内的高危异星单位与领主。',
+    description: '占下来永久多 +20 电力且每波送资源，还会自动用 40m 轨道炮点杀东南大怪。',
     isDefenseBastion: true,
     turretRange: 40,
     turretDamage: 145,
@@ -185,7 +185,7 @@ export const SUPERWEAPON_CONSTANTS = {
 export const ELITE_AFFIXES: Record<EliteAffixId, EliteAffixConfig> = {
   overcharged: {
     id: 'overcharged',
-    label: '精英·超载',
+    label: '精英·狂暴',
     accentColor: '#f59e0b',
     hpMult: 1.65,
     speedMult: 1.12,
@@ -197,7 +197,7 @@ export const ELITE_AFFIXES: Record<EliteAffixId, EliteAffixConfig> = {
   },
   frost_carapace: {
     id: 'frost_carapace',
-    label: '精英·霜甲',
+    label: '精英·厚甲',
     accentColor: '#38bdf8',
     hpMult: 1.95,
     speedMult: 0.98,
