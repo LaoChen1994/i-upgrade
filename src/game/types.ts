@@ -338,6 +338,8 @@ export interface GameStateSnapshot {
   mutatorChronoMult: number;
   openedVaultIds: string[];
   activeVaultEvent: { id: string; name: string; wardensRemaining: number } | null;
+  /** V8.2: Plain-Chinese preview of enemies incoming in the current wave */
+  waveEnemyPreview: string;
 
   // Building & Selection
   buildModeTowerId: TowerId | null;

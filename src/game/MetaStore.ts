@@ -532,6 +532,36 @@ export class MetaStore {
     this.save();
   }
 
+  public autoEquipBestGear(): number {
+    const rarityScore: Record<string, number> = {
+      common: 100,
+      rare: 200,
+      epic: 300,
+      legendary: 400,
+    };
+    let equippedCount = 0;
+    for (const slot of GEAR_SLOTS) {
+      let bestId: GearId | null = null;
+      let bestScore = -1;
+      for (const gid of this.profile.ownedEquipmentIds) {
+        const cfg = EQUIPMENT[gid];
+        if (!cfg || cfg.slot !== slot) continue;
+        const rank = this.getEquipmentRank(gid);
+        const score = (rarityScore[cfg.rarity] ?? 100) + rank * 35;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = gid;
+        }
+      }
+      if (bestId) {
+        this.profile.equippedGear[slot] = bestId;
+        equippedCount += 1;
+      }
+    }
+    this.save();
+    return equippedCount;
+  }
+
   public getEquipmentRank(id: GearId): number {
     return clampGearRank(this.profile.equipmentRanks[id]);
   }

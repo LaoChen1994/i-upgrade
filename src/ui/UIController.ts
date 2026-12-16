@@ -192,6 +192,7 @@ export class UIController {
   private spawnDirEl!: HTMLElement;
   private launchWaveBtn!: HTMLButtonElement;
   private launchWaveBonusEl!: HTMLElement;
+  private wavePreviewEl!: HTMLElement;
   private comboBadgeEl!: HTMLElement;
   private comboCountEl!: HTMLElement;
   private comboTierEl!: HTMLElement;
@@ -628,6 +629,7 @@ export class UIController {
                 <kbd>G</kbd>
               </button>
             </div>
+            <div class="wave-preview-row mono" id="hud-wave-preview" data-testid="hud-wave-preview">下波预告：小虫群</div>
           </div>
 
           <!-- Kill-Streak Combo Counter Badge (Flow-stacked cleanly above Boss Bar) -->
@@ -1206,6 +1208,7 @@ export class UIController {
     this.spawnDirEl = q('#hud-spawn-dir');
     this.launchWaveBtn = q('#btn-launch-wave');
     this.launchWaveBonusEl = q('#hud-launch-bonus');
+    this.wavePreviewEl = q('#hud-wave-preview');
     this.comboBadgeEl = q('#hud-combo-badge');
     this.comboCountEl = q('#hud-combo-count');
     this.comboTierEl = q('#hud-combo-tier');
@@ -1588,6 +1591,10 @@ export class UIController {
         }
         break;
       }
+
+      case 'auto-equip-best':
+        this.controller.autoEquipBestGear();
+        break;
 
       case 'export-save': {
         const code = this.controller.exportSaveCode();
@@ -2438,12 +2445,16 @@ export class UIController {
       this.waveStatusText.textContent = `准备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
       this.launchWaveBtn.classList.remove('hidden');
       this.launchWaveBonusEl.textContent = `+${Math.round(snapshot.earlyLaunchScrapBonus)}废料`;
+      this.wavePreviewEl.classList.remove('hidden');
+      this.wavePreviewEl.textContent = snapshot.waveEnemyPreview;
+      this.wavePreviewEl.classList.toggle('is-boss', snapshot.waveEnemyPreview.includes('BOSS'));
     } else {
       const pct = snapshot.enemiesTotalInWave > 0 ? Math.max(0, Math.min(100, (snapshot.enemiesRemaining / snapshot.enemiesTotalInWave) * 100)) : 0;
       this.waveProgressBar.style.width = `${pct.toFixed(1)}%`;
       this.waveProgressBar.classList.add('is-night');
       this.waveStatusText.textContent = `剩余怪物 ${snapshot.enemiesRemaining} / ${snapshot.enemiesTotalInWave}`;
       this.launchWaveBtn.classList.add('hidden');
+      this.wavePreviewEl.classList.add('hidden');
     }
 
     const dirKey = snapshot.spawnDirections.join(',');

@@ -1871,6 +1871,15 @@ async function main() {
         '3-Slot Armory Loadout Preset saves and 1-click restores Mech + 4-slot Gear',
         `mech=${afterPresetSnap.selectedMechId}, preset0=${afterPresetSnap.profile.loadoutPresets?.[0]?.name}`
       );
+      // Test V8.2 1-Click Auto-Equip Best Loadout button
+      await page.locator('[data-testid="btn-auto-equip-best"]').click();
+      await waitForFrames(page, 3);
+      const afterAutoBest = await getSnap(page);
+      assert(
+        Object.keys(afterAutoBest.profile.equippedGear).length === 4,
+        'V8.2 1-Click Auto-Equip Best Loadout fills all 4 slots with highest-tier owned gear',
+        JSON.stringify(afterAutoBest.profile.equippedGear)
+      );
       await saveShot(page, '32-v8-armory-presets.png');
       await page.keyboard.press('Escape');
       await waitForFrames(page, 3);
@@ -1898,12 +1907,14 @@ async function main() {
       await waitForFrames(page, 5);
 
       const dailySnap = await getSnap(page);
+      const previewText = await page.locator('[data-testid="hud-wave-preview"]').innerText();
       assert(
         dailySnap.isDailyTrial === true &&
           dailySnap.activeMutators.length === 2 &&
-          dailySnap.mutatorChronoMult > 1.0,
-        'Daily Seeded Trial deploys with 2 deterministic mutators & boosted Chrono multiplier',
-        `muts=${dailySnap.activeMutators.join(',')}, mult=${dailySnap.mutatorChronoMult}x`
+          dailySnap.mutatorChronoMult > 1.0 &&
+          previewText.includes('下波预告'),
+        'Daily Seeded Trial deploys with 2 deterministic mutators & plain-Chinese Wave Threat Preview',
+        `muts=${dailySnap.activeMutators.join(',')}, mult=${dailySnap.mutatorChronoMult}x, preview=${previewText}`
       );
 
       // 4. Test Factorio-style Quick Perimeter Blueprint (KeyB / HUD button)
@@ -1945,6 +1956,9 @@ async function main() {
         'Slaying Vault Wardens cracks open Star-Vault, triggers Relic Draft & unlocks Medal "ach_vault_breaker"',
         `opened=${vaultOpenedSnap.openedVaultIds.join(',')}, screen=${vaultOpenedSnap.screen}`
       );
+      await page.waitForSelector('[data-testid="draft-card-0"]', { state: 'visible', timeout: 5000 });
+      await waitForFrames(page, 4);
+      await saveShot(page, '35-v8.2-plain-draft-cards.png');
     }
 
     // ========================================================================

@@ -571,15 +571,24 @@ export function renderDraftCardsHtml(
           ? ((cfg as { shortEffect?: string }).shortEffect ?? '').trim()
           : '';
 
+      const recommendBannerHtml = activates4
+        ? `<div class="draft-recommend-ribbon is-apex" data-testid="draft-synergy-boost">★ 选它立刻满 4 件大招！</div>`
+        : activates2
+          ? `<div class="draft-recommend-ribbon is-synergy" data-testid="draft-synergy-boost">⚡ 选它立刻凑齐 2 件羁绊！</div>`
+          : cfg.rarity === 'legendary'
+            ? `<div class="draft-recommend-ribbon is-legendary">★ 稀有传说强卡</div>`
+            : '';
+
       return `
         <button
           type="button"
-          class="draft-card rarity-${cfg.rarity}"
+          class="draft-card rarity-${cfg.rarity} ${synHighlight ? 'is-recommended' : ''}"
           data-action="pick-draft"
           data-draft-index="${index}"
           data-testid="draft-card-${index}"
         >
           <div class="draft-card-glow"></div>
+          ${recommendBannerHtml}
           <div class="draft-card-top">
             <span class="draft-rarity-badge rarity-${cfg.rarity}">${RARITY_LABELS[cfg.rarity]}</span>
             <span class="draft-tag-pill">${TAG_LABELS[cfg.tag]}</span>
@@ -1203,6 +1212,15 @@ export function renderArmoryModalContent(
 
     <div class="armory-presets-bar" data-testid="armory-presets-bar" aria-label="快捷配装预设">
       ${presetsBarHtml}
+      <button
+        type="button"
+        class="btn btn-amber-outline btn-xs armory-auto-best-btn"
+        data-action="auto-equip-best"
+        data-testid="btn-auto-equip-best"
+        title="自动为 4 个槽位穿上当前拥有的最高品质、最高星级装备"
+      >
+        ★ 一键最强配装
+      </button>
     </div>
 
     <div class="armory-resonance-strip" data-testid="armory-set-strip">
