@@ -1619,7 +1619,7 @@ input:focus-visible {
   position: fixed;
   top: 12px;
   right: 12px;
-  width: 404px;
+  width: 474px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1627,7 +1627,7 @@ input:focus-visible {
 }
 
 .resource-panel {
-  padding: 9px 12px;
+  padding: 9px 11px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1636,7 +1636,7 @@ input:focus-visible {
 .res-top-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: nowrap;
 }
 
@@ -1744,6 +1744,46 @@ input:focus-visible {
   font-size: 9px;
   border-color: rgba(56, 189, 248, 0.45);
   color: #bae6fd;
+}
+
+.hud-telemetry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(14, 165, 233, 0.14));
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
+}
+
+.hud-telemetry-btn:hover {
+  border-color: #fbbf24;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(14, 165, 233, 0.24));
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.32);
+  color: #fff;
+}
+
+.hud-telemetry-btn.is-active {
+  border-color: var(--cyan);
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(245, 158, 11, 0.24));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.42);
+  color: #fff;
+}
+
+.hud-telemetry-btn kbd {
+  height: 14px;
+  min-width: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+  border-color: rgba(245, 158, 11, 0.48);
+  color: #fde68a;
 }
 
 .beacon-row {
@@ -2787,13 +2827,74 @@ button.skill-chip:active {
 .skill-cd {
   font-size: 10px;
   color: var(--text-secondary);
-  min-width: 34px;
+  min-width: 28px;
   text-align: right;
 }
 
 .skill-cd.ready {
   color: var(--emerald);
   font-weight: 700;
+}
+
+/* Orbital Ark Superweapon Chip ([R] 天基裁决) */
+.skill-superweapon {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: linear-gradient(135deg, rgba(26, 17, 7, 0.9), rgba(10, 15, 24, 0.9));
+}
+
+.superweapon-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0%;
+  background: linear-gradient(
+    90deg,
+    rgba(217, 119, 6, 0.26) 0%,
+    rgba(245, 158, 11, 0.48) 68%,
+    rgba(253, 224, 71, 0.62) 100%
+  );
+  box-shadow: inset -2px 0 10px rgba(253, 224, 71, 0.35);
+  pointer-events: none;
+  transition: width 0.16s ease-out;
+}
+
+.superweapon-icon {
+  color: #fbbf24;
+}
+
+.skill-superweapon kbd {
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #fde68a;
+}
+
+.skill-superweapon.is-ready {
+  border-color: #facc15;
+  box-shadow:
+    0 0 16px rgba(250, 204, 21, 0.5),
+    inset 0 0 12px rgba(250, 204, 21, 0.24);
+  animation: superweaponPulse 1.35s ease-in-out infinite;
+}
+
+.skill-superweapon.is-ready .skill-name {
+  color: #fef9c3;
+}
+
+.skill-superweapon.is-ready .skill-cd.ready {
+  color: #fef08a;
+  font-weight: 800;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.85);
+}
+
+.skill-superweapon.is-firing {
+  border-color: #fef08a;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.46), rgba(250, 204, 21, 0.36));
+  box-shadow: 0 0 24px rgba(253, 224, 71, 0.72);
+}
+
+.skill-superweapon.is-firing .skill-cd.ready {
+  color: #ffffff;
+  font-weight: 800;
 }
 
 .build-hotbar {
@@ -3132,6 +3233,478 @@ button.skill-chip:active {
   font-size: 11px;
   color: #cbd5e1;
   line-height: 1.4;
+}
+
+/* ============================================================================
+   2b. V7 LIVE TACTICAL TELEMETRY DRAWER, CINEMA MODE & TOUCH CONTROLS
+   ============================================================================ */
+
+.hud-telemetry-drawer {
+  position: fixed;
+  right: 16px;
+  top: 268px;
+  width: 310px;
+  max-height: calc(100vh - 430px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 13, 24, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(56, 189, 248, 0.44);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), 0 0 24px rgba(56, 189, 248, 0.14);
+  overflow: hidden;
+  z-index: 18;
+  animation: slideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.telemetry-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  background: linear-gradient(90deg, rgba(14, 165, 233, 0.16), rgba(15, 23, 42, 0.72));
+}
+
+.telemetry-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.telemetry-kicker {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.telemetry-body {
+  padding: 10px 11px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.telemetry-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.telemetry-section-title {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-secondary);
+}
+
+.telemetry-dps-section {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+}
+
+.telemetry-dps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.telemetry-label {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: var(--cyan);
+}
+
+.telemetry-dps-total {
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.05;
+  color: #fff;
+  text-shadow: 0 0 16px rgba(56, 189, 248, 0.55);
+}
+
+.telemetry-dps-total span {
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.08em;
+}
+
+.telemetry-split-bar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.telemetry-split-bar.is-idle {
+  opacity: 0.45;
+}
+
+.telemetry-split-player {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+  transition: width 0.2s ease-out;
+}
+
+.telemetry-split-tower {
+  height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  transition: width 0.2s ease-out;
+}
+
+.telemetry-split-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+}
+
+.telemetry-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.telemetry-legend-item strong {
+  color: #f8fafc;
+  font-weight: 800;
+}
+
+.telemetry-legend-item em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.telemetry-legend-item .legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.telemetry-legend-item.is-player .legend-dot {
+  background: var(--cyan);
+  box-shadow: 0 0 6px var(--cyan-glow);
+}
+
+.telemetry-legend-item.is-tower .legend-dot {
+  background: var(--amber);
+  box-shadow: 0 0 6px var(--amber-glow);
+}
+
+.telemetry-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.telemetry-spec-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+
+.spec-label {
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.spec-val {
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.telemetry-towers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.telemetry-empty {
+  padding: 10px 8px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px dashed rgba(148, 163, 184, 0.24);
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.telemetry-tower-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.telemetry-tower-top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+}
+
+.telemetry-tower-rank {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--tower-accent, var(--cyan));
+  min-width: 18px;
+}
+
+.telemetry-tower-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.telemetry-tower-lv {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--tower-accent, var(--cyan)) 18%, rgba(15, 23, 42, 0.9));
+  border: 1px solid color-mix(in srgb, var(--tower-accent, var(--cyan)) 48%, transparent);
+  color: #e2e8f0;
+  font-size: 9px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.telemetry-tower-kills {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.telemetry-tower-dmg {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fde68a;
+  min-width: 40px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.telemetry-tower-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.9);
+  overflow: hidden;
+}
+
+.telemetry-tower-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tower-accent, var(--cyan)) 75%, #fff), var(--tower-accent, var(--cyan)));
+  transition: width 0.2s ease-out;
+}
+
+/* Photo / Cinema Mode Toggle (KeyH) */
+.screen-hud > .hud-top-left,
+.screen-hud > .hud-top-center,
+.screen-hud > .hud-top-right,
+.screen-hud > .hud-bottom-left,
+.screen-hud > .hud-bottom-center,
+.screen-hud > .hud-bottom-right,
+.screen-hud > .hud-telemetry-drawer,
+.screen-hud > .center-banner,
+.screen-hud > .floating-layer,
+.screen-hud > .touch-controls {
+  transition: opacity 0.26s ease;
+}
+
+.screen-hud.hud-cinema-hidden > .hud-top-left,
+.screen-hud.hud-cinema-hidden > .hud-top-center,
+.screen-hud.hud-cinema-hidden > .hud-top-right,
+.screen-hud.hud-cinema-hidden > .hud-bottom-left,
+.screen-hud.hud-cinema-hidden > .hud-bottom-center,
+.screen-hud.hud-cinema-hidden > .hud-bottom-right,
+.screen-hud.hud-cinema-hidden > .hud-telemetry-drawer,
+.screen-hud.hud-cinema-hidden > .center-banner,
+.screen-hud.hud-cinema-hidden > .floating-layer,
+.screen-hud.hud-cinema-hidden > .touch-controls {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.screen-hud.hud-cinema-hidden > .hud-top-left *,
+.screen-hud.hud-cinema-hidden > .hud-top-center *,
+.screen-hud.hud-cinema-hidden > .hud-top-right *,
+.screen-hud.hud-cinema-hidden > .hud-bottom-left *,
+.screen-hud.hud-cinema-hidden > .hud-bottom-center *,
+.screen-hud.hud-cinema-hidden > .hud-bottom-right *,
+.screen-hud.hud-cinema-hidden > .hud-telemetry-drawer *,
+.screen-hud.hud-cinema-hidden > .touch-controls * {
+  pointer-events: none !important;
+}
+
+.cinema-hint {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 26;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(8, 13, 24, 0.64);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: rgba(226, 232, 240, 0.88);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  transition: border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+}
+
+.cinema-hint:hover {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(14, 23, 40, 0.84);
+  color: #fff;
+}
+
+/* Responsive Touch / Mobile Virtual Controls (Strictly hidden on desktop mouse) */
+.touch-controls {
+  display: none;
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+@media (pointer: coarse) {
+  .touch-controls {
+    display: block;
+  }
+}
+
+.touch-stick-zone {
+  position: fixed;
+  left: 22px;
+  bottom: 24px;
+  width: 116px;
+  height: 116px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15, 23, 42, 0.42) 0%, rgba(10, 15, 24, 0.68) 100%);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(56, 189, 248, 0.44);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 18px rgba(56, 189, 248, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.touch-stick-zone.is-active {
+  border-color: #7dd3fc;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 20px rgba(56, 189, 248, 0.38);
+}
+
+.touch-stick-ring {
+  position: absolute;
+  inset: 14px;
+  border-radius: 50%;
+  border: 1px dashed rgba(148, 163, 184, 0.34);
+  pointer-events: none;
+}
+
+.touch-stick-knob {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(125, 211, 252, 0.92), rgba(14, 165, 233, 0.78));
+  border: 1.5px solid rgba(224, 242, 254, 0.85);
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.5);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.touch-action-pad {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  display: grid;
+  grid-template-columns: repeat(2, 54px);
+  gap: 10px;
+  touch-action: none;
+}
+
+.touch-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 15, 24, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  touch-action: none;
+  transition: transform 0.1s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.touch-btn:active {
+  transform: scale(0.92);
+}
+
+.touch-btn-dash {
+  border-color: rgba(56, 189, 248, 0.68);
+  color: #bae6fd;
+}
+
+.touch-btn-q {
+  border-color: rgba(245, 158, 11, 0.68);
+  color: #fde68a;
+}
+
+.touch-btn-e {
+  border-color: rgba(45, 212, 191, 0.68);
+  color: #99f6e4;
+}
+
+.touch-btn-r {
+  border-color: rgba(250, 204, 21, 0.62);
+  color: #fef08a;
+  background: linear-gradient(135deg, rgba(40, 24, 6, 0.85), rgba(15, 23, 42, 0.82));
+}
+
+.touch-btn-r.is-ready {
+  border-color: #fef08a;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.65);
+  animation: superweaponPulse 1.35s ease-in-out infinite;
 }
 
 /* ============================================================================
@@ -5407,6 +5980,20 @@ button.skill-chip:active {
   }
 }
 
+@keyframes superweaponPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 12px rgba(250, 204, 21, 0.42),
+      inset 0 0 10px rgba(250, 204, 21, 0.18);
+  }
+  50% {
+    box-shadow:
+      0 0 22px rgba(253, 224, 71, 0.82),
+      inset 0 0 16px rgba(253, 224, 71, 0.34);
+  }
+}
+
 /* ============================================================================
    RESPONSIVE TUNING FOR 1280x720 (ZERO OVERFLOW / ZERO OVERLAP)
    ============================================================================ */
@@ -5615,7 +6202,14 @@ button.skill-chip:active {
   .hud-top-right {
     top: 10px;
     right: 10px;
-    width: 392px;
+    width: 424px;
+  }
+
+  .hud-telemetry-btn {
+    height: 24px;
+    padding: 0 4px;
+    gap: 3px;
+    font-size: 10px;
   }
 
   .hud-armory-btn {
@@ -5649,7 +6243,12 @@ button.skill-chip:active {
   }
 
   .quick-actions {
-    gap: 4px;
+    gap: 3px;
+  }
+
+  .res-top-row .inline-icon {
+    width: 13px;
+    height: 13px;
   }
 
   .gear-drop-toast {
@@ -5697,7 +6296,7 @@ button.skill-chip:active {
   }
 
   .res-top-row {
-    gap: 5px;
+    gap: 4px;
   }
 
   .comms-toast {
@@ -5734,7 +6333,7 @@ button.skill-chip:active {
   }
 
   .bottom-action-row {
-    gap: 6px;
+    gap: 4px;
   }
 
   .weapon-bar {
@@ -5743,48 +6342,49 @@ button.skill-chip:active {
   }
 
   .weapon-chip {
-    padding: 3px 5px;
-    gap: 3px;
-    font-size: 10px;
+    padding: 3px 4px;
+    gap: 2px;
+    font-size: 9.5px;
   }
 
   .weapon-icon {
-    width: 12px;
-    height: 12px;
+    width: 11px;
+    height: 11px;
   }
 
   .weapon-chip kbd {
     height: 14px;
-    min-width: 14px;
-    padding: 0 3px;
-    font-size: 9px;
+    min-width: 13px;
+    padding: 0 2.5px;
+    font-size: 8.5px;
   }
 
   .skill-bar {
-    gap: 4px;
+    gap: 3px;
   }
 
   .skill-chip {
-    padding: 3px 5px;
-    gap: 3px;
+    padding: 3px 4px;
+    gap: 2.5px;
     font-size: 9.5px;
+    letter-spacing: -0.02em;
   }
 
   .skill-icon {
-    width: 13px;
-    height: 13px;
+    width: 12px;
+    height: 12px;
   }
 
   .skill-cd {
-    font-size: 9px;
-    min-width: 26px;
+    font-size: 8.5px;
+    min-width: 0;
   }
 
   .skill-chip kbd {
-    height: 15px;
-    min-width: 15px;
-    padding: 0 3px;
-    font-size: 9px;
+    height: 14px;
+    min-width: 13px;
+    padding: 0 2.5px;
+    font-size: 8.5px;
   }
 
   .build-hotbar {
@@ -5815,7 +6415,14 @@ button.skill-chip:active {
   .hud-bottom-right {
     right: 10px;
     bottom: 10px;
-    width: 262px;
+    width: 254px;
+  }
+
+  .hud-telemetry-drawer {
+    right: 10px;
+    top: 246px;
+    width: 296px;
+    max-height: calc(100vh - 410px);
   }
 
   .dyson-telemetry {

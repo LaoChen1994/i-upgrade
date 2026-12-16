@@ -47,6 +47,8 @@ export interface IGameController {
   triggerDashAction(): void;
   triggerOrbitalStrikeMode(): void;
   triggerOverclockPulse(): void;
+  triggerSuperweapon(): boolean;
+  setTouchMoveVector(dx: number, dz: number): void;
   adjustCameraZoom(delta: number): void;
 
   // Roguelike Draft

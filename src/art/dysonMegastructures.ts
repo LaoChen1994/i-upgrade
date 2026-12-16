@@ -777,6 +777,8 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
     metalness: 0.16,
   });
 
+  const isBastion = config.isDefenseBastion === true;
+
   // Octagonal concrete foundation slab (~5.2m wide)
   const baseSlab = new THREE.Mesh(
     new THREE.CylinderGeometry(2.35, 2.7, 0.56, 8),
@@ -792,163 +794,495 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
   collarDeck.position.y = 0.74;
   group.add(collarDeck);
 
-  // Central energy conduit column rising to y = 8.4m
-  const centralColumn = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.36, 0.54, 7.6, 8),
-    darkSteelMat
-  );
-  centralColumn.position.y = 4.6;
-  group.add(centralColumn);
-
-  // 3 heavy angled weathered steel support struts rising from outer footings to y = 7.6m
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const strutHolder = new THREE.Group();
-    strutHolder.rotation.y = a;
-
-    // Ground concrete footing block
-    const footing = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.62, 0.68, 6),
-      concreteMat
-    );
-    footing.position.set(0, 0.34, 2.45);
-    strutHolder.add(footing);
-
-    // Tall angled steel A-frame leg strut
-    const leg = new THREE.Mesh(
-      new THREE.BoxGeometry(0.42, 7.85, 0.46),
-      strutMat
-    );
-    leg.position.set(0, 4.18, 1.48);
-    leg.rotation.x = -0.23;
-    strutHolder.add(leg);
-
-    // Glowing vertical conduit trace mounted inside each leg
-    const trace = new THREE.Mesh(
-      new THREE.BoxGeometry(0.1, 6.6, 0.1),
-      accentGlowMat
-    );
-    trace.position.set(0, 4.25, 1.24);
-    trace.rotation.x = -0.23;
-    strutHolder.add(trace);
-
-    group.add(strutHolder);
-  }
-
-  // Two structural hexagonal bracing collar decks at y = 3.1m and y = 6.3m
-  for (const [cy, cr] of [
-    [3.1, 1.72],
-    [6.3, 1.18],
-  ] as const) {
-    const braceRing = new THREE.Mesh(
-      new THREE.TorusGeometry(cr, 0.14, 6, 6),
-      darkSteelMat
-    );
-    braceRing.rotation.x = Math.PI / 2;
-    braceRing.position.y = cy;
-    group.add(braceRing);
-
-    const glowTrim = new THREE.Mesh(
-      new THREE.TorusGeometry(cr * 0.88, 0.045, 6, 18),
-      accentGlowMat
-    );
-    glowTrim.rotation.x = Math.PI / 2;
-    glowTrim.position.y = cy;
-    group.add(glowTrim);
-  }
-
-  // Glowing Central Power Core at y = 4.75m (amber dormant -> cyan/emerald captured)
+  // Glowing Central Power Core (amber dormant -> cyan/emerald/accent captured)
   const coreMat = createEnergyCoreMaterial('#fef3c7', '#f59e0b');
   coreMat.uniforms.uIntensity.value = 1.65;
 
-  const powerCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.92, 1), coreMat);
-  powerCore.scale.set(0.88, 1.35, 0.88);
-  powerCore.position.y = 4.75;
+  const coreBaseY = isBastion ? 2.88 : 4.75;
+  const powerCore = new THREE.Mesh(
+    new THREE.OctahedronGeometry(isBastion ? 0.78 : 0.92, 1),
+    coreMat
+  );
+  powerCore.scale.set(0.88, isBastion ? 1.18 : 1.35, 0.88);
+  powerCore.position.y = coreBaseY;
   group.add(powerCore);
 
   const coreOrbitRing = new THREE.Mesh(
-    new THREE.TorusGeometry(1.26, 0.065, 8, 24),
+    new THREE.TorusGeometry(isBastion ? 1.1 : 1.26, 0.065, 8, 24),
     copperMat
   );
-  coreOrbitRing.position.y = 4.75;
+  coreOrbitRing.position.y = coreBaseY;
   group.add(coreOrbitRing);
 
-  // Rotating Dish / Ring Crown (y = 8.4m .. 10.2m)
-  const crownPivot = new THREE.Group();
-  crownPivot.position.y = 8.45;
-  group.add(crownPivot);
+  // Non-bastion crown references (null when isDefenseBastion === true)
+  let crownPivot: THREE.Group | null = null;
+  let crownGimbalA: THREE.Mesh | null = null;
+  let crownGimbalB: THREE.Mesh | null = null;
 
-  const crownHub = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.68, 0.82, 0.72, 8),
-    strutMat
-  );
-  crownPivot.add(crownHub);
+  // Defense Bastion Turret references & animation state
+  let turretYawPivot: THREE.Group | null = null;
+  let turretChassisPivot: THREE.Group | null = null;
+  let barrelRecoilGroup: THREE.Group | null = null;
+  let barrelGlowMat: THREE.MeshStandardMaterial | null = null;
+  let opticMat: THREE.MeshStandardMaterial | null = null;
+  let turretTargetYaw = 0;
+  let turretCurrentYaw = 0;
+  let hasAimTarget = false;
+  let recoilAmount = 0;
+  let muzzleFlashBoost = 0;
 
-  const crownGimbalA = new THREE.Mesh(
-    new THREE.TorusGeometry(1.48, 0.09, 8, 28),
-    copperMat
-  );
-  crownGimbalA.rotation.x = Math.PI / 2 + 0.25;
-  crownGimbalA.position.y = 0.55;
-  crownPivot.add(crownGimbalA);
-
-  const crownGimbalB = new THREE.Mesh(
-    new THREE.TorusGeometry(1.12, 0.06, 8, 24),
-    accentGlowMat
-  );
-  crownGimbalB.rotation.x = Math.PI / 2 - 0.3;
-  crownGimbalB.position.y = 0.85;
-  crownPivot.add(crownGimbalB);
-
-  // 3 angled parabolic transceiver dish fins fanning upward around the crown
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
-    const dishHolder = new THREE.Group();
-    dishHolder.rotation.y = a;
-
-    const dishArm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.2, 1.25),
+  if (isBastion) {
+    // ------------------------------------------------------------------------
+    // Fortified Citadel Bastion Spire Pedestal (y = 0.96m .. 5.0m)
+    // ------------------------------------------------------------------------
+    const citadelCorePillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.86, 3.85, 8),
       darkSteelMat
     );
-    dishArm.position.set(0, 0.25, 0.92);
-    dishArm.rotation.x = -0.35;
-    dishHolder.add(dishArm);
+    citadelCorePillar.position.y = 2.85;
+    group.add(citadelCorePillar);
 
-    const dishPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(1.18, 0.88, 0.14),
+    // 3 heavy sloped armored bastion buttress legs bracing the turret platform
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const buttressHolder = new THREE.Group();
+      buttressHolder.rotation.y = a;
+
+      const footing = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.52, 0.68, 0.74, 6),
+        concreteMat
+      );
+      footing.position.set(0, 0.37, 2.5);
+      buttressHolder.add(footing);
+
+      const pier = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 4.45, 0.62),
+        strutMat
+      );
+      pier.position.set(0, 2.68, 1.72);
+      pier.rotation.x = -0.25;
+      buttressHolder.add(pier);
+
+      const conduitTrace = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 3.6, 0.12),
+        accentGlowMat
+      );
+      conduitTrace.position.set(0, 2.74, 1.38);
+      conduitTrace.rotation.x = -0.25;
+      buttressHolder.add(conduitTrace);
+
+      group.add(buttressHolder);
+    }
+
+    // Mid bracing ring & heavy armored turret pedestal deck at y = 4.78m
+    const midBrace = new THREE.Mesh(
+      new THREE.TorusGeometry(1.68, 0.16, 6, 6),
+      darkSteelMat
+    );
+    midBrace.rotation.x = Math.PI / 2;
+    midBrace.position.y = 2.88;
+    group.add(midBrace);
+
+    const turretDeck = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.76, 1.98, 0.44, 8),
       strutMat
     );
-    dishPanel.position.set(0, 0.68, 1.52);
-    dishPanel.rotation.x = -0.58;
-    dishHolder.add(dishPanel);
+    turretDeck.position.y = 4.78;
+    group.add(turretDeck);
 
-    const dishNode = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.18, 0),
+    const deckGlowRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.64, 0.055, 6, 24),
       accentGlowMat
     );
-    dishNode.position.set(0, 0.92, 1.22);
-    dishHolder.add(dishNode);
+    deckGlowRing.rotation.x = Math.PI / 2;
+    deckGlowRing.position.y = 4.98;
+    group.add(deckGlowRing);
 
-    crownPivot.add(dishHolder);
+    // ------------------------------------------------------------------------
+    // Ancient Heavy Twin-Barrel Defense Turret Head (mounted atop y ≈ 5.42m)
+    // ------------------------------------------------------------------------
+    const turretArmorPBR = getSciFiArmorPBR('#2c3747', config.accentColor, true);
+    const turretArmorMat = new THREE.MeshStandardMaterial({
+      color: '#a3b1c2',
+      map: turretArmorPBR.map,
+      bumpMap: turretArmorPBR.bumpMap,
+      bumpScale: 0.045,
+      roughnessMap: turretArmorPBR.roughnessMap,
+      roughness: 0.36,
+      metalness: 0.82,
+    });
+
+    const turretCheekMat = new THREE.MeshStandardMaterial({
+      color: '#394659',
+      roughness: 0.4,
+      metalness: 0.78,
+    });
+
+    const gunmetalMat = new THREE.MeshStandardMaterial({
+      color: '#1f2836',
+      roughness: 0.3,
+      metalness: 0.88,
+    });
+
+    barrelGlowMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: capturedColor.clone(),
+      emissiveIntensity: 0.2,
+      roughness: 0.14,
+      metalness: 0.18,
+    });
+
+    opticMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: capturedColor.clone(),
+      emissiveIntensity: 0.18,
+      roughness: 0.1,
+      metalness: 0.12,
+    });
+
+    turretYawPivot = new THREE.Group();
+    turretYawPivot.name = 'BastionTurretYawPivot';
+    turretYawPivot.position.y = 5.42;
+    group.add(turretYawPivot);
+
+    // Heavy armored azimuth bearing collar & mechanical ring gear
+    const bearingCollar = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.36, 1.54, 0.46, 8),
+      gunmetalMat
+    );
+    bearingCollar.position.y = -0.22;
+    turretYawPivot.add(bearingCollar);
+
+    const azimuthRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.42, 0.1, 8, 24),
+      copperMat
+    );
+    azimuthRing.rotation.x = Math.PI / 2;
+    azimuthRing.position.y = -0.34;
+    turretYawPivot.add(azimuthRing);
+
+    turretChassisPivot = new THREE.Group();
+    turretChassisPivot.name = 'BastionTurretChassis';
+    turretYawPivot.add(turretChassisPivot);
+
+    // Main gunmetal-slate armored turret housing
+    const mainHousing = new THREE.Mesh(
+      new THREE.BoxGeometry(1.88, 1.06, 2.38),
+      turretArmorMat
+    );
+    mainHousing.position.set(0, 0.34, -0.05);
+    turretChassisPivot.add(mainHousing);
+
+    // Sloped dorsal glacis armor roof
+    const topGlacis = new THREE.Mesh(
+      new THREE.BoxGeometry(1.52, 0.32, 1.88),
+      turretCheekMat
+    );
+    topGlacis.position.set(0, 0.96, -0.1);
+    topGlacis.rotation.x = 0.08;
+    turretChassisPivot.add(topGlacis);
+
+    // Rear heavy counterweight capacitor bustle + copper cooling radiator fins
+    const rearBustle = new THREE.Mesh(
+      new THREE.BoxGeometry(1.58, 0.88, 0.94),
+      gunmetalMat
+    );
+    rearBustle.position.set(0, 0.42, -1.52);
+    turretChassisPivot.add(rearBustle);
+
+    for (let f = -1; f <= 1; f++) {
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 0.62, 0.34),
+        copperMat
+      );
+      fin.position.set(f * 0.44, 0.44, -2.02);
+      turretChassisPivot.add(fin);
+    }
+
+    // Angled reactive armor cheeks (left & right) with ERA blocks & glowing trim strips
+    for (const side of [-1, 1] as const) {
+      const cheekGroup = new THREE.Group();
+      cheekGroup.position.set(side * 1.12, 0.36, 0.15);
+      cheekGroup.rotation.y = side * 0.24;
+      cheekGroup.rotation.z = -side * 0.18;
+
+      const cheekPlate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, 0.92, 1.98),
+        turretCheekMat
+      );
+      cheekGroup.add(cheekPlate);
+
+      // Sloped upper reactive ERA block
+      const eraBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.42, 1.24),
+        turretArmorMat
+      );
+      eraBlock.position.set(side * 0.18, 0.08, 0.12);
+      cheekGroup.add(eraBlock);
+
+      // Glowing energy accent strip along cheek edge
+      const cheekStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.1, 1.56),
+        barrelGlowMat
+      );
+      cheekStrip.position.set(side * 0.2, -0.26, 0.08);
+      cheekGroup.add(cheekStrip);
+
+      turretChassisPivot.add(cheekGroup);
+    }
+
+    // Front armored brow cowling & central glowing sensor optic core
+    const opticCowling = new THREE.Mesh(
+      new THREE.BoxGeometry(0.76, 0.52, 0.54),
+      gunmetalMat
+    );
+    opticCowling.position.set(0, 0.62, 1.16);
+    turretChassisPivot.add(opticCowling);
+
+    const opticShroud = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.29, 0.26, 12),
+      turretCheekMat
+    );
+    opticShroud.rotation.x = Math.PI / 2;
+    opticShroud.position.set(0, 0.62, 1.4);
+    turretChassisPivot.add(opticShroud);
+
+    const opticCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.19, 14, 12),
+      opticMat
+    );
+    opticCore.position.set(0, 0.62, 1.48);
+    turretChassisPivot.add(opticCore);
+
+    // Dorsal power uplink spire finial atop the turret crown
+    const dorsalMast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.22, 0.95, 6),
+      gunmetalMat
+    );
+    dorsalMast.position.set(0, 1.48, -0.45);
+    turretChassisPivot.add(dorsalMast);
+
+    const dorsalEmitterOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 12, 10),
+      accentGlowMat
+    );
+    dorsalEmitterOrb.position.set(0, 1.98, -0.45);
+    turretChassisPivot.add(dorsalEmitterOrb);
+
+    // Twin Extended Glowing Rail / Plasma Barrels (recoil group along -Z on fire)
+    barrelRecoilGroup = new THREE.Group();
+    barrelRecoilGroup.name = 'BastionTwinBarrels';
+    turretChassisPivot.add(barrelRecoilGroup);
+
+    for (const side of [-1, 1] as const) {
+      const barrelHolder = new THREE.Group();
+      barrelHolder.position.set(side * 0.56, 0.24, 0);
+
+      // Heavy breech block housing
+      const breech = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.48, 1.24),
+        gunmetalMat
+      );
+      breech.position.z = 1.26;
+      barrelHolder.add(breech);
+
+      // Twin armored rail shrouds (upper & lower) framing the glowing plasma core
+      const upperRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.12, 2.92),
+        turretArmorMat
+      );
+      upperRail.position.set(0, 0.16, 2.72);
+      barrelHolder.add(upperRail);
+
+      const lowerRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.12, 2.92),
+        turretArmorMat
+      );
+      lowerRail.position.set(0, -0.16, 2.72);
+      barrelHolder.add(lowerRail);
+
+      // Central extended glowing rail/plasma accelerator core
+      const plasmaChannel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.13, 3.04, 10),
+        barrelGlowMat
+      );
+      plasmaChannel.rotation.x = Math.PI / 2;
+      plasmaChannel.position.z = 2.74;
+      barrelHolder.add(plasmaChannel);
+
+      // 3 copper electromagnetic accelerator coils along the barrel
+      for (const cz of [1.98, 2.78, 3.56]) {
+        const coil = new THREE.Mesh(
+          new THREE.TorusGeometry(0.21, 0.045, 6, 12),
+          copperMat
+        );
+        coil.position.z = cz;
+        barrelHolder.add(coil);
+      }
+
+      // Flared armored muzzle brake + glowing muzzle ring
+      const muzzleBrake = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.4, 0.44),
+        gunmetalMat
+      );
+      muzzleBrake.position.z = 4.18;
+      barrelHolder.add(muzzleBrake);
+
+      const muzzleRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.15, 0.036, 6, 12),
+        barrelGlowMat
+      );
+      muzzleRing.position.z = 4.41;
+      barrelHolder.add(muzzleRing);
+
+      barrelRecoilGroup.add(barrelHolder);
+    }
+  } else {
+    // ------------------------------------------------------------------------
+    // Standard 10m Ancient Wasteland Energy Relay Spire
+    // ------------------------------------------------------------------------
+    // Central energy conduit column rising to y = 8.4m
+    const centralColumn = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.36, 0.54, 7.6, 8),
+      darkSteelMat
+    );
+    centralColumn.position.y = 4.6;
+    group.add(centralColumn);
+
+    // 3 heavy angled weathered steel support struts rising from outer footings to y = 7.6m
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const strutHolder = new THREE.Group();
+      strutHolder.rotation.y = a;
+
+      // Ground concrete footing block
+      const footing = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.62, 0.68, 6),
+        concreteMat
+      );
+      footing.position.set(0, 0.34, 2.45);
+      strutHolder.add(footing);
+
+      // Tall angled steel A-frame leg strut
+      const leg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 7.85, 0.46),
+        strutMat
+      );
+      leg.position.set(0, 4.18, 1.48);
+      leg.rotation.x = -0.23;
+      strutHolder.add(leg);
+
+      // Glowing vertical conduit trace mounted inside each leg
+      const trace = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 6.6, 0.1),
+        accentGlowMat
+      );
+      trace.position.set(0, 4.25, 1.24);
+      trace.rotation.x = -0.23;
+      strutHolder.add(trace);
+
+      group.add(strutHolder);
+    }
+
+    // Two structural hexagonal bracing collar decks at y = 3.1m and y = 6.3m
+    for (const [cy, cr] of [
+      [3.1, 1.72],
+      [6.3, 1.18],
+    ] as const) {
+      const braceRing = new THREE.Mesh(
+        new THREE.TorusGeometry(cr, 0.14, 6, 6),
+        darkSteelMat
+      );
+      braceRing.rotation.x = Math.PI / 2;
+      braceRing.position.y = cy;
+      group.add(braceRing);
+
+      const glowTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(cr * 0.88, 0.045, 6, 18),
+        accentGlowMat
+      );
+      glowTrim.rotation.x = Math.PI / 2;
+      glowTrim.position.y = cy;
+      group.add(glowTrim);
+    }
+
+    // Rotating Dish / Ring Crown (y = 8.4m .. 10.2m)
+    crownPivot = new THREE.Group();
+    crownPivot.position.y = 8.45;
+    group.add(crownPivot);
+
+    const crownHub = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.68, 0.82, 0.72, 8),
+      strutMat
+    );
+    crownPivot.add(crownHub);
+
+    crownGimbalA = new THREE.Mesh(
+      new THREE.TorusGeometry(1.48, 0.09, 8, 28),
+      copperMat
+    );
+    crownGimbalA.rotation.x = Math.PI / 2 + 0.25;
+    crownGimbalA.position.y = 0.55;
+    crownPivot.add(crownGimbalA);
+
+    crownGimbalB = new THREE.Mesh(
+      new THREE.TorusGeometry(1.12, 0.06, 8, 24),
+      accentGlowMat
+    );
+    crownGimbalB.rotation.x = Math.PI / 2 - 0.3;
+    crownGimbalB.position.y = 0.85;
+    crownPivot.add(crownGimbalB);
+
+    // 3 angled parabolic transceiver dish fins fanning upward around the crown
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+      const dishHolder = new THREE.Group();
+      dishHolder.rotation.y = a;
+
+      const dishArm = new THREE.Mesh(
+        new THREE.BoxGeometry(0.18, 0.2, 1.25),
+        darkSteelMat
+      );
+      dishArm.position.set(0, 0.25, 0.92);
+      dishArm.rotation.x = -0.35;
+      dishHolder.add(dishArm);
+
+      const dishPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(1.18, 0.88, 0.14),
+        strutMat
+      );
+      dishPanel.position.set(0, 0.68, 1.52);
+      dishPanel.rotation.x = -0.58;
+      dishHolder.add(dishPanel);
+
+      const dishNode = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.18, 0),
+        accentGlowMat
+      );
+      dishNode.position.set(0, 0.92, 1.22);
+      dishHolder.add(dishNode);
+
+      crownPivot.add(dishHolder);
+    }
+
+    // Top spire antenna & emitter orb
+    const spireTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.24, 1.45, 6),
+      darkSteelMat
+    );
+    spireTip.position.y = 1.05;
+    crownPivot.add(spireTip);
+
+    const emitterOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 12, 10),
+      accentGlowMat
+    );
+    emitterOrb.position.y = 1.75;
+    crownPivot.add(emitterOrb);
   }
 
-  // Top spire antenna & exact world beam anchor (y = 10.2m)
-  const spireTip = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 1.45, 6),
-    darkSteelMat
-  );
-  spireTip.position.y = 1.05;
-  crownPivot.add(spireTip);
-
-  const emitterOrb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.28, 12, 10),
-    accentGlowMat
-  );
-  emitterOrb.position.y = 1.75;
-  crownPivot.add(emitterOrb);
-
   const beamAnchor = new THREE.Object3D();
-  beamAnchor.position.set(0, 10.2, 0);
+  beamAnchor.position.set(0, isBastion ? 7.4 : 10.2, 0);
   group.add(beamAnchor);
 
   // Enable shadows on opaque structural parts before adding additive beams & ground rings
@@ -960,7 +1294,7 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
     new THREE.CylinderGeometry(0.75, 0.42, 38.0, 18, 1, true),
     beamMat
   );
-  beamMesh.position.y = 10.0 + 19.0;
+  beamMesh.position.y = (isBastion ? 7.2 : 10.0) + 19.0;
   beamMesh.castShadow = false;
   beamMesh.receiveShadow = false;
   beamMesh.frustumCulled = false;
@@ -1049,7 +1383,7 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
     const prog = Math.max(0, Math.min(1, captureProgress));
     const activeFactor = captured ? 1 : prog;
 
-    // Color shifts smoothly from dormant amber -> vibrant cyan/emerald when captured
+    // Color shifts smoothly from dormant amber -> vibrant cyan/emerald/accent when captured
     workingColor.copy(dormantColor).lerp(captured ? capturedColor : emeraldTint, activeFactor);
     accentGlowMat.emissive.copy(workingColor);
     accentGlowMat.emissiveIntensity =
@@ -1064,15 +1398,53 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
     coreMat.uniforms.uIntensity.value = captured ? 2.15 : 1.4 + prog * 0.65;
 
     powerCore.rotation.y += dt * (captured ? 1.65 : 0.45 + prog * 0.9);
-    powerCore.position.y = 4.75 + Math.sin(time * 2.4) * 0.12;
+    powerCore.position.y = coreBaseY + Math.sin(time * 2.4) * 0.1;
     coreOrbitRing.rotation.x = time * (captured ? 1.5 : 0.5);
     coreOrbitRing.rotation.y = time * (captured ? 1.1 : 0.35);
 
-    // Crown rotates briskly once energized
-    const crownSpeed = captured ? 1.05 : 0.18 + prog * 0.65;
-    crownPivot.rotation.y += dt * crownSpeed;
-    crownGimbalA.rotation.z = time * (captured ? 0.9 : 0.25);
-    crownGimbalB.rotation.z = -time * (captured ? 1.2 : 0.3);
+    if (crownPivot && crownGimbalA && crownGimbalB) {
+      // Crown rotates briskly once energized
+      const crownSpeed = captured ? 1.05 : 0.18 + prog * 0.65;
+      crownPivot.rotation.y += dt * crownSpeed;
+      crownGimbalA.rotation.z = time * (captured ? 0.9 : 0.25);
+      crownGimbalB.rotation.z = -time * (captured ? 1.2 : 0.3);
+    }
+
+    // Ancient Defense Bastion turret yaw tracking, barrel recoil recovery & energization
+    if (turretYawPivot && turretChassisPivot && barrelRecoilGroup && barrelGlowMat && opticMat) {
+      const safeDt = Math.min(0.1, Math.max(0, dt));
+      if (captured) {
+        const desiredYaw = hasAimTarget ? turretTargetYaw : Math.sin(time * 0.42) * 0.72;
+        const deltaYaw =
+          ((desiredYaw - turretCurrentYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        turretCurrentYaw += deltaYaw * (1 - Math.exp(-9.5 * safeDt));
+      }
+      turretYawPivot.rotation.y = turretCurrentYaw;
+
+      // Smooth exponential recoil recovery & chassis kickback damping
+      recoilAmount *= Math.exp(-7.8 * safeDt);
+      if (recoilAmount < 0.002) recoilAmount = 0;
+      muzzleFlashBoost *= Math.exp(-9.5 * safeDt);
+      if (muzzleFlashBoost < 0.002) muzzleFlashBoost = 0;
+
+      barrelRecoilGroup.position.z = -recoilAmount * 0.62;
+      turretChassisPivot.rotation.x = -recoilAmount * 0.055;
+
+      // Keep barrel & optic emissive dim while uncaptured, brightly energized when captured
+      if (captured) {
+        barrelGlowMat.emissive.copy(capturedColor);
+        barrelGlowMat.emissiveIntensity =
+          1.72 + Math.sin(time * 4.5) * 0.18 + muzzleFlashBoost * 0.68;
+        opticMat.emissive.copy(capturedColor);
+        opticMat.emissiveIntensity =
+          1.62 + Math.sin(time * 3.8) * 0.16 + muzzleFlashBoost * 0.42;
+      } else {
+        barrelGlowMat.emissive.copy(dormantColor).lerp(capturedColor, prog);
+        barrelGlowMat.emissiveIntensity = 0.16 + prog * 0.42;
+        opticMat.emissive.copy(dormantColor).lerp(capturedColor, prog);
+        opticMat.emissiveIntensity = 0.14 + prog * 0.4;
+      }
+    }
 
     // Ground reticle & progress sweep
     outerReticle.rotation.z = time * (captured ? 0.45 : 0.18);
@@ -1098,6 +1470,20 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
     group.updateMatrixWorld(true);
     return beamAnchor.getWorldPosition(new THREE.Vector3());
   };
+
+  if (isBastion) {
+    const aimTurret = (yaw: number): void => {
+      turretTargetYaw = yaw;
+      hasAimTarget = true;
+    };
+
+    const triggerFireRecoil = (): void => {
+      recoilAmount = 1.0;
+      muzzleFlashBoost = 1.0;
+    };
+
+    return { group, update, getBeamAnchor, aimTurret, triggerFireRecoil };
+  }
 
   return { group, update, getBeamAnchor };
 }

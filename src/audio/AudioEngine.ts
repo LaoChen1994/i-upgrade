@@ -1451,6 +1451,139 @@ export class AudioEngine {
   }
 
   // --------------------------------------------------------------------------
+  // V7.0 Audio V4 — Orbital Ark Superweapon & Ancient Defense Bastion Cannon
+  // --------------------------------------------------------------------------
+
+  public playSuperlaserFire(): void {
+    const ctx = this.canPlay('superlaser_fire', 420);
+    if (!ctx) return;
+
+    // 1. Sub-bass seismic drop (90Hz -> 28Hz) + deep tectonic sawtooth rumble
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 90,
+      endFreq: 28,
+      duration: 2.1,
+      volume: 0.45,
+      attack: 0.025,
+    });
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 112,
+      endFreq: 34,
+      duration: 1.8,
+      volume: 0.2,
+      delay: 0.03,
+      attack: 0.04,
+      filterType: 'lowpass',
+      filterFreq: 240,
+    });
+
+    // 2. Roaring filtered plasma beam sweep (staggered <=0.95s noise slices to stay safely inside 2s noiseBuffer)
+    this.playNoise(ctx, {
+      duration: 0.42,
+      volume: 0.28,
+      filterType: 'bandpass',
+      startFreq: 3800,
+      endFreq: 920,
+      q: 1.4,
+    });
+    this.playNoise(ctx, {
+      duration: 0.92,
+      volume: 0.29,
+      delay: 0.06,
+      filterType: 'bandpass',
+      startFreq: 1950,
+      endFreq: 560,
+      q: 1.25,
+    });
+    this.playNoise(ctx, {
+      duration: 0.94,
+      volume: 0.24,
+      delay: 0.72,
+      filterType: 'lowpass',
+      startFreq: 1200,
+      endFreq: 160,
+      q: 1.0,
+    });
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 360,
+      endFreq: 128,
+      duration: 1.95,
+      volume: 0.17,
+      delay: 0.05,
+      attack: 0.045,
+      filterType: 'bandpass',
+      filterFreq: 960,
+    });
+
+    // 3. Golden crystalline harmonic overtone chord (D5 - A5 - D6 - F#6 celestial ark resonance)
+    const chord = [587.33, 880.0, 1174.66, 1479.98];
+    chord.forEach((freq, idx) => {
+      this.playTone(ctx, {
+        type: idx % 2 === 0 ? 'sine' : 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.012,
+        duration: 1.55 - idx * 0.1,
+        volume: 0.105 - idx * 0.012,
+        delay: 0.04 + idx * 0.055,
+        attack: 0.055,
+        filterType: 'lowpass',
+        filterFreq: 3200,
+      });
+    });
+  }
+
+  public playBastionFire(): void {
+    const ctx = this.canPlay('bastion_fire', 110);
+    if (!ctx) return;
+
+    const j = 0.95 + Math.random() * 0.1;
+
+    // 1. Deep ancient artillery bass thump + warm low-mid plasma punch
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 185 * j,
+      endFreq: 34,
+      duration: 0.32,
+      volume: 0.34,
+      attack: 0.002,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 285 * j,
+      endFreq: 68,
+      duration: 0.22,
+      volume: 0.22,
+      attack: 0.003,
+      filterType: 'lowpass',
+      filterFreq: 920,
+    });
+
+    // 2. Crisp high-energy rail/plasma discharge crack & harmonic rail whip
+    this.playNoise(ctx, {
+      duration: 0.18,
+      volume: 0.25,
+      filterType: 'bandpass',
+      startFreq: 4200 * j,
+      endFreq: 620,
+      q: 1.2,
+    });
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 1480 * j,
+      endFreq: 240,
+      duration: 0.16,
+      volume: 0.15,
+      delay: 0.012,
+      attack: 0.002,
+      filterType: 'bandpass',
+      filterFreq: 2200,
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Clean Shutdown / Disposal
   // --------------------------------------------------------------------------
 

@@ -19,6 +19,7 @@ import {
   RARITY_LABELS,
   SYNERGY_BONUSES,
   SYNERGY_LIST,
+  TOWERS,
   UPGRADES,
   clampGearRank,
   getGearRankMultiplier,
@@ -332,11 +333,12 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         <div class="ctrl-item"><kbd>Space</kbd><span>相位冲刺（短暂无敌并穿越敌群）</span></div>
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
+        <div class="ctrl-item"><kbd>R</kbd><span>天基裁决超级武器（蓄能 100% 后释放，选中炮塔时为维修）</span></div>
         <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
         <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
         <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
-        <div class="ctrl-item"><kbd>I</kbd><span>随时开启机甲装备库，即刻换装已掉落的高阶战利品</span></div>
+        <div class="ctrl-item"><kbd>I / T / H</kbd><span>机甲装备库 (I) · 实时战术战报 (T) · 电影纯净视野 (H)</span></div>
         <div class="ctrl-item"><kbd>Tab</kbd><span>切换自动索敌射击辅助</span></div>
         <div class="ctrl-item"><kbd>滚轮 / ±</kbd><span>缩放俯视角战术视野距离</span></div>
       </div>
@@ -1136,5 +1138,137 @@ export function renderArmoryModalContent(
         <div class="armory-gear-grid">${gearCardsHtml}</div>
       </section>
     </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 8. Live Tactical Telemetry / DPS Analytics Drawer Body (V7)
+// ----------------------------------------------------------------------------
+
+export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
+  const tel = snapshot.telemetry ?? {
+    playerDps: 0,
+    towerDps: 0,
+    totalDps: 0,
+    topTowers: [],
+    playerAttack: 0,
+    playerFireRate: 0,
+    playerCritChance: 0,
+    playerMoveSpeed: 0,
+    elitesKilled: 0,
+  };
+
+  const totalDps = Math.max(0, tel.totalDps);
+  const playerDps = Math.max(0, tel.playerDps);
+  const towerDps = Math.max(0, tel.towerDps);
+  const sumDps = playerDps + towerDps;
+  const playerPct = sumDps > 0.01 ? Math.round((playerDps / sumDps) * 100) : 50;
+  const towerPct = sumDps > 0.01 ? 100 - playerPct : 50;
+  const hasDps = sumDps > 0.01;
+
+  const critPct =
+    tel.playerCritChance <= 1
+      ? Math.round(tel.playerCritChance * 100)
+      : Math.round(tel.playerCritChance);
+  const bastions = Math.max(0, Math.min(2, Math.round(snapshot.capturedBastionCount ?? 0)));
+
+  const topTowers = (tel.topTowers ?? []).slice(0, 5);
+  const maxTowerDmg = Math.max(1, ...topTowers.map((t) => t.totalDamage));
+
+  const leaderboardHtml =
+    topTowers.length === 0
+      ? `<div class="telemetry-empty">尚未部署炮塔</div>`
+      : topTowers
+          .map((t, idx) => {
+            const cfg = TOWERS[t.towerId];
+            const name = cfg?.name ?? t.towerId;
+            const accent = cfg?.accentColor ?? '#38bdf8';
+            const barPct = Math.max(4, Math.min(100, Math.round((t.totalDamage / maxTowerDmg) * 100)));
+            return `
+              <div class="telemetry-tower-row" style="--tower-accent: ${accent}">
+                <div class="telemetry-tower-top">
+                  <span class="telemetry-tower-rank mono">#${idx + 1}</span>
+                  <span class="telemetry-tower-name">${escapeHtml(name)}</span>
+                  <span class="telemetry-tower-lv mono">Lv.${t.level}</span>
+                  <span class="telemetry-tower-kills mono">${formatNum(t.kills)}杀</span>
+                  <span class="telemetry-tower-dmg mono">${formatNum(t.totalDamage)}</span>
+                </div>
+                <div class="telemetry-tower-track">
+                  <div class="telemetry-tower-fill" style="width: ${barPct}%"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+  return `
+    <!-- Real-Time DPS Section -->
+    <section class="telemetry-section telemetry-dps-section">
+      <div class="telemetry-dps-head">
+        <span class="telemetry-label mono">TOTAL DPS // 实时秒伤</span>
+        <div class="telemetry-dps-total mono" data-testid="telemetry-total-dps">
+          ${formatNum(Math.round(totalDps))}<span>DPS</span>
+        </div>
+      </div>
+
+      <div class="telemetry-split-bar ${hasDps ? '' : 'is-idle'}" aria-label="机甲与防线炮塔输出占比">
+        <div class="telemetry-split-player" style="width: ${hasDps ? playerPct : 50}%"></div>
+        <div class="telemetry-split-tower" style="width: ${hasDps ? towerPct : 50}%"></div>
+      </div>
+
+      <div class="telemetry-split-legend">
+        <span class="telemetry-legend-item is-player">
+          <i class="legend-dot"></i>
+          <span>机甲输出</span>
+          <strong class="mono">${formatNum(Math.round(playerDps))}</strong>
+          <em class="mono">(${hasDps ? playerPct : 0}%)</em>
+        </span>
+        <span class="telemetry-legend-item is-tower">
+          <i class="legend-dot"></i>
+          <span>防线炮塔</span>
+          <strong class="mono">${formatNum(Math.round(towerDps))}</strong>
+          <em class="mono">(${hasDps ? towerPct : 0}%)</em>
+        </span>
+      </div>
+    </section>
+
+    <!-- Live Mech Specs 2x3 Grid -->
+    <section class="telemetry-section">
+      <div class="telemetry-section-title mono">MECH SPECS // 机甲实时面板</div>
+      <div class="telemetry-specs-grid">
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">攻击力</span>
+          <span class="spec-val mono text-amber">${formatNum(Math.round(tel.playerAttack))}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">射速</span>
+          <span class="spec-val mono text-cyan">${tel.playerFireRate.toFixed(1)}/s</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">暴击率</span>
+          <span class="spec-val mono text-violet">${critPct}%</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">移速</span>
+          <span class="spec-val mono text-emerald">${tel.playerMoveSpeed.toFixed(1)}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">精英猎杀</span>
+          <span class="spec-val mono text-crimson">${formatNum(tel.elitesKilled)}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">废土炮堡</span>
+          <span class="spec-val mono text-amber">${bastions}/2</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Top Performing Towers Leaderboard -->
+    <section class="telemetry-section">
+      <div class="telemetry-section-title mono">TOP TURRETS // 炮塔伤害排行</div>
+      <div class="telemetry-towers-list">
+        ${leaderboardHtml}
+      </div>
+    </section>
   `;
 }

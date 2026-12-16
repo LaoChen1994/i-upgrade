@@ -1234,8 +1234,8 @@ async function main() {
       const medalCount = await page.locator('.medal-card').count();
       const unlockedMedalCount = await page.locator('.medal-card.unlocked').count();
       assert(
-        medalCount === 15 && unlockedMedalCount >= 1,
-        'Codex Medals tab renders all 15 achievements with unlocked medal highlighted',
+        medalCount === 18 && unlockedMedalCount >= 1,
+        'Codex Medals tab renders all 18 achievements with unlocked medal highlighted',
         `total=${medalCount}, unlocked=${unlockedMedalCount}`
       );
       await saveShot(page, '13-v3-codex-medals.png');
@@ -1715,6 +1715,109 @@ async function main() {
         'Defeating Void Sovereign unlocks permanent Medal "ach_sovereign_bane"',
         `medals=${afterSovKill.profile.unlockedAchievementIds.join(',')}`
       );
+    }
+
+    // ========================================================================
+    // TEST 14: V7 ORBITAL ARK SUPERWEAPON (R), DEFENSE BASTIONS, ELITES, TELEMETRY (T) & CINEMA (H)
+    // ========================================================================
+    console.log('\n--- Test 14: V7 Orbital Ark Superweapon, Defense Bastions, Elites, Live Telemetry & Cinema Mode ---');
+    {
+      // 1. Place a couple of towers + Spawn Elites + Charge & Fire Ark Superlaser (R)!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1200, 400);
+        window.__GAME_DEBUG__.placeTowerAt('railgun_spire', -8, -8);
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', 8, -8);
+        window.__GAME_DEBUG__.spawnElite?.('overcharged');
+        window.__GAME_DEBUG__.spawnElite?.('frost_carapace');
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.chargeSuperweapon?.();
+        window.__GAME_DEBUG__.movePlayerTo(0, -14);
+      });
+      await waitForFrames(page, 5);
+
+      const preSuperSnap = await getSnap(page);
+      assert(
+        preSuperSnap.superweaponReady === true && preSuperSnap.superweaponCharge >= 100,
+        'Orbital Ark Superweapon capacitor charges to 100% READY',
+        `charge=${preSuperSnap.superweaponCharge}%`
+      );
+
+      // Fire Ark Superlaser via HUD button [data-testid="btn-superweapon"]
+      await page.locator('[data-testid="btn-superweapon"]').click();
+      await waitForFrames(page, 6);
+      const postSuperSnap = await getSnap(page);
+      assert(
+        postSuperSnap.superweaponActive === true &&
+          postSuperSnap.profile.unlockedAchievementIds.includes('ach_ark_superlaser'),
+        'Firing Orbital Ark Superlaser activates 44m sky-beam strike & unlocks Medal "ach_ark_superlaser"',
+        `active=${postSuperSnap.superweaponActive}, charge=${postSuperSnap.superweaponCharge}%`
+      );
+      await saveShot(page, '27-v7-ark-superlaser-strike.png');
+
+      // 2. Capture Ancient Defense Bastion (Ashen Bastion) & verify autonomous turret online + Medal!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.captureRelay('relay_ashen_bastion');
+        window.__GAME_DEBUG__.movePlayerTo(-31, -43);
+      });
+      await waitForFrames(page, 6);
+      const bastionSnap = await getSnap(page);
+      assert(
+        bastionSnap.capturedBastionCount >= 1 &&
+          bastionSnap.profile.unlockedAchievementIds.includes('ach_bastion_commander'),
+        'Capturing Ancient Defense Bastion brings autonomous cannon online & unlocks Medal "ach_bastion_commander"',
+        `bastions=${bastionSnap.capturedBastionCount}, mw=${bastionSnap.powerProducedMw}`
+      );
+      await saveShot(page, '28-v7-defense-bastion-online.png');
+
+      // 3. Kill 5 Elites -> verify Elite Hunter Medal & Live Telemetry DPS Drawer (KeyT)!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(0, -10);
+        for (let i = 0; i < 5; i++) {
+          window.__GAME_DEBUG__.spawnElite?.();
+        }
+      });
+      await waitForFrames(page, 4);
+      await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
+      await waitForFrames(page, 4);
+
+      const eliteSnap = await getSnap(page);
+      assert(
+        eliteSnap.telemetry.elitesKilled >= 5 &&
+          eliteSnap.profile.unlockedAchievementIds.includes('ach_elite_hunter'),
+        'Slaying 5 Elite Mutated Enemies tracks telemetry & unlocks Medal "ach_elite_hunter"',
+        `elitesKilled=${eliteSnap.telemetry.elitesKilled}`
+      );
+
+      // Open Live Tactical Telemetry / DPS Drawer via HUD button [data-testid="btn-hud-telemetry"]
+      await page.locator('[data-testid="btn-hud-telemetry"]').click();
+      await page.waitForSelector('[data-testid="hud-telemetry-drawer"]', { state: 'visible' });
+      await waitForFrames(page, 4);
+      const telemetryText = await page.locator('[data-testid="hud-telemetry-drawer"]').innerText();
+      assert(
+        telemetryText.includes('DPS') && telemetryText.includes('电磁轨道炮'),
+        'Live Tactical Telemetry Drawer renders real-time DPS breakdown & Top Performing Towers',
+        `len=${telemetryText.length}`
+      );
+      await saveShot(page, '29-v7-telemetry-dps-drawer.png');
+
+      // Close Telemetry via KeyT
+      await page.keyboard.press('KeyT');
+      await waitForFrames(page, 3);
+
+      // 4. Test Photo / Cinema HUD Hide Toggle (KeyH)
+      await page.keyboard.press('KeyH');
+      await waitForFrames(page, 4);
+      const cinemaVisible = await page.locator('[data-testid="cinema-hint"]').isVisible();
+      assert(
+        cinemaVisible === true,
+        'Pressing KeyH toggles clean Cinema / Photo Mode with restore pill',
+        `cinemaHintVisible=${cinemaVisible}`
+      );
+      await saveShot(page, '30-v7-cinema-mode-clean.png');
+
+      // Restore HUD via KeyH
+      await page.keyboard.press('KeyH');
+      await waitForFrames(page, 3);
     }
 
     // ========================================================================

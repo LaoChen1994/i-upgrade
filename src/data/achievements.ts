@@ -18,7 +18,10 @@ export type AchievementId =
   | 'ach_endless_sentinel'
   | 'ach_solaris_ascendant'
   | 'ach_apex_forger'
-  | 'ach_sovereign_bane';
+  | 'ach_sovereign_bane'
+  | 'ach_ark_superlaser'
+  | 'ach_bastion_commander'
+  | 'ach_elite_hunter';
 
 export interface AchievementConfig {
   id: AchievementId;
@@ -181,6 +184,36 @@ export const ACHIEVEMENTS: Record<AchievementId, AchievementConfig> = {
     rewardChronoShards: 180,
     iconGlyph: '♛',
     accentColor: '#f59e0b',
+  },
+  ach_ark_superlaser: {
+    id: 'ach_ark_superlaser',
+    name: '天基裁决',
+    callsign: 'ARK SUPERLASER',
+    category: 'combat',
+    description: '充满轨道方舟超级电容并首次释放终极超武「天基恒星裂解炮 (R)」。',
+    rewardChronoShards: 75,
+    iconGlyph: '✵',
+    accentColor: '#fde047',
+  },
+  ach_bastion_commander: {
+    id: 'ach_bastion_commander',
+    name: '前哨统帅',
+    callsign: 'BASTION LORD',
+    category: 'exploration',
+    description: '深入荒废外围扇区并成功重启任意一座战前防卫炮堡并网作战。',
+    rewardChronoShards: 60,
+    iconGlyph: '♜',
+    accentColor: '#fb923c',
+  },
+  ach_elite_hunter: {
+    id: 'ach_elite_hunter',
+    name: '精英猎手',
+    callsign: 'ELITE HUNTER',
+    category: 'combat',
+    description: '单局累计猎杀 5 名带有变异词缀的精英异星单位。',
+    rewardChronoShards: 55,
+    iconGlyph: '❖',
+    accentColor: '#e879f9',
   },
 };
 

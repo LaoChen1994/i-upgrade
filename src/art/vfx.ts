@@ -1091,6 +1091,301 @@ export class VFXSystem {
   }
 
   // --------------------------------------------------------------------------
+  // 7B. V7.0 Sky-to-Ground Orbital Ark Superlaser Strike (44m Column + Halo Rings)
+  // --------------------------------------------------------------------------
+  public spawnSuperlaserStrike(
+    pos: THREE.Vector3,
+    radius: number,
+    duration = 2.6
+  ): void {
+    const safeDuration = Math.max(0.4, duration);
+    const clampedR = Math.max(2.0, radius);
+    const beamHeight = 44;
+
+    const group = new THREE.Group();
+    group.name = 'OrbitalArkSuperlaserStrike';
+    group.position.set(pos.x, 0.04, pos.z);
+
+    // 1. Inner white-gold plasma core cylinder (radius * 0.24, height 44m, HDR #fef08a ~1.45)
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor('#fef08a', 1.45),
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const coreBeam = new THREE.Mesh(this.beamCylinderGeo, coreMat);
+    coreBeam.position.y = beamHeight * 0.5;
+    coreBeam.renderOrder = 7;
+    group.add(coreBeam);
+
+    // 2. Outer azure-gold translucent volumetric energy sheath (radius * 0.56, height 44m, rapid spin)
+    const azureTint = new THREE.Color('#38bdf8');
+    const goldTint = new THREE.Color('#fde047');
+    const sheathMat = createVolumetricBeamMaterial('#38bdf8', 0.62);
+    sheathMat.fog = false;
+    const sheathBeam = new THREE.Mesh(this.beamCylinderGeo, sheathMat);
+    sheathBeam.position.y = beamHeight * 0.5;
+    sheathBeam.renderOrder = 6;
+    group.add(sheathBeam);
+
+    // 3. 3 golden halo compression rings spiraling rapidly down the 44m beam column
+    const haloGeo = new THREE.TorusGeometry(1, 0.085, 10, 40);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor('#facc15', 1.38),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+
+    interface CompressionHalo {
+      mesh: THREE.Mesh;
+      phase: number;
+      speed: number;
+      direction: 1 | -1;
+      tiltX: number;
+      tiltZ: number;
+    }
+
+    const halos: CompressionHalo[] = [];
+    for (let i = 0; i < 3; i++) {
+      const ringMesh = new THREE.Mesh(haloGeo, haloMat);
+      ringMesh.rotation.x = Math.PI / 2;
+      ringMesh.renderOrder = 7;
+      group.add(ringMesh);
+      halos.push({
+        mesh: ringMesh,
+        phase: i / 3,
+        speed: 0.82 + i * 0.14,
+        direction: i === 2 ? 1 : -1, // 2 descending compression rings + 1 ascending resonance ring
+        tiltX: (i - 1) * 0.14,
+        tiltZ: (i % 2 === 0 ? 1 : -1) * 0.11,
+      });
+    }
+
+    // 4. Blazing golden-cyan ground impact ring (radius) + counter-rotating cyan inner ring
+    const impactGoldMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#fde047', 1.38),
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const impactGoldRing = new THREE.Mesh(this.planeRingGeo, impactGoldMat);
+    impactGoldRing.position.y = 0.08;
+    impactGoldRing.scale.set(clampedR, 1, clampedR);
+    impactGoldRing.renderOrder = 5;
+    group.add(impactGoldRing);
+
+    const impactCyanMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#38bdf8', 1.34),
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const impactCyanRing = new THREE.Mesh(this.planeRingGeo, impactCyanMat);
+    impactCyanRing.position.y = 0.1;
+    impactCyanRing.scale.set(clampedR * 0.82, 1, clampedR * 0.82);
+    impactCyanRing.renderOrder = 5;
+    group.add(impactCyanRing);
+
+    // 5. Scorching ground glow disc (radius * 1.1) over dark charred blast mark
+    const sootMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: '#14100d',
+      transparent: true,
+      opacity: 0.62,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const sootDisc = new THREE.Mesh(this.planeRingGeo, sootMat);
+    sootDisc.position.y = 0.04;
+    sootDisc.scale.set(clampedR * 1.06, 1, clampedR * 1.06);
+    sootDisc.renderOrder = 2;
+    group.add(sootDisc);
+
+    const scorchGlowMat = new THREE.MeshBasicMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#f59e0b', 1.28),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const scorchGlowDisc = new THREE.Mesh(this.planeRingGeo, scorchGlowMat);
+    scorchGlowDisc.position.y = 0.06;
+    scorchGlowDisc.scale.set(clampedR * 1.1, 1, clampedR * 1.1);
+    scorchGlowDisc.renderOrder = 4;
+    group.add(scorchGlowDisc);
+
+    // Controlled golden-white impact core flare sprite (bounded HDR to avoid bloom washout)
+    const impactFlareMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: makeHdrColor('#fef08a', 1.32),
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const impactFlare = new THREE.Sprite(impactFlareMat);
+    impactFlare.position.y = 1.15;
+    impactFlare.scale.setScalar(clampedR * 1.35);
+    impactFlare.renderOrder = 8;
+    group.add(impactFlare);
+
+    this.root.add(group);
+
+    let elapsed = 0;
+    let pulseTimer = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: safeDuration,
+      ownGeometries: [haloGeo],
+      ownMaterials: [
+        coreMat,
+        sheathMat,
+        haloMat,
+        impactGoldMat,
+        impactCyanMat,
+        sootMat,
+        scorchGlowMat,
+        impactFlareMat,
+      ],
+      update: (t, dt) => {
+        elapsed += dt;
+        pulseTimer += dt;
+
+        // Sharp ignition ramp-in (0..0.09) -> sustained roaring beam (0.09..0.80) -> crisp taper (0.80..1.0)
+        const igniteEnv = t < 0.09 ? 1 - Math.pow(1 - t / 0.09, 3) : 1;
+        const taperEnv = t > 0.8 ? Math.max(0, 1 - (t - 0.8) / 0.2) : 1;
+        const beamEnv = igniteEnv * Math.pow(taperEnv, 1.35);
+
+        // Sky-to-ground descending slam over first 5.5% of duration
+        const descentFrac = Math.min(1, t / 0.055);
+        const activeHeight = Math.max(0.5, beamHeight * descentFrac);
+        const topAnchorY = beamHeight - activeHeight * 0.5;
+
+        // Subtle roaring radial pulse during sustained beam
+        const roarPulse =
+          1 + 0.065 * Math.sin(elapsed * 24.0) + 0.03 * Math.sin(elapsed * 41.0);
+        const coreR = Math.max(0.06, clampedR * 0.24 * beamEnv * roarPulse);
+        const sheathR = Math.max(
+          0.12,
+          clampedR * 0.56 * beamEnv * (1 + 0.08 * Math.cos(elapsed * 18.0))
+        );
+
+        coreBeam.position.y = topAnchorY;
+        coreBeam.scale.set(coreR, activeHeight, coreR);
+        coreMat.opacity = beamEnv * 0.94;
+
+        sheathBeam.position.y = topAnchorY;
+        sheathBeam.scale.set(sheathR, activeHeight, sheathR);
+        sheathBeam.rotation.y += dt * 5.2;
+        sheathMat.uniforms.uTime.value = elapsed * 3.4;
+        sheathMat.uniforms.uOpacity.value = beamEnv * 0.62;
+        // Shimmer outer energy sheath smoothly between azure and solar gold
+        const colorWave = 0.5 + 0.5 * Math.sin(elapsed * 4.5);
+        (sheathMat.uniforms.uColor.value as THREE.Color)
+          .copy(azureTint)
+          .lerp(goldTint, colorWave * 0.45);
+
+        // 3 golden compression halo rings spiraling along the 44m beam column
+        haloMat.opacity = beamEnv * 0.88;
+        for (const h of halos) {
+          const cycle = (elapsed * h.speed + h.phase) % 1;
+          const heightFrac = h.direction === -1 ? 1 - cycle : cycle;
+          const yPos = 0.9 + heightFrac * (beamHeight - 2.2);
+          // Tighten ring radius dynamically as it compresses toward ground impact
+          const ringR = Math.max(
+            0.25,
+            clampedR * (0.48 + 0.34 * heightFrac) * Math.max(0.2, beamEnv)
+          );
+          h.mesh.visible = yPos >= beamHeight - activeHeight;
+          h.mesh.position.y = yPos;
+          h.mesh.scale.set(ringR, ringR, ringR);
+          h.mesh.rotation.set(
+            Math.PI / 2 + Math.sin(elapsed * 5.5 + h.phase * 6.28) * h.tiltX,
+            elapsed * (h.direction === -1 ? 6.5 : -5.5),
+            Math.cos(elapsed * 4.8 + h.phase * 6.28) * h.tiltZ
+          );
+        }
+
+        // Ground impact rings & scorching disc animation
+        const groundEnv = descentFrac * Math.pow(taperEnv, 0.85);
+        const ringPulse = 0.96 + 0.06 * Math.sin(elapsed * 16.0);
+        impactGoldRing.rotation.y = elapsed * 1.9;
+        impactGoldRing.scale.set(clampedR * ringPulse, 1, clampedR * ringPulse);
+        impactGoldMat.opacity = groundEnv * 0.94;
+
+        impactCyanRing.rotation.y = -elapsed * 3.1;
+        const innerR = clampedR * 0.82 * (0.94 + 0.08 * Math.cos(elapsed * 20.0));
+        impactCyanRing.scale.set(innerR, 1, innerR);
+        impactCyanMat.opacity = groundEnv * 0.84;
+
+        const scorchScale = clampedR * 1.1 * (0.88 + 0.12 * Math.min(1, t * 4));
+        scorchGlowDisc.scale.set(scorchScale, 1, scorchScale);
+        scorchGlowMat.opacity = descentFrac * (t < 0.82 ? 0.72 : taperEnv * 0.72);
+        sootMat.opacity = descentFrac * (t < 0.75 ? 0.58 : (1 - (t - 0.75) / 0.25) * 0.58);
+
+        impactFlareMat.opacity = beamEnv * (0.78 + 0.16 * Math.sin(elapsed * 28.0));
+        impactFlare.scale.setScalar(
+          clampedR * (1.2 + 0.22 * Math.sin(elapsed * 22.0)) * Math.max(0.25, beamEnv)
+        );
+
+        // Periodic sustained shockwaves & upward golden/cyan spark bursts while roaring
+        if (t > 0.14 && t < 0.78 && pulseTimer >= 0.46) {
+          pulseTimer = 0;
+          this.spawnShockwave(pos, clampedR * 1.12, '#fde047', 0.54);
+          this.spawnBurst(
+            new THREE.Vector3(pos.x, Math.max(0.4, pos.y + 0.35), pos.z),
+            '#fef08a',
+            12,
+            13.5,
+            0.24
+          );
+          this.spawnBurst(
+            new THREE.Vector3(pos.x, Math.max(0.45, pos.y + 0.45), pos.z),
+            '#38bdf8',
+            8,
+            11.5,
+            0.2
+          );
+        }
+      },
+    });
+
+    // Immediate ignition ground shockwaves & blazing upward spark bursts
+    this.spawnShockwave(pos, clampedR * 1.25, '#fde047', 0.76);
+    this.spawnShockwave(pos, clampedR * 0.94, '#38bdf8', 0.54);
+    this.spawnBurst(
+      new THREE.Vector3(pos.x, Math.max(0.45, pos.y + 0.35), pos.z),
+      '#fef08a',
+      24,
+      15.5,
+      0.3
+    );
+    this.spawnBurst(
+      new THREE.Vector3(pos.x, Math.max(0.55, pos.y + 0.45), pos.z),
+      '#38bdf8',
+      16,
+      13.0,
+      0.24
+    );
+  }
+
+  // --------------------------------------------------------------------------
   // 8. Graceful Hero Level-Up Volumetric Column + Spiraling Ascending Motes
   // --------------------------------------------------------------------------
   public spawnLevelUpPillar(pos: THREE.Vector3): void {

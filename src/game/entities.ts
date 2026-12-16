@@ -6,6 +6,7 @@
 import type * as THREE from 'three';
 import type {
   BossSpecialAttack,
+  EliteAffixId,
   EnemyId,
   FieldLogEntry,
   SpawnDirection,
@@ -102,6 +103,9 @@ export interface EnemyEntity {
   guardianHomeX?: number;
   guardianHomeZ?: number;
   guardianAggro?: boolean;
+  // Elite variant state (V7)
+  eliteAffix?: EliteAffixId;
+  eliteHaloMesh?: THREE.Mesh;
   // Boss state
   phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
@@ -222,6 +226,7 @@ export interface WorldRelayEntity {
   z: number;
   captureProgress: number;
   captured: boolean;
+  fireCooldown: number;
   rig: WorldRelayRig;
 }
 
@@ -283,6 +288,8 @@ export interface GameDebugHook {
   setPlayerLevel?(level: number): void;
   triggerGearDrop?(waveNumber: number): void;
   triggerVictoryTest?(): void;
+  chargeSuperweapon?(): void;
+  spawnElite?(affix?: EliteAffixId): void;
 }
 
 declare global {

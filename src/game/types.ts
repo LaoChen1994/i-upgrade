@@ -216,6 +216,26 @@ export interface FloatingTextEvent {
   duration: number;
 }
 
+export interface TopTowerRecord {
+  uid: number;
+  towerId: TowerId;
+  level: 1 | 2 | 3;
+  kills: number;
+  totalDamage: number;
+}
+
+export interface TelemetrySnapshot {
+  playerDps: number;
+  towerDps: number;
+  totalDps: number;
+  topTowers: TopTowerRecord[];
+  playerAttack: number;
+  playerFireRate: number;
+  playerCritChance: number;
+  playerMoveSpeed: number;
+  elitesKilled: number;
+}
+
 export interface RunStats {
   score: number;
   wavesCleared: number;
@@ -294,6 +314,13 @@ export interface GameStateSnapshot {
   capturingRelay: { id: string; name: string; progress: number } | null;
   activeDronesCount: number;
   weatherState: WeatherState;
+
+  // V7: Orbital Superweapon, Defense Bastions & Live Telemetry
+  superweaponCharge: number; // 0..100
+  superweaponReady: boolean;
+  superweaponActive: boolean;
+  capturedBastionCount: number;
+  telemetry: TelemetrySnapshot;
 
   // Building & Selection
   buildModeTowerId: TowerId | null;

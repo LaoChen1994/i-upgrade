@@ -66,6 +66,7 @@ import {
   renderHangarModalContent,
   renderSettingsControls,
   renderSummaryModalContent,
+  renderTelemetryDrawerBody,
   renderTitleSettingsModalContent,
 } from './modals';
 
@@ -91,6 +92,8 @@ export class UIController {
   private armoryFilter: ArmoryFilter = 'all';
   private inRunArmoryOpen = false;
   private armoryPreviewActive = false;
+  private telemetryOpen = false;
+  private cinemaMode = false;
   private hoveredTowerId: TowerId | null = null;
   private lastSnapshot: GameStateSnapshot | null = null;
 
@@ -98,6 +101,7 @@ export class UIController {
   private lastScreen: GameScreen | null = null;
   private lastTitleDrawerKey = '';
   private lastInRunArmoryKey = '';
+  private lastTelemetryKey = '';
   private lastHudMechKey = '';
   private lastSynergyKey = '';
   private lastGearSetKey = '';
@@ -113,6 +117,7 @@ export class UIController {
   private lastInspectorMetaKey = '';
   private lastSpawnDirKey = '';
   private isDraggingSlider = false;
+  private touchStickPointerId: number | null = null;
 
   // Floating text pool keyed by event id
   private readonly floatingNodes = new Map<number, HTMLDivElement>();
@@ -191,6 +196,7 @@ export class UIController {
   private repairAllTextEl!: HTMLElement;
   private repairBeaconBtn!: HTMLButtonElement;
   private repairBeaconCostEl!: HTMLElement;
+  private telemetryBtn!: HTMLButtonElement;
   private muteBtn!: HTMLButtonElement;
   private powerStatusEl!: HTMLElement;
   private powerMwEl!: HTMLElement;
@@ -217,9 +223,20 @@ export class UIController {
   private skillOverclockNameEl!: HTMLElement;
   private skillOverclockFill!: HTMLElement;
   private skillOverclockCd!: HTMLElement;
+  private skillSuperweaponBtn!: HTMLButtonElement;
+  private skillSuperweaponFill!: HTMLElement;
+  private skillSuperweaponState!: HTMLElement;
   private skillAutoAimBtn!: HTMLButtonElement;
   private skillAutoAimState!: HTMLElement;
   private towerSlots = new Map<TowerId, TowerSlotRefs>();
+
+  // HUD V7: Live Telemetry Drawer, Cinema Hint & Touch Virtual Controls
+  private telemetryDrawerEl!: HTMLElement;
+  private telemetryBodyEl!: HTMLElement;
+  private cinemaHintEl!: HTMLElement;
+  private touchStickZone!: HTMLElement;
+  private touchStickKnob!: HTMLElement;
+  private touchSuperweaponBtn!: HTMLButtonElement;
 
   // HUD Bottom-Right refs
   private inspectorEl!: HTMLElement;
@@ -313,6 +330,7 @@ export class UIController {
 
   public dispose(): void {
     this.setArmoryPreviewState(false);
+    this.resetTouchStick();
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
@@ -627,6 +645,10 @@ export class UIController {
               </div>
               <div class="quick-actions">
                 <span class="fps-badge mono" id="hud-fps">60 FPS</span>
+                <button type="button" class="hud-telemetry-btn" id="btn-hud-telemetry" data-action="toggle-telemetry" data-testid="btn-hud-telemetry" title="实时战术战报与 DPS 统计 (T)" aria-label="打开实时战报" aria-pressed="false">
+                  <span>战报</span>
+                  <kbd>T</kbd>
+                </button>
                 <button type="button" class="hud-armory-btn" id="btn-hud-armory" data-action="toggle-inrun-armory" data-testid="btn-hud-armory" title="打开机甲装备库 (I)" aria-label="打开机甲装备库">
                   <span class="inline-icon">${UI_ICONS.armory}</span>
                   <span>装备</span>
@@ -825,6 +847,19 @@ export class UIController {
                 <kbd>E</kbd>
               </button>
 
+              <button type="button" class="skill-chip skill-superweapon" id="btn-skill-superweapon" data-action="trigger-superweapon" data-testid="btn-superweapon" title="天基裁决 (R)：蓄能至 100% 后召唤方舟轨道净空光束（未选中炮塔时按 R 释放）">
+                <div class="superweapon-fill" id="skill-superweapon-fill"></div>
+                <span class="skill-icon superweapon-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2v5M12 17v5M4.9 4.9l3.2 3.2M15.9 15.9l3.2 3.2M2 12h5M17 12h5M4.9 19.1l3.2-3.2M15.9 8.1l3.2-3.2"/>
+                    <circle cx="12" cy="12" r="3.4" fill="currentColor" stroke="none"/>
+                  </svg>
+                </span>
+                <span class="skill-name">天基裁决</span>
+                <span class="skill-cd mono" id="skill-superweapon-state">0%</span>
+                <kbd>R</kbd>
+              </button>
+
               <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="skill-autoaim" title="自动索敌开关 (Tab)">
                 <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
                 <span class="skill-name">自动瞄准</span>
@@ -940,9 +975,55 @@ export class UIController {
             <ul class="tutorial-list">
               <li><kbd>WASD</kbd> 离开平台探索废土，占领能源中继站并磁吸晶核与日志</li>
               <li><kbd>1-8</kbd> 选择炮塔蓝图并部署防线，点击已建炮塔可升级/调索敌</li>
-              <li><kbd>Z/C/V</kbd> 切换卡宾/散弹/采掘光束 · <kbd>Q/E</kbd> 机甲专属技 · <kbd>I</kbd> 装备库</li>
-              <li><kbd>G</kbd> 提前开启夜战赢取废料 · <kbd>F</kbd> 一键全体抢修炮塔</li>
+              <li><kbd>Z/C/V</kbd> 切换卡宾/散弹/采掘光束 · <kbd>Q/E/R</kbd> 机甲技与天基裁决 · <kbd>I</kbd> 装备库</li>
+              <li><kbd>G</kbd> 提前开启夜战 · <kbd>F</kbd> 全体抢修 · <kbd>T</kbd> 实时战报 · <kbd>H</kbd> 电影模式</li>
             </ul>
+          </div>
+        </div>
+
+        <!-- V7 LIVE TACTICAL TELEMETRY / DPS ANALYTICS DRAWER (Docked Right, Non-Pausing) -->
+        <aside class="tac-panel hud-telemetry-drawer hidden interactive" id="hud-telemetry-drawer" data-testid="hud-telemetry-drawer" aria-label="实时战术战报">
+          <div class="telemetry-head">
+            <div class="telemetry-title-group">
+              <span class="telemetry-kicker mono">TACTICAL TELEMETRY // 实时战报</span>
+            </div>
+            <button type="button" class="icon-close-btn sm" data-action="close-telemetry" data-testid="btn-close-telemetry" aria-label="关闭实时战报">✕</button>
+          </div>
+          <div class="telemetry-body" id="hud-telemetry-body"></div>
+        </aside>
+
+        <!-- V7 CINEMA / PHOTO MODE HINT PILL -->
+        <button
+          type="button"
+          class="cinema-hint hidden interactive mono"
+          id="cinema-hint"
+          data-action="exit-cinema-mode"
+          data-testid="cinema-hint"
+          title="点击或按 H 恢复战术界面"
+        >
+          电影模式 · 按 [H] 恢复界面
+        </button>
+
+        <!-- V7 RESPONSIVE TOUCH / MOBILE VIRTUAL CONTROLS (Strict display:none on desktop) -->
+        <div class="touch-controls" id="touch-controls" data-testid="touch-controls" aria-label="触控操作覆层">
+          <div class="touch-stick-zone interactive" id="touch-stick-zone" data-testid="touch-stick" role="application" aria-label="虚拟摇杆移动">
+            <div class="touch-stick-ring"></div>
+            <div class="touch-stick-knob" id="touch-stick-knob"></div>
+          </div>
+
+          <div class="touch-action-pad interactive" aria-label="触控技能按钮">
+            <button type="button" class="touch-btn touch-btn-dash" data-action="skill-dash" data-testid="touch-btn-dash" aria-label="相位冲刺">
+              <span>冲刺</span>
+            </button>
+            <button type="button" class="touch-btn touch-btn-q" data-action="skill-orbital" data-testid="touch-btn-q" aria-label="Q 技能">
+              <span class="mono">Q</span>
+            </button>
+            <button type="button" class="touch-btn touch-btn-e" data-action="skill-overclock" data-testid="touch-btn-e" aria-label="E 技能">
+              <span class="mono">E</span>
+            </button>
+            <button type="button" class="touch-btn touch-btn-r" id="touch-btn-superweapon" data-action="trigger-superweapon" data-testid="touch-btn-r" aria-label="R 天基裁决">
+              <span class="mono">R</span>
+            </button>
           </div>
         </div>
       </section>
@@ -1098,6 +1179,7 @@ export class UIController {
     this.repairAllTextEl = q('#hud-repair-all-text');
     this.repairBeaconBtn = q('#btn-repair-beacon');
     this.repairBeaconCostEl = q('#hud-beacon-repair-cost');
+    this.telemetryBtn = q('#btn-hud-telemetry');
     this.muteBtn = q('#btn-mute');
     this.powerStatusEl = q('#hud-power-status');
     this.powerMwEl = q('#hud-power-mw');
@@ -1126,8 +1208,19 @@ export class UIController {
     this.skillOverclockNameEl = q('#skill-overclock-name');
     this.skillOverclockFill = q('#skill-overclock-fill');
     this.skillOverclockCd = q('#skill-overclock-cd');
+    this.skillSuperweaponBtn = q('#btn-skill-superweapon');
+    this.skillSuperweaponFill = q('#skill-superweapon-fill');
+    this.skillSuperweaponState = q('#skill-superweapon-state');
     this.skillAutoAimBtn = q('#btn-skill-autoaim');
     this.skillAutoAimState = q('#skill-autoaim-state');
+
+    // V7 Telemetry Drawer, Cinema Hint & Touch Controls
+    this.telemetryDrawerEl = q('#hud-telemetry-drawer');
+    this.telemetryBodyEl = q('#hud-telemetry-body');
+    this.cinemaHintEl = q('#cinema-hint');
+    this.touchStickZone = q('#touch-stick-zone');
+    this.touchStickKnob = q('#touch-stick-knob');
+    this.touchSuperweaponBtn = q('#touch-btn-superweapon');
 
     for (const t of TOWER_LIST) {
       const btn = q<HTMLButtonElement>(`[data-tower-id="${t.id}"]`);
@@ -1247,6 +1340,85 @@ export class UIController {
           this.updateTowerTooltip();
         }
       });
+    }
+
+    // Virtual Thumbstick Pointer Controls (Touch / Mobile)
+    const updateStickFromEvent = (e: PointerEvent): void => {
+      const rect = this.touchStickZone.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const maxR = rect.width * 0.38;
+      const rawX = e.clientX - cx;
+      const rawY = e.clientY - cy;
+      const dist = Math.hypot(rawX, rawY);
+      const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+      const clampedX = rawX * scale;
+      const clampedY = rawY * scale;
+
+      this.touchStickKnob.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0)`;
+
+      const normX = maxR > 0 ? clampedX / maxR : 0;
+      const normZ = maxR > 0 ? clampedY / maxR : 0;
+      const mag = Math.hypot(normX, normZ);
+      if (mag < 0.08) {
+        this.controller.setTouchMoveVector(0, 0);
+      } else {
+        this.controller.setTouchMoveVector(
+          Math.max(-1, Math.min(1, normX)),
+          Math.max(-1, Math.min(1, normZ))
+        );
+      }
+    };
+
+    this.touchStickZone.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (this.touchStickPointerId !== null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.touchStickPointerId = e.pointerId;
+      try {
+        this.touchStickZone.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic or non-capturable pointer events
+      }
+      this.touchStickZone.classList.add('is-active');
+      updateStickFromEvent(e);
+    });
+
+    this.touchStickZone.addEventListener('pointermove', (e: PointerEvent) => {
+      if (e.pointerId !== this.touchStickPointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      updateStickFromEvent(e);
+    });
+
+    const releaseStick = (e: PointerEvent): void => {
+      if (e.pointerId !== this.touchStickPointerId) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.resetTouchStick();
+    };
+
+    this.touchStickZone.addEventListener('pointerup', releaseStick);
+    this.touchStickZone.addEventListener('pointercancel', releaseStick);
+    this.touchStickZone.addEventListener('lostpointercapture', () => {
+      if (this.touchStickPointerId !== null) {
+        this.resetTouchStick();
+      }
+    });
+  }
+
+  private resetTouchStick(): void {
+    const wasActive = this.touchStickPointerId !== null;
+    this.touchStickPointerId = null;
+    if (this.touchStickZone) {
+      this.touchStickZone.classList.remove('is-active');
+    }
+    if (this.touchStickKnob) {
+      this.touchStickKnob.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    if (wasActive) {
+      this.controller.setTouchMoveVector(0, 0);
     }
   }
 
@@ -1465,6 +1637,27 @@ export class UIController {
         this.controller.triggerOverclockPulse();
         break;
 
+      case 'trigger-superweapon':
+        this.controller.triggerSuperweapon();
+        break;
+
+      case 'toggle-telemetry':
+        if (this.lastSnapshot?.screen === 'playing') {
+          this.telemetryOpen = !this.telemetryOpen;
+          this.syncTelemetryDrawer();
+        }
+        break;
+
+      case 'close-telemetry':
+        this.telemetryOpen = false;
+        this.syncTelemetryDrawer();
+        break;
+
+      case 'exit-cinema-mode':
+        this.cinemaMode = false;
+        this.syncCinemaMode();
+        break;
+
       case 'toggle-autoaim':
         this.controller.toggleAutoAim();
         break;
@@ -1609,6 +1802,37 @@ export class UIController {
         return;
       }
 
+      if (
+        e.code === 'KeyT' &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !this.inRunArmoryOpen &&
+        !this.cinemaMode
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.telemetryOpen = !this.telemetryOpen;
+        this.syncTelemetryDrawer();
+        return;
+      }
+
+      if (
+        e.code === 'KeyH' &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (this.cinemaMode || (!this.inRunArmoryOpen && !this.telemetryOpen))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cinemaMode = !this.cinemaMode;
+        this.syncCinemaMode();
+        return;
+      }
+
       if ((e.key === 'Escape' || e.code === 'Escape') && this.inRunArmoryOpen) {
         e.preventDefault();
         e.stopPropagation();
@@ -1662,6 +1886,17 @@ export class UIController {
       if (snapshot.screen !== 'playing' && this.inRunArmoryOpen) {
         this.inRunArmoryOpen = false;
         this.syncInRunArmoryModal();
+      }
+      if (snapshot.screen !== 'playing') {
+        if (this.cinemaMode) {
+          this.cinemaMode = false;
+          this.syncCinemaMode();
+        }
+        this.resetTouchStick();
+      }
+      if (isTitle && this.telemetryOpen) {
+        this.telemetryOpen = false;
+        this.syncTelemetryDrawer();
       }
       if (!isDraft && this.lastDraftKey !== '') {
         this.lastDraftKey = '';
@@ -2136,6 +2371,17 @@ export class UIController {
     this.updateSkillCooldown(this.skillOverclockFill, this.skillOverclockCd, snapshot.overclockCooldownRemaining, snapshot.overclockCooldownMax);
     this.skillOverclockBtn.classList.toggle('is-ready', snapshot.overclockCooldownRemaining <= 0.05);
 
+    // Orbital Ark Superweapon Chip ([R] 天基裁决)
+    const swCharge = Math.max(0, Math.min(100, snapshot.superweaponCharge ?? 0));
+    const swReady = Boolean(snapshot.superweaponReady);
+    const swActive = Boolean(snapshot.superweaponActive);
+    this.skillSuperweaponFill.style.width = `${swActive || swReady ? 100 : swCharge.toFixed(1)}%`;
+    this.skillSuperweaponBtn.classList.toggle('is-ready', swReady && !swActive);
+    this.skillSuperweaponBtn.classList.toggle('is-firing', swActive);
+    this.skillSuperweaponState.classList.toggle('ready', swReady || swActive);
+    this.skillSuperweaponState.textContent = swActive ? 'FIRING' : swReady ? 'READY' : `${Math.floor(swCharge)}%`;
+    this.touchSuperweaponBtn.classList.toggle('is-ready', swReady || swActive);
+
     this.skillAutoAimBtn.classList.toggle('is-active', snapshot.autoAimEnabled);
     this.skillAutoAimState.textContent = snapshot.autoAimEnabled ? 'ON' : 'OFF';
 
@@ -2191,6 +2437,49 @@ export class UIController {
 
     // 8. Floating Damage & Pickup Numbers
     this.renderFloatingTexts(snapshot);
+
+    // 9. Live Tactical Telemetry Drawer (Smart-diffed only when open)
+    this.syncTelemetryDrawer();
+  }
+
+  private syncCinemaMode(): void {
+    const active = this.cinemaMode && this.lastSnapshot?.screen === 'playing';
+    this.screenHud.classList.toggle('hud-cinema-hidden', active);
+    this.cinemaHintEl.classList.toggle('hidden', !active);
+  }
+
+  private syncTelemetryDrawer(): void {
+    const snap = this.lastSnapshot;
+    const isVisible = snap?.screen === 'playing' && this.telemetryOpen;
+    this.telemetryDrawerEl.classList.toggle('hidden', !isVisible);
+    this.telemetryBtn.classList.toggle('is-active', isVisible);
+    this.telemetryBtn.setAttribute('aria-pressed', String(isVisible));
+
+    if (!isVisible || !snap) {
+      return;
+    }
+
+    const tel = snap.telemetry;
+    const towersSig = (tel?.topTowers ?? [])
+      .slice(0, 5)
+      .map((t) => `${t.uid}:${t.level}:${t.kills}:${Math.round(t.totalDamage)}`)
+      .join(',');
+    const key = [
+      Math.round(tel?.totalDps ?? 0),
+      Math.round(tel?.playerDps ?? 0),
+      Math.round(tel?.towerDps ?? 0),
+      Math.round(tel?.playerAttack ?? 0),
+      (tel?.playerFireRate ?? 0).toFixed(1),
+      Math.round((tel?.playerCritChance ?? 0) * 100),
+      (tel?.playerMoveSpeed ?? 0).toFixed(1),
+      tel?.elitesKilled ?? 0,
+      snap.capturedBastionCount ?? 0,
+      towersSig,
+    ].join('|');
+
+    if (key === this.lastTelemetryKey) return;
+    this.lastTelemetryKey = key;
+    this.telemetryBodyEl.innerHTML = renderTelemetryDrawerBody(snap);
   }
 
   private updateSkillCooldown(fillEl: HTMLElement, textEl: HTMLElement, rem: number, max: number): void {

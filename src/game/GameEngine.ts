@@ -8,12 +8,15 @@ import {
   ACHIEVEMENTS,
   BIOME_LIST,
   DIFFICULTIES,
+  ELITE_AFFIXES,
+  ELITE_AFFIX_LIST,
   ENEMIES,
   EQUIPMENT_LIST,
   FIELD_LOGS,
   GAME_CONSTANTS,
   MECHS,
   POWER_CONSTANTS,
+  SUPERWEAPON_CONSTANTS,
   SYNERGY_BONUSES,
   TOTAL_CAMPAIGN_WAVES,
   TOWERS,
@@ -31,6 +34,7 @@ import {
   type AchievementId,
   type BiomeId,
   type DifficultyId,
+  type EliteAffixId,
   type EnemyId,
   type GearConfig,
   type GearId,
@@ -97,6 +101,8 @@ import type {
   MinimapBlip,
   RunStats,
   SelectedTowerSnapshot,
+  TelemetrySnapshot,
+  TopTowerRecord,
   WavePhase,
 } from './types';
 import type {
@@ -267,6 +273,8 @@ export class GameEngine implements IGameController {
   private readonly raycaster = new THREE.Raycaster();
   private mouseLeftDown = false;
   private lastBuildTowerId: TowerId = 'pulse_turret';
+  private touchMoveX = 0;
+  private touchMoveZ = 0;
 
   // Core Game Mode & Wave State
   private screen: GameScreen = 'title';
@@ -394,6 +402,18 @@ export class GameEngine implements IGameController {
   private achievementToastTimer = 0;
   private earlyLaunchScrapEarnedThisRun = 0;
   private lastOrbitalStrikeKills = 0;
+
+  // V7.0 Orbital Ark Superweapon, Elite Variants & Live Tactical Telemetry
+  private superweaponCharge = 0;
+  private superweaponActiveTimer = 0;
+  private superweaponTargetX = 0;
+  private superweaponTargetZ = 0;
+  private superweaponElapsed = 0;
+  private superweaponBaseDamage = 0;
+  private superweaponPulseStage = 0;
+  private elitesKilledThisRun = 0;
+  private playerDmgSamples: Array<{ t: number; dmg: number }> = [];
+  private towerDmgSamples: Array<{ t: number; dmg: number }> = [];
 
   // World Entities
   private towers: TowerEntity[] = [];
@@ -819,6 +839,18 @@ export class GameEngine implements IGameController {
     this.hitStopTimer = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
+    this.superweaponCharge = 0;
+    this.superweaponActiveTimer = 0;
+    this.superweaponTargetX = 0;
+    this.superweaponTargetZ = 0;
+    this.superweaponElapsed = 0;
+    this.superweaponBaseDamage = 0;
+    this.superweaponPulseStage = 0;
+    this.elitesKilledThisRun = 0;
+    this.playerDmgSamples = [];
+    this.towerDmgSamples = [];
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
     this.achievementToastQueue = [];
     this.activeAchievementToast = null;
     this.achievementToastTimer = 0;
@@ -978,6 +1010,18 @@ export class GameEngine implements IGameController {
     this.hitStopTimer = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
+    this.superweaponCharge = 0;
+    this.superweaponActiveTimer = 0;
+    this.superweaponTargetX = 0;
+    this.superweaponTargetZ = 0;
+    this.superweaponElapsed = 0;
+    this.superweaponBaseDamage = 0;
+    this.superweaponPulseStage = 0;
+    this.elitesKilledThisRun = 0;
+    this.playerDmgSamples = [];
+    this.towerDmgSamples = [];
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
     this.achievementToastQueue = [];
     this.activeAchievementToast = null;
     this.achievementToastTimer = 0;
@@ -1053,6 +1097,8 @@ export class GameEngine implements IGameController {
       this.screen = 'paused';
       this.keysDown.clear();
       this.mouseLeftDown = false;
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
       audioEngine.playUiClick();
       this.broadcastSnapshot();
     } else if (!paused && this.screen === 'paused') {
@@ -1525,6 +1571,226 @@ export class GameEngine implements IGameController {
       1.2
     );
     this.broadcastSnapshot();
+  }
+
+  public triggerSuperweapon(): boolean {
+    if (this.screen !== 'playing' || this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge) {
+      return false;
+    }
+
+    this.superweaponCharge = 0;
+    this.superweaponActiveTimer = SUPERWEAPON_CONSTANTS.durationSec;
+    this.superweaponElapsed = 0;
+    this.superweaponPulseStage = 0;
+
+    const target = this.findBestSuperweaponTarget();
+    const tx = clamp(target.x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    const tz = clamp(target.z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    this.superweaponTargetX = tx;
+    this.superweaponTargetZ = tz;
+    this.superweaponBaseDamage = Math.round(
+      SUPERWEAPON_CONSTANTS.baseDamage * (1 + this.waveNumber * 0.14)
+    );
+
+    this.vfx.spawnSuperlaserStrike(
+      new THREE.Vector3(tx, 0, tz),
+      SUPERWEAPON_CONSTANTS.beamRadius,
+      SUPERWEAPON_CONSTANTS.durationSec
+    );
+    audioEngine.playSuperlaserFire();
+    this.addCameraShake(1.15);
+    this.showBanner(
+      '天基恒星裂解炮 · 轨道裁决',
+      '毁灭级恒星光束贯通地表',
+      '#fde047',
+      3.2
+    );
+    this.tryUnlockAchievement('ach_ark_superlaser');
+
+    this.executeSuperweaponImpact(this.superweaponBaseDamage, true);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public setTouchMoveVector(dx: number, dz: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dz)) {
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+      return;
+    }
+    const len = Math.hypot(dx, dz);
+    if (len > 1) {
+      this.touchMoveX = dx / len;
+      this.touchMoveZ = dz / len;
+    } else if (len < 0.01) {
+      this.touchMoveX = 0;
+      this.touchMoveZ = 0;
+    } else {
+      this.touchMoveX = dx;
+      this.touchMoveZ = dz;
+    }
+  }
+
+  private findBestSuperweaponTarget(): { x: number; z: number } {
+    // 1. Highest-HP Boss if any alive
+    let bestBoss: EnemyEntity | null = null;
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (ENEMIES[enemy.enemyId].isBoss) {
+        if (!bestBoss || enemy.hp > bestBoss.hp) {
+          bestBoss = enemy;
+        }
+      }
+    }
+    if (bestBoss) {
+      return { x: bestBoss.x, z: bestBoss.z };
+    }
+
+    // 2. Densest / strongest enemy cluster
+    if (this.enemies.length > 0) {
+      const rSq = SUPERWEAPON_CONSTANTS.beamRadius * SUPERWEAPON_CONSTANTS.beamRadius;
+      let bestEnemy: EnemyEntity | null = null;
+      let bestScore = -1;
+      for (const candidate of this.enemies) {
+        if (candidate.hp <= 0) continue;
+        let score = 0;
+        for (const other of this.enemies) {
+          if (other.hp <= 0) continue;
+          if (distSq2D(candidate.x, candidate.z, other.x, other.z) <= rSq) {
+            score += 1 + (other.eliteAffix ? 2.5 : 0) + other.hp / 300;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestEnemy = candidate;
+        }
+      }
+      if (bestEnemy) {
+        return { x: bestEnemy.x, z: bestEnemy.z };
+      }
+    }
+
+    // 3. Fallback: 10m ahead of player along aim angle
+    return {
+      x: clamp(this.playerX + Math.sin(this.playerAimAngle) * 10, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+      z: clamp(this.playerZ + Math.cos(this.playerAimAngle) * 10, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+    };
+  }
+
+  private executeSuperweaponImpact(damage: number, isInitial: boolean): void {
+    const tx = this.superweaponTargetX;
+    const tz = this.superweaponTargetZ;
+    const radius = SUPERWEAPON_CONSTANTS.beamRadius;
+    const burnDps = Math.round(65 + this.waveNumber * 8);
+
+    if (!isInitial) {
+      this.vfx.spawnShockwave(new THREE.Vector3(tx, 0.28, tz), radius * 1.12, '#fde047', 0.62);
+      this.vfx.spawnBurst(new THREE.Vector3(tx, 1.3, tz), '#facc15', 18, 12, 0.28);
+      this.addCameraShake(0.6);
+    }
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const enemy = this.enemies[i];
+      if (!enemy || enemy.hp <= 0) continue;
+      const hitRadius = radius + ENEMIES[enemy.enemyId].collisionRadius;
+      if (dist2D(tx, tz, enemy.x, enemy.z) <= hitRadius) {
+        if (enemy.shield > 0) {
+          enemy.shield = 0;
+        }
+        this.applyBurnToEnemy(enemy, burnDps, 5.0);
+        this.damageEnemy(enemy, damage, 'player', true, undefined, '#fde047', false, 0.5);
+      }
+    }
+  }
+
+  private updateSuperweapon(dt: number): void {
+    const chargeRate =
+      SUPERWEAPON_CONSTANTS.passiveChargePerSec +
+      (this.powerOverdrive ? SUPERWEAPON_CONSTANTS.overdriveBonusChargePerSec : 0);
+    if (this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge) {
+      this.superweaponCharge = Math.min(
+        SUPERWEAPON_CONSTANTS.maxCharge,
+        this.superweaponCharge + chargeRate * dt
+      );
+    }
+
+    if (this.superweaponActiveTimer > 0) {
+      this.superweaponActiveTimer = Math.max(0, this.superweaponActiveTimer - dt);
+      this.superweaponElapsed += dt;
+
+      if (this.superweaponPulseStage === 0 && this.superweaponElapsed >= 0.85) {
+        this.superweaponPulseStage = 1;
+        this.executeSuperweaponImpact(Math.round(this.superweaponBaseDamage * 0.35), false);
+      }
+      if (this.superweaponPulseStage === 1 && this.superweaponElapsed >= 1.7) {
+        this.superweaponPulseStage = 2;
+        this.executeSuperweaponImpact(Math.round(this.superweaponBaseDamage * 0.35), false);
+      }
+    }
+  }
+
+  private computeTelemetrySnapshot(stats: ComputedStats): TelemetrySnapshot {
+    const windowSec = 5.0;
+    const cutoff = this.simTime - windowSec;
+
+    let pHead = 0;
+    while (pHead < this.playerDmgSamples.length && this.playerDmgSamples[pHead].t < cutoff) {
+      pHead++;
+    }
+    if (pHead > 0) {
+      this.playerDmgSamples.splice(0, pHead);
+    }
+
+    let tHead = 0;
+    while (tHead < this.towerDmgSamples.length && this.towerDmgSamples[tHead].t < cutoff) {
+      tHead++;
+    }
+    if (tHead > 0) {
+      this.towerDmgSamples.splice(0, tHead);
+    }
+
+    let playerSum = 0;
+    for (let i = 0; i < this.playerDmgSamples.length; i++) {
+      playerSum += this.playerDmgSamples[i].dmg;
+    }
+    let towerSum = 0;
+    for (let i = 0; i < this.towerDmgSamples.length; i++) {
+      towerSum += this.towerDmgSamples[i].dmg;
+    }
+
+    const playerDps = Math.round(playerSum / windowSec);
+    const towerDps = Math.round(towerSum / windowSec);
+    const totalDps = playerDps + towerDps;
+
+    const topTowers: TopTowerRecord[] = [...this.towers]
+      .sort((a, b) => b.totalDamage - a.totalDamage || b.kills - a.kills)
+      .slice(0, 5)
+      .map((t) => ({
+        uid: t.uid,
+        towerId: t.towerId,
+        level: t.level,
+        kills: t.kills,
+        totalDamage: t.totalDamage,
+      }));
+
+    const liveFireRate =
+      stats.playerFireRate *
+      this.getComboFireRateMultiplier() *
+      (this.valkyrieOverdriveTimer > 0 ? 1.35 : 1.0);
+    const liveMoveSpeed =
+      stats.playerMoveSpeed * (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0);
+
+    return {
+      playerDps,
+      towerDps,
+      totalDps,
+      topTowers,
+      playerAttack: Math.round(stats.playerDamage),
+      playerFireRate: Number(liveFireRate.toFixed(2)),
+      playerCritChance: Number(clamp(stats.playerCritChance, 0, 1).toFixed(3)),
+      playerMoveSpeed: Number(liveMoveSpeed.toFixed(1)),
+      elitesKilled: this.elitesKilledThisRun,
+    };
   }
 
   public pickDraftCard(index: number): boolean {
@@ -2158,6 +2424,7 @@ export class GameEngine implements IGameController {
     this.updateWaveDirector(dt);
     this.updatePlayer(dt);
     this.updateMechSkillsAndBackUnitPerks(dt);
+    this.updateSuperweapon(dt);
     this.updateArkAegisSynergy(dt);
     this.updateTowers(dt);
     this.updateWorldRelays(dt);
@@ -2767,7 +3034,7 @@ export class GameEngine implements IGameController {
       this.playerMaxShield > 0 ? this.playerShield / this.playerMaxShield : 0
     );
 
-    // Gather movement input
+    // Gather movement input (WASD + analog touch joystick blended cleanly)
     let inX = 0;
     let inZ = 0;
     if (this.playerStunTimer <= 0) {
@@ -2775,10 +3042,12 @@ export class GameEngine implements IGameController {
       if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) inZ += 1;
       if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) inX -= 1;
       if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) inX += 1;
+      inX += this.touchMoveX;
+      inZ += this.touchMoveZ;
     }
 
     const inLen = Math.hypot(inX, inZ);
-    if (inLen > 0.01) {
+    if (inLen > 1) {
       inX /= inLen;
       inZ /= inLen;
     }
@@ -2870,6 +3139,8 @@ export class GameEngine implements IGameController {
     if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) dz += 1;
     if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) dx -= 1;
     if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) dx += 1;
+    dx += this.touchMoveX;
+    dz += this.touchMoveZ;
 
     const len = Math.hypot(dx, dz);
     if (len > 0.01) {
@@ -5265,20 +5536,59 @@ export class GameEngine implements IGameController {
     enemyId: EnemyId,
     x: number,
     z: number,
-    eliteScale = 1.0
+    eliteScale = 1.0,
+    forcedEliteAffix?: EliteAffixId
   ): EnemyEntity {
     const cfg = ENEMIES[enemyId];
     const diffCfg = DIFFICULTIES[this.difficulty];
     const waveCfg = this.currentWaveConfig;
 
-    const maxHp = Math.round(cfg.maxHp * waveCfg.hpMultiplier * diffCfg.enemyHpMult * eliteScale);
-    const damage = Math.round(cfg.damage * waveCfg.damageMultiplier * diffCfg.enemyDamageMult * eliteScale);
-    const speed = cfg.speed * waveCfg.speedMultiplier * diffCfg.enemySpeedMult;
+    let maxHp = Math.round(cfg.maxHp * waveCfg.hpMultiplier * diffCfg.enemyHpMult * eliteScale);
+    let damage = Math.round(cfg.damage * waveCfg.damageMultiplier * diffCfg.enemyDamageMult * eliteScale);
+    let speed = cfg.speed * waveCfg.speedMultiplier * diffCfg.enemySpeedMult;
+    let armor = cfg.armor;
 
     const rig = createEnemyMesh(enemyId);
     const baseY = cfg.isFlying ? 1.4 : 0;
     rig.group.position.set(x, baseY, z);
     rig.setHealthRatio(1);
+
+    // V7: Wave 3+ Elite Variant promotion (~15% chance for non-boss, non-mini_drone, or forced via debug)
+    let eliteAffix: EliteAffixId | undefined;
+    let eliteHaloMesh: THREE.Mesh | undefined;
+    if (!cfg.isBoss) {
+      if (forcedEliteAffix) {
+        eliteAffix = forcedEliteAffix;
+      } else if (enemyId !== 'mini_drone' && this.waveNumber >= 3 && Math.random() < 0.15) {
+        eliteAffix =
+          ELITE_AFFIX_LIST[Math.floor(Math.random() * ELITE_AFFIX_LIST.length)].id;
+      }
+    }
+
+    if (eliteAffix) {
+      const affix = ELITE_AFFIXES[eliteAffix];
+      maxHp = Math.round(maxHp * affix.hpMult);
+      speed *= affix.speedMult;
+      damage = Math.round(damage * affix.damageMult);
+      armor = clamp(armor + affix.armorBonus, 0, 0.75);
+      rig.group.scale.multiplyScalar(1.22);
+
+      // Rotating 3D Crown Halo Ring mounted above enemy mesh (owned geometry/material for safe disposeObject3D)
+      const haloRadius = Math.max(0.68, cfg.collisionRadius * 0.92);
+      const haloGeo = new THREE.TorusGeometry(haloRadius, 0.085, 8, 18);
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(affix.accentColor).multiplyScalar(1.95),
+        transparent: true,
+        opacity: 0.94,
+        toneMapped: false,
+      });
+      const halo = new THREE.Mesh(haloGeo, haloMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 1.9 + cfg.visualScale * 0.45;
+      rig.group.add(halo);
+      eliteHaloMesh = halo;
+    }
+
     this.entitiesRoot.add(rig.group);
 
     const skillCooldowns: Record<string, number> = {};
@@ -5300,7 +5610,7 @@ export class GameEngine implements IGameController {
       hp: maxHp,
       maxHp,
       shield: 0,
-      armor: cfg.armor,
+      armor,
       speed,
       damage,
       attackTimer: 0.4,
@@ -5318,6 +5628,8 @@ export class GameEngine implements IGameController {
       blinkTimer: (cfg.blinkCooldown ?? 5.5) * 0.65,
       spawnTimer: (cfg.spawnInterval ?? 6.5) * 0.7,
       spawnedCount: 0,
+      eliteAffix,
+      eliteHaloMesh,
       skillCooldowns,
       activeSkill: null,
       rig,
@@ -5352,6 +5664,14 @@ export class GameEngine implements IGameController {
       if (enemy.hitFlash > 0) {
         enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 5.0);
         enemy.rig.setHitFlash(enemy.hitFlash);
+      }
+
+      // Rotate & bob Elite 3D Crown Halo Ring
+      if (enemy.eliteHaloMesh) {
+        enemy.eliteHaloMesh.rotation.z = this.simTime * 2.5 + enemy.uid;
+        enemy.eliteHaloMesh.rotation.x = Math.PI / 2 + Math.sin(this.simTime * 2.1 + enemy.uid) * 0.14;
+        enemy.eliteHaloMesh.position.y =
+          1.9 + cfg.visualScale * 0.45 + Math.sin(this.simTime * 4.0 + enemy.uid) * 0.13;
       }
 
       // Burn DoT tick
@@ -5783,6 +6103,7 @@ export class GameEngine implements IGameController {
             act.phase = 'active';
             act.timer = 2.8;
             act.beamTickAccum = 0;
+            this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, 2.8, '#ef4444');
             audioEngine.playOrbitalStrike();
             this.addCameraShake(0.9);
           } else if (sk.id === 'singularity_nova') {
@@ -5991,6 +6312,7 @@ export class GameEngine implements IGameController {
       const barrageSpots: Array<{ x: number; z: number }> = [];
       if (sk.id === 'seismic_slam') {
         this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, sk.windup, '#ef4444');
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius * 0.52, sk.windup, '#fb923c');
       } else if (sk.id === 'rift_charge') {
         const midX = boss.x + (dx / d) * 8;
         const midZ = boss.z + (dz / d) * 8;
@@ -6011,7 +6333,8 @@ export class GameEngine implements IGameController {
       } else if (sk.id === 'annihilation_beam') {
         this.vfx.spawnTelegraphRing(new THREE.Vector3(targetX, 0, targetZ), 4.5, sk.windup, '#ef4444');
       } else if (sk.id === 'eclipse_spokes') {
-        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), 9.5, sk.windup, '#f59e0b');
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, sk.windup, '#f59e0b');
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), 9.5, sk.windup, '#ef4444');
       } else if (sk.id === 'singularity_nova') {
         barrageSpots.push({ x: this.playerX, z: this.playerZ });
         barrageSpots.push({
@@ -6132,12 +6455,19 @@ export class GameEngine implements IGameController {
     }
     enemy.hp -= remaining;
 
+    const roundedDmg = Math.round(finalDamage);
     if (source === 'player') {
-      this.runStats.damageDealtPlayer += Math.round(finalDamage);
+      this.runStats.damageDealtPlayer += roundedDmg;
+      if (!this.isDebugKill) {
+        this.playerDmgSamples.push({ t: this.simTime, dmg: finalDamage });
+      }
     } else {
-      this.runStats.damageDealtTowers += Math.round(finalDamage);
+      this.runStats.damageDealtTowers += roundedDmg;
+      if (!this.isDebugKill) {
+        this.towerDmgSamples.push({ t: this.simTime, dmg: finalDamage });
+      }
       if (sourceTower) {
-        sourceTower.totalDamage += Math.round(finalDamage);
+        sourceTower.totalDamage += roundedDmg;
       }
     }
 
@@ -6238,6 +6568,15 @@ export class GameEngine implements IGameController {
     if (!this.isDebugKill) {
       this.comboCount += 1;
       this.comboTimer = COMBO_DURATION;
+      const chargeGain = cfg.isBoss
+        ? SUPERWEAPON_CONSTANTS.bossKillCharge
+        : enemy.eliteAffix
+          ? SUPERWEAPON_CONSTANTS.eliteKillCharge
+          : SUPERWEAPON_CONSTANTS.killCharge;
+      this.superweaponCharge = Math.min(
+        SUPERWEAPON_CONSTANTS.maxCharge,
+        this.superweaponCharge + chargeGain
+      );
     }
     const baseKillScore = cfg.isBoss ? 2500 : cfg.xpDrop * 4;
     this.runStats.score += Math.round(baseKillScore * this.getComboScoreMultiplier());
@@ -6369,6 +6708,34 @@ export class GameEngine implements IGameController {
       this.spawnPickup('crystal', enemy.x, enemy.z, 4);
       this.spawnPickup('xp', enemy.x, enemy.z, 25);
       this.spawnFloatingText(enemy.x, 2.6, enemy.z, '守卫击破! +12废料 +4晶核', '#f59e0b', 1.15);
+    }
+
+    // V7 Elite Variant bonus bounty (Crystal, XP, Chrono Shards + Achievement)
+    if (enemy.eliteAffix) {
+      const affix = ELITE_AFFIXES[enemy.eliteAffix];
+      const bonusChrono = Math.max(1, Math.round(affix.bonusChrono * diffCfg.chronoShardMult));
+      const bonusCrystal = Math.max(
+        1,
+        Math.round(affix.bonusCrystal * stats.crystalGainMult * diffCfg.resourceDropMult)
+      );
+      const bonusXp = Math.max(1, Math.round(affix.bonusXp * stats.xpGainMult * diffCfg.xpMult));
+      this.spawnPickup('crystal', enemy.x, enemy.z, bonusCrystal);
+      this.spawnPickup('xp', enemy.x, enemy.z, bonusXp);
+      this.runStats.chronoShardsEarned += bonusChrono;
+      this.runStats.score += Math.round(450 * this.getComboScoreMultiplier());
+      this.elitesKilledThisRun += 1;
+      this.spawnFloatingText(
+        enemy.x,
+        2.9,
+        enemy.z,
+        `★ 击杀精英 (+${bonusChrono} 碎片)`,
+        affix.accentColor,
+        1.28
+      );
+      this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.25, enemy.z), 4.2, affix.accentColor, 0.48);
+      if (this.elitesKilledThisRun >= 5) {
+        this.tryUnlockAchievement('ach_elite_hunter');
+      }
     }
   }
 
@@ -7582,6 +7949,7 @@ export class GameEngine implements IGameController {
         z: rz,
         captureProgress: 0,
         captured: false,
+        fireCooldown: 0,
         rig,
       });
     }
@@ -7616,6 +7984,96 @@ export class GameEngine implements IGameController {
             this.completeRelayCapture(relay);
           }
         }
+      } else if (relay.config.isDefenseBastion) {
+        // V7: Capturable Ancient Defense Bastion autonomous long-range cannon
+        relay.fireCooldown = Math.max(0, relay.fireCooldown - dt);
+        if (relay.fireCooldown <= 0 && this.enemies.length > 0) {
+          const range = relay.config.turretRange ?? 36;
+          const rangeSq = range * range;
+          let bestTarget: EnemyEntity | null = null;
+          let bestScore = -Infinity;
+
+          for (const enemy of this.enemies) {
+            if (enemy.hp <= 0) continue;
+            if (enemy.isGuardian && !enemy.guardianAggro) continue;
+            const dSq = distSq2D(relay.x, relay.z, enemy.x, enemy.z);
+            if (dSq > rangeSq) continue;
+            const eCfg = ENEMIES[enemy.enemyId];
+            const dist = Math.sqrt(dSq);
+            const score =
+              (eCfg.isBoss ? 100000 : 0) +
+              (enemy.eliteAffix ? 12000 : 0) +
+              enemy.maxHp * 2.5 -
+              dist * 40;
+            if (score > bestScore) {
+              bestScore = score;
+              bestTarget = enemy;
+            }
+          }
+
+          if (bestTarget) {
+            const yaw = Math.atan2(bestTarget.x - relay.x, bestTarget.z - relay.z);
+            relay.rig.aimTurret?.(yaw);
+            relay.rig.triggerFireRecoil?.();
+            relay.fireCooldown = 1 / Math.max(0.2, relay.config.turretFireRate ?? 1.0);
+
+            const dmg = Math.round(
+              (relay.config.turretDamage ?? 88) * (1 + this.waveNumber * 0.08)
+            );
+            const splashDmg = Math.round(dmg * 0.55);
+            const splashRadius = 2.2;
+            const armorIgnore = relay.config.id === 'relay_obsidian_bastion' ? 0.35 : 0.15;
+
+            const tx = bestTarget.x;
+            const ty = bestTarget.y;
+            const tz = bestTarget.z;
+            const targetUid = bestTarget.uid;
+
+            const from = relay.rig.getBeamAnchor();
+            const to = new THREE.Vector3(tx, ty + 0.9, tz);
+            this.vfx.spawnTracer(from, to, relay.config.accentColor, 0.22);
+            this.vfx.spawnBurst(to, relay.config.accentColor, 10, 8, 0.24);
+            this.vfx.spawnShockwave(
+              new THREE.Vector3(tx, 0.2, tz),
+              splashRadius * 1.15,
+              relay.config.accentColor,
+              0.32
+            );
+            audioEngine.playBastionFire();
+
+            this.damageEnemy(
+              bestTarget,
+              dmg,
+              'tower',
+              false,
+              undefined,
+              relay.config.accentColor,
+              false,
+              armorIgnore
+            );
+
+            // Small splash damage (2.2m) around impact point
+            for (let j = this.enemies.length - 1; j >= 0; j--) {
+              const other = this.enemies[j];
+              if (!other || other.hp <= 0 || other.uid === targetUid) continue;
+              if (
+                dist2D(tx, tz, other.x, other.z) <=
+                splashRadius + ENEMIES[other.enemyId].collisionRadius
+              ) {
+                this.damageEnemy(
+                  other,
+                  splashDmg,
+                  'tower',
+                  false,
+                  undefined,
+                  relay.config.accentColor,
+                  false,
+                  armorIgnore * 0.5
+                );
+              }
+            }
+          }
+        }
       }
       relay.rig.update(this.simTime, dt, relay.captureProgress, relay.captured);
     }
@@ -7642,27 +8100,53 @@ export class GameEngine implements IGameController {
 
     this.recomputePowerGrid();
 
-    this.spawnFloatingText(
-      relay.x,
-      3.4,
-      relay.z,
-      `中继并网! +${relay.config.powerBonusMw} MW`,
-      relay.config.accentColor,
-      1.35
-    );
-    this.showBanner(
-      `中继站并网 · ${relay.config.name}`,
-      `+${relay.config.powerBonusMw} MW 永久电网功率 · 每波 +${relay.config.waveScrapBonus}废料 +${relay.config.waveCrystalBonus}晶核`,
-      relay.config.accentColor,
-      4.5
-    );
-    this.narrative.triggerCustom(
-      'A.R.I.A.',
-      '方舟战略核心 AI',
-      `${relay.config.name}已接入曙光前哨电网！永久供电 +${relay.config.powerBonusMw} MW，每波次将自动回传 +${relay.config.waveScrapBonus} 废料与 +${relay.config.waveCrystalBonus} 晶核。`,
-      6.0,
-      'urgent'
-    );
+    if (relay.config.isDefenseBastion) {
+      this.tryUnlockAchievement('ach_bastion_commander');
+      const range = relay.config.turretRange ?? 36;
+      this.spawnFloatingText(
+        relay.x,
+        3.4,
+        relay.z,
+        `重炮堡上线! +${relay.config.powerBonusMw} MW`,
+        relay.config.accentColor,
+        1.35
+      );
+      this.showBanner(
+        `防卫炮堡上线 · ${relay.config.name}`,
+        `自动重炮火力激活 (${range}m射程) · +${relay.config.powerBonusMw} MW 永久电力`,
+        relay.config.accentColor,
+        4.6
+      );
+      this.narrative.triggerCustom(
+        'A.R.I.A.',
+        '方舟战略核心 AI',
+        `${relay.config.name}已完成重启并接入防线！永久并网 +${relay.config.powerBonusMw} MW，炮塔将以 ${range}m 超远射程自动狙杀入侵异星单位。`,
+        6.2,
+        'urgent'
+      );
+    } else {
+      this.spawnFloatingText(
+        relay.x,
+        3.4,
+        relay.z,
+        `中继并网! +${relay.config.powerBonusMw} MW`,
+        relay.config.accentColor,
+        1.35
+      );
+      this.showBanner(
+        `中继站并网 · ${relay.config.name}`,
+        `+${relay.config.powerBonusMw} MW 永久电网功率 · 每波 +${relay.config.waveScrapBonus}废料 +${relay.config.waveCrystalBonus}晶核`,
+        relay.config.accentColor,
+        4.5
+      );
+      this.narrative.triggerCustom(
+        'A.R.I.A.',
+        '方舟战略核心 AI',
+        `${relay.config.name}已接入曙光前哨电网！永久供电 +${relay.config.powerBonusMw} MW，每波次将自动回传 +${relay.config.waveScrapBonus} 废料与 +${relay.config.waveCrystalBonus} 晶核。`,
+        6.0,
+        'urgent'
+      );
+    }
     this.broadcastSnapshot();
   }
 
@@ -8102,7 +8586,13 @@ export class GameEngine implements IGameController {
         x: e.x,
         z: e.z,
         kind: isBoss ? 'boss' : 'enemy',
-        color: isBoss ? '#ef4444' : e.isGuardian && !e.guardianAggro ? '#f59e0b' : '#f43f5e',
+        color: isBoss
+          ? '#ef4444'
+          : e.eliteAffix
+            ? ELITE_AFFIXES[e.eliteAffix].accentColor
+            : e.isGuardian && !e.guardianAggro
+              ? '#f59e0b'
+              : '#f43f5e',
       });
     }
     for (const n of this.resourceNodes) {
@@ -8125,7 +8615,7 @@ export class GameEngine implements IGameController {
         x: relay.x,
         z: relay.z,
         kind: 'relay',
-        color: relay.captured ? '#22d3ee' : '#facc15',
+        color: relay.captured ? relay.config.accentColor : '#facc15',
       });
     }
     for (const d of this.drones) {
@@ -8140,6 +8630,13 @@ export class GameEngine implements IGameController {
     const currentBiome: BiomeId = getBiomeAt(this.playerX, this.playerZ);
     const inOutpostSafeZone = Math.hypot(this.playerX, this.playerZ) < GAME_CONSTANTS.beaconPlateauRadius;
     const synergies: ActiveSynergyStatus[] = this.upgradeSystem.getSynergyStatuses();
+    let capturedBastionCount = 0;
+    for (const relay of this.worldRelays) {
+      if (relay.captured && relay.config.isDefenseBastion) {
+        capturedBastionCount++;
+      }
+    }
+    const telemetry = this.computeTelemetrySnapshot(stats);
 
     return {
       screen: this.screen,
@@ -8199,6 +8696,14 @@ export class GameEngine implements IGameController {
       capturingRelay: this.capturingRelay ? { ...this.capturingRelay } : null,
       activeDronesCount: this.drones.length,
       weatherState: this.weatherState,
+
+      superweaponCharge: Number(
+        clamp(this.superweaponCharge, 0, SUPERWEAPON_CONSTANTS.maxCharge).toFixed(1)
+      ),
+      superweaponReady: this.superweaponCharge >= SUPERWEAPON_CONSTANTS.maxCharge,
+      superweaponActive: this.superweaponActiveTimer > 0,
+      capturedBastionCount,
+      telemetry,
 
       buildModeTowerId: this.buildModeTowerId,
       selectedTower,
@@ -8306,6 +8811,12 @@ export class GameEngine implements IGameController {
     this.dysonAutoFlareTimer = 12.0;
     this.orbitalArrayTimer = 1.6;
     this.voidNovaDepth = 0;
+    this.superweaponActiveTimer = 0;
+    this.superweaponElapsed = 0;
+    this.superweaponBaseDamage = 0;
+    this.superweaponPulseStage = 0;
+    this.playerDmgSamples = [];
+    this.towerDmgSamples = [];
     this.floatingTexts = [];
     this.activeSpawnGroups = [];
     this.powerGridVisuals.rebuildLinks([]);
@@ -8395,6 +8906,8 @@ export class GameEngine implements IGameController {
     this.keysDown.clear();
     this.mouseLeftDown = false;
     this.armoryDragActive = false;
+    this.touchMoveX = 0;
+    this.touchMoveZ = 0;
   };
 
   private readonly onContextMenu = (e: MouseEvent): void => {
@@ -8568,13 +9081,28 @@ export class GameEngine implements IGameController {
         return;
       }
       if (e.code === 'KeyR') {
-        this.repairSelectedTower();
+        const selTower = this.towers.find((t) => t.uid === this.selectedTowerUid);
+        if (selTower && selTower.hp < selTower.maxHp) {
+          this.repairSelectedTower();
+          return;
+        }
+        if (this.superweaponCharge >= SUPERWEAPON_CONSTANTS.maxCharge) {
+          this.triggerSuperweapon();
+          return;
+        }
         return;
       }
       if (e.code === 'KeyX') {
         this.sellSelectedTower();
         return;
       }
+    }
+
+    if (e.code === 'KeyR') {
+      if (this.superweaponCharge >= SUPERWEAPON_CONSTANTS.maxCharge) {
+        this.triggerSuperweapon();
+      }
+      return;
     }
 
     if (e.code === 'KeyB') {
@@ -8746,6 +9274,26 @@ export class GameEngine implements IGameController {
         this.waveNumber = Math.max(this.waveNumber, 10);
         this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, 10);
         this.triggerVictory();
+      },
+      chargeSuperweapon: () => {
+        this.superweaponCharge = SUPERWEAPON_CONSTANTS.maxCharge;
+        this.broadcastSnapshot();
+      },
+      spawnElite: (affix?: EliteAffixId) => {
+        if (this.screen !== 'playing') return;
+        if (this.phase === 'day') {
+          this.phase = 'night';
+        }
+        const chosenAffix =
+          affix ?? ELITE_AFFIX_LIST[Math.floor(Math.random() * ELITE_AFFIX_LIST.length)].id;
+        this.enemiesTotalInWave += 1;
+        const rx = (Math.random() - 0.5) * 6;
+        const rz = -19 - Math.random() * 4;
+        const elite = this.spawnEnemyAt('carapace_brute', rx, rz, 1.0, chosenAffix);
+        const affixCfg = ELITE_AFFIXES[chosenAffix];
+        this.vfx.spawnShockwave(new THREE.Vector3(elite.x, 0.25, elite.z), 5.0, affixCfg.accentColor, 0.55);
+        this.spawnFloatingText(elite.x, 2.8, elite.z, affixCfg.label, affixCfg.accentColor, 1.25);
+        this.broadcastSnapshot();
       },
     };
   }
