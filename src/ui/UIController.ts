@@ -8,6 +8,7 @@ import {
   BIOMES,
   DIFFICULTY_LIST,
   FIELD_LOGS,
+  GEAR_SETS,
   MECHS,
   MECH_LIST,
   RARITY_LABELS,
@@ -56,6 +57,7 @@ import {
   type ArmoryFilter,
   type CodexTab,
   countEquippedGear,
+  getGearSetTooltip,
   getSynergyTooltip,
   renderArmoryModalContent,
   renderBuildSummaryHtml,
@@ -98,6 +100,7 @@ export class UIController {
   private lastInRunArmoryKey = '';
   private lastHudMechKey = '';
   private lastSynergyKey = '';
+  private lastGearSetKey = '';
   private lastDraftKey = '';
   private lastPauseBuildKey = '';
   private lastPauseSettingsKey = '';
@@ -133,6 +136,7 @@ export class UIController {
   private titlePreviewCallsignEl!: HTMLElement;
   private titlePreviewNameEl!: HTMLElement;
   private titleMechButtons = new Map<MechId, HTMLButtonElement>();
+  private armoryEvoButtons = new Map<0 | 1 | 2 | 3, HTMLButtonElement>();
   private difficultyButtons = new Map<DifficultyId, HTMLButtonElement>();
 
   // HUD Top-Left refs
@@ -153,6 +157,7 @@ export class UIController {
   private biomeGuardiansEl!: HTMLElement;
   private biomeHazardEl!: HTMLElement;
   private hudSynergiesEl!: HTMLElement;
+  private hudGearSetsEl!: HTMLElement;
 
   // HUD Top-Center refs
   private waveNumberEl!: HTMLElement;
@@ -331,14 +336,30 @@ export class UIController {
       <section class="screen-title" id="screen-title" aria-label="主菜单">
         <div class="title-vignette"></div>
 
-        <!-- Floating Live 3D Showcase Badge (Visible only when Title Armory Side-Panel is open) -->
-        <div class="armory-live-stage-badge" aria-hidden="true">
-          <div class="armory-stage-kicker mono">LIVE 3D SHOWCASE // OUTPOST DAWN</div>
-          <div class="armory-stage-name-row">
-            <span class="armory-stage-callsign mono" id="title-preview-callsign">ECHO-7</span>
-            <span class="armory-stage-name" id="title-preview-name">回声七号 · 工程先锋</span>
+        <!-- Floating Live 3D Showcase Control Bar (Visible when Title Armory Side-Panel is open) -->
+        <div class="armory-live-stage-badge armory-live-badge interactive" role="region" aria-label="3D 机甲实时预览控制栏">
+          <div class="armory-stage-top">
+            <div>
+              <div class="armory-stage-kicker mono">LIVE 3D SHOWCASE // OUTPOST DAWN</div>
+              <div class="armory-stage-name-row">
+                <span class="armory-stage-callsign mono" id="title-preview-callsign">ECHO-7</span>
+                <span class="armory-stage-name" id="title-preview-name">回声七号 · 工程先锋</span>
+              </div>
+            </div>
           </div>
-          <div class="armory-stage-hint mono">实时预览机甲涂装、主武核心、护甲与背部挂载 · 按 [ESC] 返回</div>
+          <div class="armory-showcase-controls">
+            <div class="armory-evo-switcher" role="group" aria-label="进化形态预览切换">
+              <button type="button" class="armory-evo-btn mono active" data-action="armory-evo-tier" data-tier="0" data-testid="armory-evo-0" aria-pressed="true">LV.1</button>
+              <button type="button" class="armory-evo-btn mono" data-action="armory-evo-tier" data-tier="1" data-testid="armory-evo-1" aria-pressed="false">EVO I</button>
+              <button type="button" class="armory-evo-btn mono" data-action="armory-evo-tier" data-tier="2" data-testid="armory-evo-2" aria-pressed="false">EVO II</button>
+              <button type="button" class="armory-evo-btn mono is-apex" data-action="armory-evo-tier" data-tier="3" data-testid="armory-evo-3" aria-pressed="false">APEX</button>
+            </div>
+            <div class="armory-rotate-group" role="group" aria-label="360度视角旋转">
+              <button type="button" class="armory-rotate-btn" data-action="armory-rotate" data-dir="-1" data-testid="armory-rotate-left" title="向左旋转机甲 360°" aria-label="向左旋转">⟲</button>
+              <button type="button" class="armory-rotate-btn" data-action="armory-rotate" data-dir="1" data-testid="armory-rotate-right" title="向右旋转机甲 360°" aria-label="向右旋转">⟳</button>
+            </div>
+          </div>
+          <div class="armory-stage-hint mono">拖拽3D画面可360°旋转 · 切换形态实时预览外观 · 按 [ESC] 返回</div>
         </div>
 
         <div class="title-shell">
@@ -372,8 +393,8 @@ export class UIController {
                     </div>
                   </div>
                   <div class="mech-card-skills">
-                    <span class="mech-skill-pill"><kbd>Q</kbd><span>${escapeHtml(m.qSkillName)}</span></span>
-                    <span class="mech-skill-pill"><kbd>E</kbd><span>${escapeHtml(m.eSkillName)}</span></span>
+                    <span class="mech-skill-pill" title="Q: ${escapeHtml(m.qSkillName)}"><kbd>Q</kbd><span>${escapeHtml(m.qSkillName)}</span></span>
+                    <span class="mech-skill-pill" title="E: ${escapeHtml(m.eSkillName)}"><kbd>E</kbd><span>${escapeHtml(m.eSkillName)}</span></span>
                   </div>
                 </button>
               `).join('')}
@@ -513,6 +534,7 @@ export class UIController {
           </div>
 
           <div class="hud-synergies" id="hud-synergies"></div>
+          <div class="hud-gear-sets hidden" id="hud-gear-sets" data-testid="hud-gear-sets"></div>
 
           <!-- A.R.I.A. Comms Toast (Flow-stacked below synergies so it never overlaps) -->
           <aside class="comms-toast hidden interactive" id="comms-toast" data-action="dismiss-transmission" data-testid="btn-dismiss-transmission" aria-live="polite">
@@ -1017,6 +1039,9 @@ export class UIController {
     for (const m of MECH_LIST) {
       this.titleMechButtons.set(m.id, q(`[data-testid="mech-card-${m.id}"]`));
     }
+    for (const tier of [0, 1, 2, 3] as const) {
+      this.armoryEvoButtons.set(tier, q(`[data-testid="armory-evo-${tier}"]`));
+    }
     for (const d of DIFFICULTY_LIST) {
       this.difficultyButtons.set(d.id, q(`[data-difficulty="${d.id}"]`));
     }
@@ -1039,6 +1064,7 @@ export class UIController {
     this.biomeGuardiansEl = q('#hud-biome-guardians');
     this.biomeHazardEl = q('#hud-biome-hazard');
     this.hudSynergiesEl = q('#hud-synergies');
+    this.hudGearSetsEl = q('#hud-gear-sets');
 
     // Top-Center
     this.waveNumberEl = q('#hud-wave-number');
@@ -1327,6 +1353,30 @@ export class UIController {
         const slot = actionEl.dataset.slot as GearSlot | undefined;
         if (slot) {
           this.controller.unequipGearSlot(slot);
+        }
+        break;
+      }
+
+      case 'forge-gear': {
+        const gearId = actionEl.dataset.gearId as GearId | undefined;
+        if (gearId) {
+          this.controller.upgradeEquipment(gearId);
+        }
+        break;
+      }
+
+      case 'armory-evo-tier': {
+        const tier = Number(actionEl.dataset.tier);
+        if (tier === 0 || tier === 1 || tier === 2 || tier === 3) {
+          this.controller.setArmoryPreviewEvoTier(tier);
+        }
+        break;
+      }
+
+      case 'armory-rotate': {
+        const dir = Number(actionEl.dataset.dir);
+        if (dir === -1 || dir === 1) {
+          this.controller.rotateArmoryPreview(dir * 0.65);
         }
         break;
       }
@@ -1672,6 +1722,12 @@ export class UIController {
       btn.setAttribute('aria-pressed', String(active));
     }
 
+    for (const [tier, btn] of this.armoryEvoButtons.entries()) {
+      const active = tier === snapshot.armoryPreviewEvoTier;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
     this.syncDifficultySelection();
   }
 
@@ -1712,7 +1768,7 @@ export class UIController {
     const p = snap.profile;
     const key =
       this.titleDrawer === 'armory'
-        ? `armory|${p.selectedMechId}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}`
+        ? `armory|${p.selectedMechId}|${p.chronoShards}|${snap.armoryPreviewEvoTier}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}`
         : this.titleDrawer === 'hangar'
           ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
           : this.titleDrawer === 'codex'
@@ -1736,6 +1792,8 @@ export class UIController {
       this.titleDrawerPanel.innerHTML = renderArmoryModalContent(p, {
         mode: 'title',
         activeFilter: this.armoryFilter,
+        previewEvolutionTier: snap.armoryPreviewEvoTier,
+        activeGearSets: snap.activeGearSets,
       });
     } else if (this.titleDrawer === 'hangar') {
       this.titleDrawerPanel.innerHTML = renderHangarModalContent(p);
@@ -1765,7 +1823,7 @@ export class UIController {
     }
 
     const p = snap.profile;
-    const key = `inrun|${p.selectedMechId}|${snap.evolutionTier}|${snap.level}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}`;
+    const key = `inrun|${p.selectedMechId}|${p.chronoShards}|${snap.evolutionTier}|${snap.level}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}`;
     if (key === this.lastInRunArmoryKey) return;
 
     const prevScrollTop =
@@ -1779,6 +1837,7 @@ export class UIController {
       activeFilter: this.armoryFilter,
       currentEvolutionTier: snap.evolutionTier,
       currentLevel: snap.level,
+      activeGearSets: snap.activeGearSets,
     });
 
     if (prevScrollTop > 0) {
@@ -1821,6 +1880,7 @@ export class UIController {
     if (hudMechKey !== this.lastHudMechKey) {
       this.lastHudMechKey = hudMechKey;
       this.hudMechCallsignEl.textContent = activeMech.callsign;
+      this.hudMechCallsignEl.className = `survivor-callsign mono mech-${activeMechId}`;
       this.hudMechCallsignEl.style.color = activeMech.accentColor;
       this.hudMechNameEl.textContent = MECH_SHORT_NAMES[activeMechId];
 
@@ -1843,6 +1903,8 @@ export class UIController {
         铁壁能量穹顶: '铁壁穹顶',
         光子刃风暴: '光子风暴',
         量子超频幻影: '量子幻影',
+        星穹轨道光矛: '恒星光矛',
+        戴森聚变矩阵: '戴森矩阵',
       };
       this.skillOrbitalNameEl.textContent = shortSkillLabel[activeMech.qSkillName] ?? activeMech.qSkillName;
       this.skillOrbitalBtn.title = `${activeMech.qSkillName} (Q)：${activeMech.qSkillDesc}`;
@@ -1897,6 +1959,31 @@ export class UIController {
               <span class="syn-glyph">${cfg.iconGlyph}</span>
               <span class="syn-name">${escapeHtml(cfg.name)}</span>
               <span class="syn-count mono">${s.count >= 4 ? `★${s.count}` : `${s.count}/4`}</span>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Active Equipment Set Resonance pills (2/4 or 4/4 only, diffed)
+    const activeSets = (snapshot.activeGearSets ?? []).filter((s) => s.activeTier >= 2);
+    const gearSetKey = activeSets.map((s) => `${s.id}:${s.count}:${s.activeTier}`).join('|');
+    if (gearSetKey !== this.lastGearSetKey) {
+      this.lastGearSetKey = gearSetKey;
+      this.hudGearSetsEl.classList.toggle('hidden', activeSets.length === 0);
+      this.hudGearSetsEl.innerHTML = activeSets
+        .map((s) => {
+          const cfg = GEAR_SETS[s.id];
+          return `
+            <div
+              class="hud-set-pill interactive tier-${s.activeTier}"
+              style="--set-color: ${cfg.accentColor}"
+              data-testid="hud-gear-set-${s.id}"
+              title="${escapeHtml(getGearSetTooltip(s.id, s.count))}"
+            >
+              <span class="hud-set-kicker mono">套装</span>
+              <span class="hud-set-name">${escapeHtml(cfg.name)}</span>
+              <span class="hud-set-count mono">${s.count}/4</span>
             </div>
           `;
         })

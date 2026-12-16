@@ -44,6 +44,7 @@ export interface TowerEntity {
   combatIncomeTimer: number;
   kills: number;
   totalDamage: number;
+  pulseCount: number;
   targetPriority: TowerTargetPriority;
   isPowered: boolean;
   rig: TowerVisualRig;
@@ -271,7 +272,8 @@ export interface GameDebugHook {
   placeTowerAt(towerId: TowerId, x: number, z: number): boolean;
   launchWaveNow(): void;
   killAllEnemies(): void;
-  spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan'): void;
+  spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan' | 'void_sovereign'): void;
+  grantChronoShards?(amount: number): void;
   damageBeacon(amount: number): void;
   movePlayerTo(x: number, z: number): void;
   captureRelay(relayId: string): boolean;

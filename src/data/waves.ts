@@ -287,9 +287,10 @@ export function generateEndlessWave(waveNumber: number): WaveConfig {
   const n = Math.max(11, Math.floor(waveNumber));
   const endlessTier = n - 10; // 1 for Wave 11, 2 for Wave 12, etc.
 
-  const isOverlordWave = n % 5 === 0;
-  const isBehemothWave = !isOverlordWave && n % 3 === 0;
-  const isBossWave = isOverlordWave || isBehemothWave;
+  const isSovereignWave = n >= 15 && n % 10 === 5;
+  const isOverlordWave = !isSovereignWave && n % 5 === 0;
+  const isBehemothWave = !isSovereignWave && !isOverlordWave && n % 3 === 0;
+  const isBossWave = isSovereignWave || isOverlordWave || isBehemothWave;
 
   // Deterministic 4-direction rotation
   const baseDirIdx = (endlessTier * 3) % ALL_DIRECTIONS.length;
@@ -379,6 +380,17 @@ export function generateEndlessWave(waveNumber: number): WaveConfig {
     });
   }
 
+  if (isSovereignWave) {
+    groups.push({
+      enemyId: 'void_sovereign',
+      count: 1,
+      delay: 6.0,
+      interval: 1.0,
+      direction: pickDir(0),
+      eliteScale: Number((1 + endlessTier * 0.05).toFixed(2)),
+    });
+  }
+
   if (isOverlordWave) {
     groups.push({
       enemyId: 'overlord_leviathan',
@@ -390,17 +402,21 @@ export function generateEndlessWave(waveNumber: number): WaveConfig {
     });
   }
 
-  const title = isOverlordWave
-    ? `无尽余烬 · 主宰降临 #${endlessTier}`
-    : isBehemothWave
-      ? `无尽余烬 · 泰坦狂潮 #${endlessTier}`
-      : `无尽余烬 · 裂隙潮汐 #${endlessTier}`;
+  const title = isSovereignWave
+    ? `无尽余烬 · 星蚀君主 #${endlessTier}`
+    : isOverlordWave
+      ? `无尽余烬 · 主宰降临 #${endlessTier}`
+      : isBehemothWave
+        ? `无尽余烬 · 泰坦狂潮 #${endlessTier}`
+        : `无尽余烬 · 裂隙潮汐 #${endlessTier}`;
 
-  const alertText = isOverlordWave
-    ? `无尽第 ${n} 波：虚空主宰再度重构降临，所有防御单元进入极限过载！`
-    : isBehemothWave
-      ? `无尽第 ${n} 波：裂隙巨兽率领强化虫群突袭，切勿松懈防线！`
-      : `无尽第 ${n} 波：高能异星潮汐涌来，敌军强度倍率 ×${hpMultiplier}！`;
+  const alertText = isSovereignWave
+    ? `无尽第 ${n} 波：远古终极领主「虚空君主·星蚀级」降临曙光前哨！击溃它必获传说/神装空投！`
+    : isOverlordWave
+      ? `无尽第 ${n} 波：虚空主宰再度重构降临，所有防御单元进入极限过载！`
+      : isBehemothWave
+        ? `无尽第 ${n} 波：裂隙巨兽率领强化虫群突袭，切勿松懈防线！`
+        : `无尽第 ${n} 波：高能异星潮汐涌来，敌军强度倍率 ×${hpMultiplier}！`;
 
   return {
     waveNumber: n,
@@ -416,7 +432,7 @@ export function generateEndlessWave(waveNumber: number): WaveConfig {
     groups,
     rewardScrap: 170 + endlessTier * 22,
     rewardCrystal: 42 + endlessTier * 8,
-    rewardChronoShards: isOverlordWave ? 80 : isBehemothWave ? 45 : 25,
+    rewardChronoShards: isSovereignWave ? 150 : isOverlordWave ? 80 : isBehemothWave ? 45 : 25,
     alertText,
   };
 }

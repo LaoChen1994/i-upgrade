@@ -246,9 +246,17 @@ export class AudioEngine {
 
   private startMusicPulseLoop(): void {
     if (this.musicTimerId !== null || typeof window === 'undefined') return;
-    // 16th/8th step tick (~220ms base, adapts character by intensity)
+    // 16th/8th step tick (~235ms base, adapts character by intensity)
     this.musicTimerId = window.setInterval(() => {
-      if (!this.ctx || this.ctx.state !== 'running' || !this.musicGain || this.muted) return;
+      if (
+        !this.ctx ||
+        this.ctx.state !== 'running' ||
+        !this.musicGain ||
+        this.muted ||
+        this.musicVolume <= 0.001
+      ) {
+        return;
+      }
       this.triggerAdaptiveMusicStep();
     }, 235);
   }
@@ -259,18 +267,24 @@ export class AudioEngine {
     const step = this.stepIndex++ % 16;
 
     if (this.intensity === 'title' || this.intensity === 'day') {
-      // Gentle crystalline sci-fi pentatonic shimmer every 4 or 8 steps (non-fatiguing)
+      // Warm deep harmonic anchor tone on downbeat of each 16-step phrase
+      if (step === 0) {
+        const rootFreq = this.intensity === 'day' ? 146.83 : 110.0;
+        this.scheduleMusicTone(rootFreq, 'triangle', 0.055, 0.14, 1.35, 380);
+      }
+      // Gentle crystalline sci-fi pentatonic shimmer every 4 or 6 steps (non-fatiguing)
       if (step === 0 || step === 6 || step === 10) {
         const notes =
           this.intensity === 'day'
-            ? [293.66, 329.63, 440.0, 523.25, 587.33] // D minor / Dorian hopeful
-            : [220.0, 293.66, 349.23, 440.0];
+            ? [293.66, 329.63, 440.0, 523.25, 587.33] // D Dorian hopeful
+            : [220.0, 293.66, 349.23, 440.0, 523.25];
         const freq = notes[(this.stepIndex + step) % notes.length];
-        this.scheduleMusicTone(freq, 'sine', 0.045, 0.08, 0.95, 900);
+        this.scheduleMusicTone(freq, 'sine', 0.045, 0.08, 0.95, 920);
       }
       // Slow breathing wind filter modulation
       if (this.windFilter) {
-        const targetFreq = 320 + Math.sin(now * 0.35) * 110;
+        const targetFreq =
+          (this.intensity === 'day' ? 380 : 310) + Math.sin(now * 0.35) * 105;
         this.windFilter.frequency.setTargetAtTime(targetFreq, now, 0.2);
       }
       return;
@@ -286,7 +300,14 @@ export class AudioEngine {
       ];
       const freq = bassPattern[step];
       const accent = step % 4 === 0 ? 0.14 : 0.085;
-      this.scheduleMusicTone(freq, 'sawtooth', accent, 0.008, 0.19, step % 4 === 0 ? 520 : 340);
+      this.scheduleMusicTone(freq, 'sawtooth', accent, 0.008, 0.19, step % 4 === 0 ? 540 : 340);
+
+      // Subtle atmospheric dark-synth fifth arp on steps 2, 6, 10, 14
+      if (step % 4 === 2) {
+        const arpNotes = [293.66, 349.23, 261.63, 329.63];
+        const arpFreq = arpNotes[Math.floor(step / 4) % arpNotes.length];
+        this.scheduleMusicTone(arpFreq, 'triangle', 0.042, 0.012, 0.26, 760);
+      }
 
       // Subtle muted percussive tick on off-beats
       if (step % 2 === 1) {
@@ -295,7 +316,7 @@ export class AudioEngine {
       return;
     }
 
-    // 'boss' — Intense dark cinematic pulse + syncopated octave synth stabs
+    // 'boss' — Intense dark cinematic pulse + syncopated octave synth stabs + brass tension
     const bossBass = [
       73.42, 73.42, 146.83, 73.42,
       77.78, 73.42, 155.56, 73.42,
@@ -304,7 +325,13 @@ export class AudioEngine {
     ];
     const freq = bossBass[step];
     const isHit = step % 4 === 0 || step === 10;
-    this.scheduleMusicTone(freq, 'sawtooth', isHit ? 0.17 : 0.11, 0.006, 0.21, isHit ? 780 : 420);
+    this.scheduleMusicTone(freq, 'sawtooth', isHit ? 0.17 : 0.11, 0.006, 0.21, isHit ? 800 : 430);
+
+    // Dramatic cinematic dark brass/synth harmonic tension stab on bar & syncopated beat
+    if (step === 0 || step === 10) {
+      const stabFreq = step === 0 ? 220.0 : 233.08; // A3 -> Bb3 Phrygian boss tension
+      this.scheduleMusicTone(stabFreq, 'sawtooth', 0.055, 0.018, 0.42, 920);
+    }
 
     if (step % 4 === 0) {
       // Sub-kick pulse
@@ -1252,6 +1279,174 @@ export class AudioEngine {
       volume: 0.06,
       delay: 0.055,
       attack: 0.01,
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // V6.0 Audio V3 — Star Forging, Solaris-0 Solar Lance & Dyson Fusion Matrix
+  // --------------------------------------------------------------------------
+
+  public playForgeUpgrade(rank: number): void {
+    const ctx = this.canPlay('forge_upgrade', 90);
+    if (!ctx) return;
+    const clampedRank = Math.max(1, Math.min(3, Math.floor(rank || 1)));
+    const pitchScale = 1 + (clampedRank - 1) * 0.12;
+
+    // 1. Crisp metallic anvil strike transient + crystalline bell overtones
+    this.playNoise(ctx, {
+      duration: 0.06,
+      volume: 0.16,
+      filterType: 'bandpass',
+      startFreq: 3800 * pitchScale,
+      endFreq: 1900 * pitchScale,
+      q: 3.4,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 587.33 * pitchScale,
+      endFreq: 582.0 * pitchScale,
+      duration: 0.36,
+      volume: 0.2,
+      attack: 0.002,
+    });
+    // Inharmonic metallic anvil ring partials (~2.41x and ~3.82x)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 1415 * pitchScale,
+      duration: 0.42,
+      volume: 0.12,
+      attack: 0.002,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 2245 * pitchScale,
+      duration: 0.28,
+      volume: 0.07,
+      attack: 0.002,
+    });
+
+    // 2. Rising crystalline harmonic shimmer scaled by forge rank (1..3)
+    const shimmerNotes =
+      clampedRank === 1
+        ? [587.33, 880.0, 1174.66]
+        : clampedRank === 2
+          ? [587.33, 739.99, 880.0, 1174.66]
+          : [587.33, 739.99, 880.0, 1174.66, 1479.98];
+
+    shimmerNotes.forEach((freq, idx) => {
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq,
+        endFreq: freq * 1.008,
+        duration: 0.38 + clampedRank * 0.06,
+        volume: 0.11 + (idx === shimmerNotes.length - 1 ? 0.03 : 0),
+        delay: 0.05 + idx * 0.052,
+        attack: 0.008,
+      });
+    });
+  }
+
+  public playSolarLance(): void {
+    const ctx = this.canPlay('solar_lance', 180);
+    if (!ctx) return;
+
+    // 1. Bright golden orbital charge-up ignition sweep
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 440,
+      endFreq: 1760,
+      duration: 0.22,
+      volume: 0.16,
+      attack: 0.008,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 659.25,
+      endFreq: 2217.46,
+      duration: 0.24,
+      volume: 0.11,
+      attack: 0.01,
+    });
+
+    // 2. Resonant golden orbital laser sweep & sub-ignition beam core
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 1174.66,
+      endFreq: 293.66,
+      duration: 0.62,
+      volume: 0.2,
+      delay: 0.09,
+      attack: 0.012,
+      filterType: 'bandpass',
+      filterFreq: 1950,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 165,
+      endFreq: 42,
+      duration: 0.56,
+      volume: 0.3,
+      delay: 0.09,
+      attack: 0.004,
+    });
+    this.playNoise(ctx, {
+      duration: 0.52,
+      volume: 0.18,
+      delay: 0.08,
+      filterType: 'bandpass',
+      startFreq: 4200,
+      endFreq: 950,
+      q: 1.6,
+    });
+  }
+
+  public playDysonMatrix(): void {
+    const ctx = this.canPlay('dyson_matrix', 180);
+    if (!ctx) return;
+
+    // 1. Warm golden harmonic chord deployment (D major 9th celestial bloom)
+    const chord = [293.66, 369.99, 440.0, 659.25];
+    chord.forEach((freq, idx) => {
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        duration: 0.72,
+        volume: 0.13,
+        delay: idx * 0.045,
+        attack: 0.025,
+        filterType: 'lowpass',
+        filterFreq: 2200,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq * 2,
+        duration: 0.58,
+        volume: 0.055,
+        delay: idx * 0.045 + 0.02,
+        attack: 0.03,
+      });
+    });
+
+    // 2. Pulsing Dyson resonator hum (two warm harmonic swells)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 146.83,
+      endFreq: 146.83,
+      duration: 0.52,
+      volume: 0.18,
+      delay: 0.06,
+      attack: 0.09,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 220.0,
+      endFreq: 220.0,
+      duration: 0.48,
+      volume: 0.1,
+      delay: 0.34,
+      attack: 0.08,
+      filterType: 'lowpass',
+      filterFreq: 680,
     });
   }
 

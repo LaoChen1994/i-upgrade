@@ -21,7 +21,8 @@ export type EnemyId =
   | 'void_carrier'
   | 'mini_drone'
   | 'rift_behemoth'
-  | 'overlord_leviathan';
+  | 'overlord_leviathan'
+  | 'void_sovereign';
 
 export type TargetPriority = 'beacon' | 'tower' | 'player' | 'nearest';
 

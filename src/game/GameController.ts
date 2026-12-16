@@ -61,11 +61,14 @@ export interface IGameController {
   setAudioSettings(partial: Partial<AudioSettings>): void;
   dismissTutorial(): void;
 
-  // Mechs & Equipment Armory (V5)
+  // Mechs & Equipment Armory (V5 & V6)
   selectMech(id: MechId): void;
   equipGear(id: GearId): void;
   unequipGearSlot(slot: GearSlot): void;
+  upgradeEquipment(id: GearId): boolean;
   setArmoryPreview(active: boolean): void;
+  setArmoryPreviewEvoTier(tier: 0 | 1 | 2 | 3): void;
+  rotateArmoryPreview(deltaYaw: number): void;
   equipToastGear(): void;
 
   dispose(): void;

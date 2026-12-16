@@ -715,7 +715,7 @@ export function createArkBeaconMesh(): ArkBeaconRig {
 }
 
 // ============================================================================
-// 2. Dynamic Live-Morphing 3D Mech System (3 Mechs x 16 Gear x 4 Evo Tiers)
+// 2. Dynamic Live-Morphing 3D Mech System (4 Mechs x 20 Gear x 4 Evo Tiers + Forging)
 // ============================================================================
 
 interface MechVisualSpec {
@@ -848,6 +848,38 @@ const MECH_VISUAL_SPECS: Record<MechId, MechVisualSpec> = {
     weaponX: 0.25,
     packZ: -0.25,
     strideAmpScale: 1.12,
+  },
+  solaris_0: {
+    id: 'solaris_0',
+    bodyScale: 1.36,
+    armorBaseHex: '#f1f5f9',
+    armorAlbedoHex: '#f8fafc',
+    armorAccentHex: '#f59e0b',
+    armorWorn: false,
+    armorRoughness: 0.24,
+    armorMetalness: 0.72,
+    undersuitBaseHex: '#1e293b',
+    undersuitAlbedoHex: '#334155',
+    undersuitAccentHex: '#38bdf8',
+    jointHex: '#1e293b',
+    accentHex: '#f59e0b',
+    accentEmissiveHex: '#92400e',
+    glowHex: '#38bdf8',
+    glowColorHex: '#e0f2fe',
+    visorHex: '#facc15',
+    visorColorHex: '#fef08a',
+    flameOuterHex: '#f59e0b',
+    flameInnerHex: '#7dd3fc',
+    shieldHealthyHex: '#facc15',
+    reticleHex: '#facc15',
+    chevronHex: '#fde047',
+    legX: 0.195,
+    shoulderX: 0.42,
+    chestScaleX: 0.98,
+    chestScaleZ: 0.98,
+    weaponX: 0.275,
+    packZ: -0.27,
+    strideAmpScale: 1.04,
   },
 };
 
@@ -1130,6 +1162,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   worldEvoAnchor.name = 'WorldEvolutionAnchor';
   group.add(worldEvoAnchor);
 
+  // World-space Forging Star visual trim anchor (orbiting forged star pips at waist/torso height)
+  const forgingStarsAnchor = new THREE.Group();
+  forgingStarsAnchor.name = 'ForgingStarsAnchor';
+  group.add(forgingStarsAnchor);
+
   // --------------------------------------------------------------------------
   // B. Persistent Articulated Skeleton Hierarchy (~1.35x heroic scale)
   // --------------------------------------------------------------------------
@@ -1220,6 +1257,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   // --------------------------------------------------------------------------
   let currentMechId: MechId = initialMechId;
   let currentGear: Partial<Record<GearSlot, GearId>> = {};
+  let currentEquipmentRanks: Partial<Record<GearId, number>> = {};
   let currentEvolutionTier: 0 | 1 | 2 | 3 = 0;
   let currentShieldRatio = 1.0;
   let currentHitFlash = 0;
@@ -1231,16 +1269,28 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   let activeGlowMat: THREE.MeshStandardMaterial | null = null;
   let activeVisorMat: THREE.MeshStandardMaterial | null = null;
   let baseGunFrontGroup: THREE.Group | null = null;
+  let solarisMirrorLeft: THREE.Group | null = null;
+  let solarisMirrorRight: THREE.Group | null = null;
 
   // Gear live animation handles
   let voidCannonSpinRing: THREE.Group | null = null;
+  let solarPrismCore: THREE.Group | null = null;
   let funnelBitLeft: THREE.Group | null = null;
   let funnelBitRight: THREE.Group | null = null;
   let dysonHaloSpinGroup: THREE.Group | null = null;
   let dysonHaloOrbitGroup: THREE.Group | null = null;
+  let orbitalPylonLeft: THREE.Group | null = null;
+  let orbitalPylonRight: THREE.Group | null = null;
+  let orbitalPylonGlowMats: THREE.MeshStandardMaterial[] = [];
   let jetWingGlowMats: THREE.MeshStandardMaterial[] = [];
   let chipHoloRingGroup: THREE.Group | null = null;
   let chipHoloInnerRing: THREE.Object3D | null = null;
+  let singularityCubeGroup: THREE.Group | null = null;
+  let singularityInnerCube: THREE.Object3D | null = null;
+
+  // Forging star trim live animation handles
+  let forgingOrbitGroup: THREE.Group | null = null;
+  let forgingStarPips: THREE.Object3D[] = [];
 
   // Evolution live animation handles
   let evoChevronGroup: THREE.Group | null = null;
@@ -1292,7 +1342,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   };
 
   // --------------------------------------------------------------------------
-  // 1. Rebuild Base 3D Mech Chassis (`echo7` | `titan_x` | `valkyrie_9`)
+  // 1. Rebuild Base 3D Mech Chassis (`echo7` | `titan_x` | `valkyrie_9` | `solaris_0`)
   // --------------------------------------------------------------------------
   const rebuildBaseMech = (mechId: MechId): void => {
     disposeObjectSubtree(pelvisMeshAnchor);
@@ -1306,6 +1356,8 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     baseFlashables = [];
     thrusterCones = [];
     baseGunFrontGroup = null;
+    solarisMirrorLeft = null;
+    solarisMirrorRight = null;
 
     const spec = MECH_VISUAL_SPECS[mechId];
     activeSpec = spec;
@@ -1343,6 +1395,33 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
 
     const isTitan = mechId === 'titan_x';
     const isValkyrie = mechId === 'valkyrie_9';
+    const isSolaris = mechId === 'solaris_0';
+
+    const solarisGoldMat = isSolaris
+      ? registerFlashable(
+          baseFlashables,
+          new THREE.MeshStandardMaterial({
+            color: '#f5c451',
+            emissive: '#78350f',
+            emissiveIntensity: 0.16,
+            roughness: 0.22,
+            metalness: 0.9,
+          })
+        )
+      : accentMat;
+
+    const solarisSunGlowMat = isSolaris
+      ? registerFlashable(
+          baseFlashables,
+          new THREE.MeshStandardMaterial({
+            color: '#fef08a',
+            emissive: '#fde047',
+            emissiveIntensity: 1.3,
+            roughness: 0.12,
+            metalness: 0.22,
+          })
+        )
+      : glowMat;
 
     // --- Pelvis & Utility Belt ---
     const pelvisWidth = isTitan ? 1.22 : isValkyrie ? 0.88 : 1.0;
@@ -1416,6 +1495,62 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         hipFin.position.set(side * 0.25, 0.88, -0.04);
         hipFin.rotation.y = side > 0 ? -0.45 : Math.PI + 0.45;
         pelvisMeshAnchor.add(hipFin);
+      }
+    } else if (isSolaris) {
+      // SOLARIS-0: Regal pearl-white & brushed solar-gold commander waist tassets
+      const frontTabard = new THREE.Mesh(
+        createBeveledExtrude(
+          [
+            [-0.08, -0.2],
+            [0.08, -0.2],
+            [0.12, 0.04],
+            [-0.12, 0.04],
+          ],
+          0.07,
+          0.015,
+          0.015
+        ),
+        heroArmorMat
+      );
+      frontTabard.position.set(0, 0.83, 0.26);
+      frontTabard.rotation.x = -0.14;
+      pelvisMeshAnchor.add(frontTabard);
+
+      const frontGoldTrim = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.18, 0.03),
+        solarisGoldMat
+      );
+      frontGoldTrim.position.set(0, 0.81, 0.305);
+      frontGoldTrim.rotation.x = -0.14;
+      pelvisMeshAnchor.add(frontGoldTrim);
+
+      for (const side of [-1, 1]) {
+        const sideTasset = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.04, -0.18],
+              [0.08, -0.14],
+              [0.1, 0.08],
+              [-0.04, 0.1],
+            ],
+            0.22,
+            0.015,
+            0.015
+          ),
+          heroArmorMat
+        );
+        if (side < 0) sideTasset.scale.x = -1;
+        sideTasset.position.set(side * 0.29, 0.84, 0.02);
+        sideTasset.rotation.z = side * 0.22;
+        pelvisMeshAnchor.add(sideTasset);
+
+        const goldEdge = new THREE.Mesh(
+          new THREE.BoxGeometry(0.035, 0.2, 0.24),
+          solarisGoldMat
+        );
+        goldEdge.position.set(side * 0.34, 0.83, 0.02);
+        goldEdge.rotation.z = side * 0.22;
+        pelvisMeshAnchor.add(goldEdge);
       }
     } else {
       for (const side of [-1, 1]) {
@@ -1514,6 +1649,34 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         );
         kneeStrip.position.set(0, -0.36, 0.13);
         pivot.add(kneeStrip);
+      } else if (isSolaris) {
+        // Regal pearl-white & brushed solar-gold faceted sovereign knee crest
+        const kneeCrest = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.08, -0.1],
+              [0.08, -0.1],
+              [0.1, 0.04],
+              [0, 0.15],
+              [-0.1, 0.04],
+            ],
+            0.07,
+            0.014,
+            0.014
+          ),
+          solarisGoldMat
+        );
+        kneeCrest.position.set(0, -0.34, 0.11);
+        kneeCrest.rotation.x = 0.2;
+        pivot.add(kneeCrest);
+
+        const kneeGem = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.034, 0),
+          glowMat
+        );
+        kneeGem.scale.set(0.8, 1.3, 0.6);
+        kneeGem.position.set(0, -0.34, 0.16);
+        pivot.add(kneeGem);
       } else {
         const kneeGuard = new THREE.Mesh(
           new THREE.CylinderGeometry(0.08, 0.1, 0.14, 6),
@@ -1583,7 +1746,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
 
       const bootToePlate = new THREE.Mesh(
         new THREE.BoxGeometry(bootW * 1.65, isTitan ? 0.1 : 0.07, 0.14),
-        isTitan ? accentMat : heroArmorMat
+        isTitan ? accentMat : isSolaris ? solarisGoldMat : heroArmorMat
       );
       bootToePlate.position.set(0, -0.67, 0.17);
       bootToePlate.rotation.x = 0.22;
@@ -1818,6 +1981,142 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         neonEdge.rotation.z = side * 0.28;
         pauldronGroup.add(neonEdge);
       }
+    } else if (isSolaris) {
+      // SOLARIS-0: Regal pearl-white & brushed solar-gold Dyson Sovereign chassis
+      const chestCuirass = new THREE.Mesh(
+        createBeveledExtrude(
+          [
+            [-0.24, 0.0],
+            [0.24, 0.0],
+            [0.37, 0.34],
+            [0.27, 0.56],
+            [0.0, 0.62],
+            [-0.27, 0.56],
+            [-0.37, 0.34],
+          ],
+          0.33,
+          0.04,
+          0.04
+        ),
+        heroArmorMat
+      );
+      chestCuirass.position.set(0, 0.18, 0.02);
+      torsoBaseAnchor.add(chestCuirass);
+
+      // Brushed solar-gold sovereign breastplate filigree framing the sternum
+      const goldHarness = new THREE.Mesh(
+        createBeveledExtrude(
+          [
+            [-0.18, 0.04],
+            [0.18, 0.04],
+            [0.3, 0.24],
+            [0.22, 0.34],
+            [0.0, 0.22],
+            [-0.22, 0.34],
+            [-0.3, 0.24],
+          ],
+          0.08,
+          0.016,
+          0.016
+        ),
+        solarisGoldMat
+      );
+      goldHarness.position.set(0, 0.24, 0.21);
+      goldHarness.rotation.x = -0.1;
+      torsoBaseAnchor.add(goldHarness);
+
+      // Cyan-gold core reactor emblem (brushed gold Dyson ring + faceted cyan-gold sun core)
+      const coreOuterRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.115, 0.022, 8, 20),
+        solarisGoldMat
+      );
+      coreOuterRing.position.set(0, 0.46, 0.26);
+      torsoBaseAnchor.add(coreOuterRing);
+
+      const coreCyanInner = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.082, 0),
+        glowMat
+      );
+      coreCyanInner.scale.set(0.95, 1.18, 0.48);
+      coreCyanInner.position.set(0, 0.46, 0.27);
+      torsoBaseAnchor.add(coreCyanInner);
+
+      const coreGoldSunPip = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.042, 0),
+        solarisSunGlowMat
+      );
+      coreGoldSunPip.scale.set(1.0, 1.0, 0.55);
+      coreGoldSunPip.position.set(0, 0.46, 0.295);
+      torsoBaseAnchor.add(coreGoldSunPip);
+
+      // High sovereign pearl-gold gorget collar
+      const gorget = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.26, 0.16, 8),
+        darkJointMat
+      );
+      gorget.position.set(0, 0.72, -0.01);
+      torsoBaseAnchor.add(gorget);
+
+      const collarCrownRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.22, 0.024, 6, 16),
+        solarisGoldMat
+      );
+      collarCrownRim.rotation.x = Math.PI / 2;
+      collarCrownRim.position.set(0, 0.78, -0.01);
+      torsoBaseAnchor.add(collarCrownRim);
+
+      // Sleek tapered pearl-white & brushed solar-gold sovereign shoulders
+      for (const side of [-1, 1]) {
+        const pauldronGroup = new THREE.Group();
+        pauldronGroup.position.set(side * spec.shoulderX, 0.61, 0.0);
+        pauldronGroup.rotation.z = -side * 0.22;
+        torsoBaseAnchor.add(pauldronGroup);
+
+        const taperedShell = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.13, -0.11],
+              [0.14, -0.08],
+              [0.24, 0.12],
+              [0.08, 0.21],
+              [-0.12, 0.12],
+            ],
+            0.34,
+            0.026,
+            0.026
+          ),
+          heroArmorMat
+        );
+        if (side < 0) taperedShell.scale.x = -1;
+        pauldronGroup.add(taperedShell);
+
+        // Brushed solar-gold tapered outer ridge & winglet tip
+        const goldRidge = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.04, 0.02],
+              [0.26, 0.16],
+              [0.16, 0.24],
+              [-0.06, 0.14],
+            ],
+            0.22,
+            0.015,
+            0.015
+          ),
+          solarisGoldMat
+        );
+        if (side < 0) goldRidge.scale.x = -1;
+        goldRidge.position.set(side * 0.02, 0.05, 0);
+        pauldronGroup.add(goldRidge);
+
+        const shoulderAccent = new THREE.Mesh(
+          new THREE.BoxGeometry(0.2, 0.028, 0.3),
+          solarisSunGlowMat
+        );
+        shoulderAccent.position.set(side * 0.04, 0.03, 0);
+        shoulderAccent.rotation.z = side * 0.24;
+        pauldronGroup.add(shoulderAccent);
+      }
     } else {
       // ECHO-7: Balanced white-titanium & amber tactical vanguard cuirass
       const chestCuirass = new THREE.Mesh(
@@ -2043,6 +2342,99 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         hornGlow.rotation.z = -side * 0.36;
         headBaseAnchor.add(hornGlow);
       }
+    } else if (isSolaris) {
+      // SOLARIS-0: Regal pearl-white helm with crowned golden crest visor
+      const helmetBase = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.19, 0.21, 0.33, 8),
+        heroArmorMat
+      );
+      headBaseAnchor.add(helmetBase);
+
+      const helmetDome = new THREE.Mesh(
+        new THREE.SphereGeometry(0.205, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56),
+        heroArmorMat
+      );
+      helmetDome.position.y = 0.095;
+      helmetDome.scale.set(0.98, 0.9, 1.14);
+      headBaseAnchor.add(helmetDome);
+
+      const chinGuard = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.135, 0.105, 0.12, 6),
+        darkJointMat
+      );
+      chinGuard.position.set(0, -0.115, 0.115);
+      headBaseAnchor.add(chinGuard);
+
+      // Radiant golden panoramic sovereign visor
+      const solarVisor = new THREE.Mesh(
+        new THREE.CylinderGeometry(
+          0.218,
+          0.206,
+          0.115,
+          14,
+          1,
+          true,
+          -Math.PI * 0.4,
+          Math.PI * 0.8
+        ),
+        visorMat
+      );
+      solarVisor.position.set(0, 0.025, 0.024);
+      headBaseAnchor.add(solarVisor);
+
+      // Crowned golden brow diadem + central cyan-gold sun gem
+      const browDiadem = new THREE.Mesh(
+        new THREE.TorusGeometry(0.215, 0.02, 6, 16, Math.PI * 1.1),
+        solarisGoldMat
+      );
+      browDiadem.rotation.x = Math.PI / 2;
+      browDiadem.rotation.z = -Math.PI * 0.05;
+      browDiadem.position.set(0, 0.14, 0.02);
+      headBaseAnchor.add(browDiadem);
+
+      const crownCenterSpire = new THREE.Mesh(
+        new THREE.ConeGeometry(0.042, 0.24, 4),
+        solarisGoldMat
+      );
+      crownCenterSpire.position.set(0, 0.26, 0.19);
+      crownCenterSpire.rotation.x = -0.22;
+      headBaseAnchor.add(crownCenterSpire);
+
+      const crownGem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.042, 0),
+        glowMat
+      );
+      crownGem.position.set(0, 0.18, 0.22);
+      headBaseAnchor.add(crownGem);
+
+      // Twin swept brushed solar-gold sovereign crown wings
+      for (const side of [-1, 1]) {
+        const crestWing = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [0, 0],
+              [0.28, 0.22],
+              [0.2, 0.28],
+              [-0.02, 0.07],
+            ],
+            0.026,
+            0.006,
+            0.006
+          ),
+          solarisGoldMat
+        );
+        if (side < 0) crestWing.scale.x = -1;
+        crestWing.position.set(side * 0.04, 0.16, 0.18);
+        crestWing.rotation.y = -side * 0.34;
+        headBaseAnchor.add(crestWing);
+      }
+
+      const dorsalGoldCrest = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.085, 0.36),
+        solarisGoldMat
+      );
+      dorsalGoldCrest.position.set(0, 0.26, -0.04);
+      headBaseAnchor.add(dorsalGoldCrest);
     } else {
       // ECHO-7: Panoramic cyan visor helmet + amber crest + tactical comms antenna
       const helmetBase = new THREE.Mesh(
@@ -2200,6 +2592,73 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         finGlowStrip.position.set(side * 0.32, 0.12, 0);
         finGlowStrip.rotation.z = side * 0.46;
         finGroup.add(finGlowStrip);
+      }
+    } else if (isSolaris) {
+      // SOLARIS-0: Twin hovering brushed solar-gold Dyson collector mirror fins behind shoulders!
+      for (const side of [-1, 1]) {
+        const mirrorGroup = new THREE.Group();
+        mirrorGroup.position.set(side * 0.44, 0.36, -0.14);
+        mirrorGroup.rotation.y = -side * 0.36;
+        mirrorGroup.rotation.z = -side * 0.14;
+        jetpack.add(mirrorGroup);
+
+        // Outer brushed solar-gold collector frame
+        const outerFrame = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [0.0, -0.26],
+              [0.34, -0.06],
+              [0.44, 0.42],
+              [0.14, 0.56],
+              [-0.04, 0.22],
+            ],
+            0.04,
+            0.012,
+            0.012
+          ),
+          solarisGoldMat
+        );
+        if (side < 0) outerFrame.scale.x = -1;
+        mirrorGroup.add(outerFrame);
+
+        // Pearl-white inner reflective solar mirror facet
+        const mirrorFace = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [0.04, -0.18],
+              [0.28, -0.03],
+              [0.36, 0.35],
+              [0.15, 0.46],
+              [0.01, 0.18],
+            ],
+            0.052,
+            0.008,
+            0.008
+          ),
+          heroArmorMat
+        );
+        if (side < 0) mirrorFace.scale.x = -1;
+        mirrorGroup.add(mirrorFace);
+
+        // Glowing golden-cyan solar collector energy spine
+        const collectorVein = new THREE.Mesh(
+          new THREE.BoxGeometry(0.032, 0.54, 0.066),
+          solarisSunGlowMat
+        );
+        collectorVein.position.set(side * 0.19, 0.16, 0);
+        collectorVein.rotation.z = -side * 0.24;
+        mirrorGroup.add(collectorVein);
+
+        const tipPrism = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.048, 0),
+          glowMat
+        );
+        tipPrism.scale.set(0.75, 1.45, 0.75);
+        tipPrism.position.set(side * 0.28, 0.52, 0);
+        mirrorGroup.add(tipPrism);
+
+        if (side < 0) solarisMirrorLeft = mirrorGroup;
+        else solarisMirrorRight = mirrorGroup;
       }
     }
 
@@ -2451,13 +2910,19 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     gearFlashables = [];
 
     voidCannonSpinRing = null;
+    solarPrismCore = null;
     funnelBitLeft = null;
     funnelBitRight = null;
     dysonHaloSpinGroup = null;
     dysonHaloOrbitGroup = null;
+    orbitalPylonLeft = null;
+    orbitalPylonRight = null;
+    orbitalPylonGlowMats = [];
     jetWingGlowMats = [];
     chipHoloRingGroup = null;
     chipHoloInnerRing = null;
+    singularityCubeGroup = null;
+    singularityInnerCube = null;
 
     const spec = activeSpec;
 
@@ -2753,6 +3218,91 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       }
 
       muzzleAnchor.position.set(0, 0.03, 1.06);
+    } else if (weaponStyle === 'solar_prism') {
+      // V6 LEGENDARY: Tri-crystal golden prism barrel with glowing azure-gold central emitter core
+      const prismPearlMat = mkGearMat({
+        color: '#f1f5f9',
+        roughness: 0.24,
+        metalness: 0.74,
+      });
+      const prismGoldMat = mkGearMat({
+        color: '#f5c451',
+        emissive: '#78350f',
+        emissiveIntensity: 0.18,
+        roughness: 0.2,
+        metalness: 0.92,
+      });
+      const prismGoldCrystalMat = mkGearMat({
+        color: '#fef08a',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.25,
+        roughness: 0.12,
+        metalness: 0.3,
+      });
+      const prismAzureCoreMat = mkGearMat({
+        color: '#e0f2fe',
+        emissive: '#38bdf8',
+        emissiveIntensity: 1.35,
+        roughness: 0.08,
+        metalness: 0.2,
+      });
+
+      // Pearl-white & gold containment collar rings
+      for (const cz of [0.24, 0.56, 0.84]) {
+        const collar = new THREE.Mesh(
+          new THREE.TorusGeometry(0.088, 0.014, 6, 18),
+          cz === 0.56 ? prismGoldMat : prismPearlMat
+        );
+        collar.position.set(0, 0.03, cz);
+        weaponCoreAnchor.add(collar);
+      }
+
+      // 3 radially spaced (120 deg) faceted golden prism crystal rails forming tri-crystal barrel
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + Math.PI / 6;
+        const rx = Math.cos(a) * 0.082;
+        const ry = 0.03 + Math.sin(a) * 0.082;
+
+        const goldSpine = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.02, 0.028, 0.78, 3),
+          prismGoldMat
+        );
+        goldSpine.rotation.x = Math.PI / 2;
+        goldSpine.rotation.z = a;
+        goldSpine.position.set(rx, ry, 0.56);
+        weaponCoreAnchor.add(goldSpine);
+
+        const crystalTip = new THREE.Mesh(
+          new THREE.ConeGeometry(0.026, 0.26, 4),
+          prismGoldCrystalMat
+        );
+        crystalTip.rotation.x = Math.PI / 2;
+        crystalTip.position.set(rx * 0.92, 0.03 + Math.sin(a) * 0.075, 0.94);
+        weaponCoreAnchor.add(crystalTip);
+      }
+
+      // Rotating glowing azure-gold central emitter core inside the tri-crystal cage
+      const coreGroup = new THREE.Group();
+      coreGroup.position.set(0, 0.03, 0.58);
+      weaponCoreAnchor.add(coreGroup);
+      solarPrismCore = coreGroup;
+
+      const azureRod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.032, 0.66, 6),
+        prismAzureCoreMat
+      );
+      azureRod.rotation.x = Math.PI / 2;
+      coreGroup.add(azureRod);
+
+      const coreFocusDiamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.056, 0),
+        prismGoldCrystalMat
+      );
+      coreFocusDiamond.scale.set(0.85, 0.85, 1.85);
+      coreFocusDiamond.position.z = 0.2;
+      coreGroup.add(coreFocusDiamond);
+
+      muzzleAnchor.position.set(0, 0.03, 1.04);
     } else {
       muzzleAnchor.position.set(0, 0.025, 0.82);
     }
@@ -3127,6 +3677,135 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       );
       dorsalPlume.position.set(0, 0.29, -0.02);
       headGearAnchor.add(dorsalPlume);
+    } else if (chassisStyle === 'dyson_plate') {
+      // V6 LEGENDARY: Layered white-gold Dyson sovereign shoulder shields + glowing golden chest ring/prism
+      const dysonPearlMat = mkGearMat({
+        color: '#f1f5f9',
+        roughness: 0.24,
+        metalness: 0.72,
+      });
+      const dysonGoldMat = mkGearMat({
+        color: '#f5c451',
+        emissive: '#78350f',
+        emissiveIntensity: 0.16,
+        roughness: 0.2,
+        metalness: 0.92,
+      });
+      const dysonGoldGlowMat = mkGearMat({
+        color: '#fef08a',
+        emissive: '#fde047',
+        emissiveIntensity: 1.3,
+        roughness: 0.12,
+        metalness: 0.22,
+      });
+      const dysonAzureGlowMat = mkGearMat({
+        color: '#e0f2fe',
+        emissive: '#38bdf8',
+        emissiveIntensity: 1.3,
+        roughness: 0.1,
+        metalness: 0.2,
+      });
+
+      // Layered white-gold Dyson sovereign chest harness + glowing golden ring/prism
+      const chestPlate = new THREE.Mesh(
+        createBeveledExtrude(
+          [
+            [-0.26 * spec.chestScaleX, 0.0],
+            [0.26 * spec.chestScaleX, 0.0],
+            [0.37 * spec.chestScaleX, 0.24],
+            [0.26 * spec.chestScaleX, 0.42],
+            [0.0, 0.36],
+            [-0.26 * spec.chestScaleX, 0.42],
+            [-0.37 * spec.chestScaleX, 0.24],
+          ],
+          0.085,
+          0.02,
+          0.02
+        ),
+        dysonPearlMat
+      );
+      chestPlate.position.set(0, 0.25, 0.26 * spec.chestScaleZ);
+      chestPlate.rotation.x = -0.09;
+      chassisArmorAnchor.add(chestPlate);
+
+      const goldenChestRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.135, 0.024, 8, 24),
+        dysonGoldGlowMat
+      );
+      goldenChestRing.position.set(0, 0.46, 0.33 * spec.chestScaleZ);
+      chassisArmorAnchor.add(goldenChestRing);
+
+      const goldenChestFrame = new THREE.Mesh(
+        new THREE.TorusGeometry(0.168, 0.016, 6, 8),
+        dysonGoldMat
+      );
+      goldenChestFrame.position.set(0, 0.46, 0.32 * spec.chestScaleZ);
+      chassisArmorAnchor.add(goldenChestFrame);
+
+      const chestPrism = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.068, 0),
+        dysonAzureGlowMat
+      );
+      chestPrism.scale.set(0.85, 1.35, 0.55);
+      chestPrism.position.set(0, 0.46, 0.35 * spec.chestScaleZ);
+      chassisArmorAnchor.add(chestPrism);
+
+      // Layered white-gold Dyson sovereign shoulder shields
+      for (const side of [-1, 1]) {
+        const shieldGroup = new THREE.Group();
+        shieldGroup.position.set(side * (spec.shoulderX + 0.1), 0.66, 0.0);
+        shieldGroup.rotation.z = -side * 0.2;
+        chassisArmorAnchor.add(shieldGroup);
+
+        // Inner brushed-gold tier
+        const innerGoldTier = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.14, -0.18],
+              [0.16, -0.16],
+              [0.22, 0.14],
+              [0.06, 0.26],
+              [-0.14, 0.16],
+            ],
+            0.44,
+            0.025,
+            0.025
+          ),
+          dysonGoldMat
+        );
+        if (side < 0) innerGoldTier.scale.x = -1;
+        shieldGroup.add(innerGoldTier);
+
+        // Outer sculpted pearl-white sovereign shield plate
+        const outerWhiteTier = new THREE.Mesh(
+          createBeveledExtrude(
+            [
+              [-0.08, -0.22],
+              [0.14, -0.18],
+              [0.24, 0.18],
+              [0.1, 0.32],
+              [-0.06, 0.2],
+            ],
+            0.4,
+            0.022,
+            0.022
+          ),
+          dysonPearlMat
+        );
+        if (side < 0) outerWhiteTier.scale.x = -1;
+        outerWhiteTier.position.set(side * 0.11, 0.04, 0.02);
+        outerWhiteTier.rotation.z = -side * 0.1;
+        shieldGroup.add(outerWhiteTier);
+
+        // Glowing golden energy channel recessed along shield edge
+        const goldChannel = new THREE.Mesh(
+          new THREE.BoxGeometry(0.04, 0.34, 0.36),
+          dysonGoldGlowMat
+        );
+        goldChannel.position.set(side * 0.19, 0.04, 0.02);
+        goldChannel.rotation.z = -side * 0.16;
+        shieldGroup.add(goldChannel);
+      }
     }
 
     // ========================================================================
@@ -3527,6 +4206,129 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
 
         orbitGroup.add(node);
       }
+    } else if (backStyle === 'orbital_array') {
+      // V6 LEGENDARY: Twin tall hovering vertical violet-gold orbital laser pylons flanking behind shoulders
+      const arrayObsidianMat = mkGearMat({
+        color: '#1b1630',
+        roughness: 0.28,
+        metalness: 0.86,
+      });
+      const arrayGoldMat = mkGearMat({
+        color: '#f5c451',
+        emissive: '#78350f',
+        emissiveIntensity: 0.16,
+        roughness: 0.22,
+        metalness: 0.9,
+      });
+      const arrayVioletGlowMat = mkGearMat({
+        color: '#fae8ff',
+        emissive: '#e879f9',
+        emissiveIntensity: 1.2,
+        roughness: 0.1,
+        metalness: 0.18,
+      });
+      const arrayGoldTipMat = mkGearMat({
+        color: '#fef08a',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.25,
+        roughness: 0.12,
+        metalness: 0.25,
+      });
+      orbitalPylonGlowMats.push(arrayVioletGlowMat, arrayGoldTipMat);
+
+      // Compact dorsal relay bracket mounted on jump-pack
+      const relayBridge = new THREE.Mesh(
+        new THREE.BoxGeometry(0.52, 0.12, 0.1),
+        arrayObsidianMat
+      );
+      relayBridge.position.set(0, 0.64, backZ);
+      backUnitAnchor.add(relayBridge);
+
+      const relayStrip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.38, 0.036, 0.12),
+        arrayVioletGlowMat
+      );
+      relayStrip.position.set(0, 0.64, backZ);
+      backUnitAnchor.add(relayStrip);
+
+      const buildOrbitalPylon = (): THREE.Group => {
+        const pylon = new THREE.Group();
+
+        // Tall faceted obsidian vertical spire
+        const shaft = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.055, 0.082, 1.08, 6),
+          arrayObsidianMat
+        );
+        pylon.add(shaft);
+
+        // Brushed gold vertical rail flanges
+        for (const fs of [-1, 1]) {
+          const flange = new THREE.Mesh(
+            new THREE.BoxGeometry(0.024, 0.94, 0.14),
+            arrayGoldMat
+          );
+          flange.position.set(fs * 0.068, 0.02, 0);
+          pylon.add(flange);
+        }
+
+        // Glowing violet orbital laser channel down front & back
+        const laserVein = new THREE.Mesh(
+          new THREE.BoxGeometry(0.044, 0.86, 0.16),
+          arrayVioletGlowMat
+        );
+        pylon.add(laserVein);
+
+        // 2 Golden stabilizer collar rings
+        for (const ry of [-0.26, 0.28]) {
+          const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(0.105, 0.016, 6, 16),
+            arrayGoldMat
+          );
+          ring.rotation.x = Math.PI / 2;
+          ring.position.y = ry;
+          pylon.add(ring);
+        }
+
+        // Sharp pulsing emitter tip crown at pylon top
+        const emitterTip = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.088, 0),
+          arrayVioletGlowMat
+        );
+        emitterTip.scale.set(0.72, 1.75, 0.72);
+        emitterTip.position.y = 0.68;
+        pylon.add(emitterTip);
+
+        const tipCollar = new THREE.Mesh(
+          new THREE.ConeGeometry(0.068, 0.14, 6),
+          arrayGoldTipMat
+        );
+        tipCollar.rotation.x = Math.PI;
+        tipCollar.position.y = 0.56;
+        pylon.add(tipCollar);
+
+        // Lower stabilization counter-tip
+        const lowerTip = new THREE.Mesh(
+          new THREE.ConeGeometry(0.056, 0.18, 6),
+          arrayGoldMat
+        );
+        lowerTip.rotation.x = Math.PI;
+        lowerTip.position.y = -0.62;
+        pylon.add(lowerTip);
+
+        return pylon;
+      };
+
+      const leftPylon = buildOrbitalPylon();
+      leftPylon.position.set(-(spec.shoulderX + 0.3), 1.06, backZ - 0.12);
+      leftPylon.rotation.z = 0.1;
+      backUnitAnchor.add(leftPylon);
+      orbitalPylonLeft = leftPylon;
+
+      const rightPylon = buildOrbitalPylon();
+      rightPylon.position.set(spec.shoulderX + 0.3, 1.06, backZ - 0.12);
+      rightPylon.rotation.z = -0.1;
+      backUnitAnchor.add(rightPylon);
+      orbitalPylonRight = rightPylon;
     }
 
     // ========================================================================
@@ -3535,7 +4337,108 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     const chipGearId = equippedGear.tactical_chip;
     const chipConfig = chipGearId ? EQUIPMENT[chipGearId] : undefined;
 
-    if (chipConfig) {
+    if (chipConfig && chipConfig.visualStyle === 'chip_singularity') {
+      // V6 LEGENDARY: Floating rotating cyan-gold holographic quantum cube orbiting
+      // slightly above the Mech's right shoulder/helmet!
+      const emitterBaseMat = mkGearMat({
+        color: '#f1f5f9',
+        roughness: 0.26,
+        metalness: 0.76,
+      });
+      const emitterGoldMat = mkGearMat({
+        color: '#f5c451',
+        emissive: '#78350f',
+        emissiveIntensity: 0.15,
+        roughness: 0.22,
+        metalness: 0.9,
+      });
+
+      const mountX = spec.shoulderX + 0.08;
+      const mountY = 0.84;
+      const mountZ = 0.06;
+
+      // Compact pearl-gold holo-projector relay on right shoulder ridge
+      const pod = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.05, 0.064, 0.075, 6),
+        emitterBaseMat
+      );
+      pod.position.set(mountX, mountY, mountZ);
+      tacticalChipAnchor.add(pod);
+
+      const podTrim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.055, 0.012, 6, 12),
+        emitterGoldMat
+      );
+      podTrim.rotation.x = Math.PI / 2;
+      podTrim.position.set(mountX, mountY + 0.03, mountZ);
+      tacticalChipAnchor.add(podTrim);
+
+      // Floating rotating cyan-gold holographic quantum cube above right shoulder/helmet
+      const cubeGroup = new THREE.Group();
+      cubeGroup.position.set(mountX + 0.08, mountY + 0.34, mountZ);
+      tacticalChipAnchor.add(cubeGroup);
+      singularityCubeGroup = cubeGroup;
+
+      const goldHoloMat = new THREE.MeshBasicMaterial({
+        color: '#facc15',
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const cyanHoloMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      // Outer golden holographic quantum wireframe cube
+      const outerBoxGeo = new THREE.BoxGeometry(0.19, 0.19, 0.19);
+      const outerEdgesGeo = new THREE.EdgesGeometry(outerBoxGeo);
+      outerBoxGeo.dispose();
+      const outerWireMat = new THREE.LineBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: 0.92,
+      });
+      const outerWireCube = new THREE.LineSegments(outerEdgesGeo, outerWireMat);
+      cubeGroup.add(outerWireCube);
+
+      // Translucent cyan holographic shell inside wireframe
+      const translucentShell = new THREE.Mesh(
+        new THREE.BoxGeometry(0.165, 0.165, 0.165),
+        new THREE.MeshBasicMaterial({
+          color: '#38bdf8',
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        })
+      );
+      cubeGroup.add(translucentShell);
+
+      // Counter-rotating inner solid cyan-gold quantum core cube
+      const innerCube = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.068, 0),
+        cyanHoloMat
+      );
+      cubeGroup.add(innerCube);
+      singularityInnerCube = innerCube;
+
+      // Tilted golden-cyan quantum orbital ring framing the cube
+      const orbitRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.165, 0.011, 6, 24),
+        goldHoloMat
+      );
+      orbitRing.rotation.x = Math.PI * 0.36;
+      orbitRing.rotation.y = 0.4;
+      cubeGroup.add(orbitRing);
+
+      disableShadowsOnTree(cubeGroup);
+    } else if (chipConfig) {
       const chipAccent = chipConfig.accentColor;
       const isLegendaryChip = chipConfig.rarity === 'legendary';
 
@@ -3645,10 +4548,90 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     enableShadows(backUnitAnchor, true, true);
     enableShadows(tacticalChipAnchor, true, true);
     if (chipHoloRingGroup) disableShadowsOnTree(chipHoloRingGroup);
+    if (singularityCubeGroup) disableShadowsOnTree(singularityCubeGroup);
 
     if (currentHitFlash > 0.001) {
       applyHitFlash(currentHitFlash);
     }
+  };
+
+  // --------------------------------------------------------------------------
+  // 2B. Rebuild Forging Star Visual Trim (`equipmentRanks` totalRank 0..12)
+  // --------------------------------------------------------------------------
+  const rebuildForgingStars = (
+    equippedGear: Partial<Record<GearSlot, GearId>>,
+    equipmentRanks?: Partial<Record<GearId, number>>
+  ): void => {
+    disposeObjectSubtree(forgingStarsAnchor);
+    forgingOrbitGroup = null;
+    forgingStarPips = [];
+
+    if (!equipmentRanks) return;
+
+    let totalRank = 0;
+    for (const gearId of Object.values(equippedGear)) {
+      if (!gearId) continue;
+      const r = equipmentRanks[gearId];
+      if (typeof r === 'number' && Number.isFinite(r)) {
+        totalRank += Math.max(0, Math.min(3, Math.floor(r)));
+      }
+    }
+
+    if (totalRank < 1) return;
+
+    // 1..4 subtle orbiting golden forged star pips scaled by total forged rank (1..12)
+    const pipCount = Math.min(4, Math.ceil(totalRank / 3));
+    const intensity = Math.min(1.35, 0.95 + (totalRank / 12) * 0.4);
+
+    const pipGoldMat = new THREE.MeshStandardMaterial({
+      color: '#fde68a',
+      emissive: '#f59e0b',
+      emissiveIntensity: intensity,
+      roughness: 0.16,
+      metalness: 0.72,
+    });
+    const pipAccentMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#fbbf24',
+      emissiveIntensity: Math.min(1.35, intensity + 0.05),
+      roughness: 0.14,
+      metalness: 0.65,
+    });
+
+    const orbitGroup = new THREE.Group();
+    orbitGroup.position.y = 1.38; // Waist/torso height around ~1.35x Mech
+    forgingStarsAnchor.add(orbitGroup);
+    forgingOrbitGroup = orbitGroup;
+
+    const orbitRadius = activeSpec.id === 'titan_x' ? 1.06 : 0.92;
+
+    for (let i = 0; i < pipCount; i++) {
+      const a = (i / pipCount) * Math.PI * 2;
+      const holder = new THREE.Group();
+      holder.position.set(Math.cos(a) * orbitRadius, 0, Math.sin(a) * orbitRadius);
+
+      const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.072, 0),
+        i % 2 === 0 ? pipGoldMat : pipAccentMat
+      );
+      diamond.scale.set(0.75, 1.38, 0.75);
+      holder.add(diamond);
+
+      // Tiny equatorial gold collar around each forged pip at higher forge totals
+      if (totalRank >= 6) {
+        const pipRim = new THREE.Mesh(
+          new THREE.TorusGeometry(0.088, 0.008, 6, 14),
+          pipGoldMat
+        );
+        pipRim.rotation.x = Math.PI / 2;
+        holder.add(pipRim);
+      }
+
+      orbitGroup.add(holder);
+      forgingStarPips.push(holder);
+    }
+
+    disableShadowsOnTree(forgingStarsAnchor);
   };
 
   // --------------------------------------------------------------------------
@@ -4017,11 +5000,13 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
 
   const setLoadout = (
     mechId: MechId,
-    equippedGear: Partial<Record<GearSlot, GearId>>
+    equippedGear: Partial<Record<GearSlot, GearId>>,
+    equipmentRanks?: Partial<Record<GearId, number>>
   ): void => {
     const mechChanged = mechId !== currentMechId;
     currentMechId = mechId;
     currentGear = { ...equippedGear };
+    currentEquipmentRanks = equipmentRanks ? { ...equipmentRanks } : {};
 
     if (mechChanged) {
       rebuildBaseMech(mechId);
@@ -4030,6 +5015,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     }
 
     rebuildEquipmentAttachments(currentGear);
+    rebuildForgingStars(currentGear, currentEquipmentRanks);
   };
 
   const setEvolutionTier = (tier: 0 | 1 | 2 | 3): void => {
@@ -4092,11 +5078,26 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       coneGroup.scale.set(flameWidth, flameLen, flameWidth);
     }
 
+    // --- Live Base Solaris Hover Mirror Fins ---
+    if (solarisMirrorLeft && solarisMirrorRight) {
+      const hoverY = 0.36 + Math.sin(time * 2.4) * 0.045;
+      const sway = Math.sin(time * 1.9) * 0.05;
+      const dashFlare = isDashing ? 0.22 : 0;
+      solarisMirrorLeft.position.y = hoverY;
+      solarisMirrorRight.position.y = 0.36 + Math.sin(time * 2.4 + 0.9) * 0.045;
+      solarisMirrorLeft.rotation.y = 0.36 + sway + dashFlare;
+      solarisMirrorRight.rotation.y = -0.36 - sway - dashFlare;
+    }
+
     // --- Live Equipment Animations ---
     if (voidCannonSpinRing) {
       voidCannonSpinRing.rotation.z = time * 2.4;
       voidCannonSpinRing.rotation.x = Math.sin(time * 1.9) * 0.22;
       voidCannonSpinRing.rotation.y = Math.cos(time * 1.5) * 0.18;
+    }
+
+    if (solarPrismCore) {
+      solarPrismCore.rotation.z = time * 2.6;
     }
 
     if (funnelBitLeft && funnelBitRight) {
@@ -4126,6 +5127,26 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       dysonHaloOrbitGroup.rotation.x = Math.sin(time * 1.4) * 0.14;
     }
 
+    if (orbitalPylonLeft && orbitalPylonRight) {
+      const pylonX = activeSpec.shoulderX + 0.3;
+      const pylonZ = activeSpec.packZ - 0.24;
+      const bobL = Math.sin(time * 2.5) * 0.065;
+      const bobR = Math.sin(time * 2.5 + Math.PI) * 0.065;
+      orbitalPylonLeft.position.set(-pylonX, 1.06 + bobL, pylonZ);
+      orbitalPylonRight.position.set(pylonX, 1.06 + bobR, pylonZ);
+      orbitalPylonLeft.rotation.z = 0.1 + Math.sin(time * 1.8) * 0.04;
+      orbitalPylonRight.rotation.z = -0.1 - Math.sin(time * 1.8) * 0.04;
+      orbitalPylonLeft.rotation.x = -rec * 0.12;
+      orbitalPylonRight.rotation.x = -rec * 0.12;
+
+      if (orbitalPylonGlowMats.length > 0 && currentHitFlash < 0.01) {
+        const pulse = 1.05 + Math.sin(time * 4.6) * 0.22;
+        for (const mat of orbitalPylonGlowMats) {
+          mat.emissiveIntensity = Math.min(1.35, pulse);
+        }
+      }
+    }
+
     if (jetWingGlowMats.length > 0 && currentHitFlash < 0.01) {
       const wingGlow = isDashing
         ? 3.4
@@ -4141,6 +5162,26 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       if (chipHoloInnerRing) {
         chipHoloInnerRing.rotation.y = -time * 3.2;
         chipHoloInnerRing.rotation.z = time * 2.1;
+      }
+    }
+
+    if (singularityCubeGroup) {
+      singularityCubeGroup.position.y = 1.18 + Math.sin(time * 3.1) * 0.04;
+      singularityCubeGroup.rotation.y = time * 1.45;
+      singularityCubeGroup.rotation.x = Math.sin(time * 1.9) * 0.35;
+      if (singularityInnerCube) {
+        singularityInnerCube.rotation.y = -time * 2.9;
+        singularityInnerCube.rotation.z = time * 2.2;
+      }
+    }
+
+    // --- Live Forging Star Visual Trim Animation ---
+    if (forgingOrbitGroup) {
+      forgingOrbitGroup.rotation.y = time * 1.15;
+      for (let i = 0; i < forgingStarPips.length; i++) {
+        const pip = forgingStarPips[i];
+        pip.position.y = Math.sin(time * 2.9 + i * 1.57) * 0.075;
+        pip.rotation.y = time * 2.4 + i;
       }
     }
 

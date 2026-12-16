@@ -6,6 +6,7 @@
 import type {
   BiomeId,
   DifficultyId,
+  GearSetId,
   GearSlot,
   MechId,
   SpawnDirection,
@@ -109,12 +110,21 @@ export const MECH_SHORT_NAMES: Record<MechId, string> = {
   echo7: '回声七号',
   titan_x: '泰坦十号',
   valkyrie_9: '女武神九号',
+  solaris_0: '曜阳零号',
 };
 
 export const MECH_ROLE_LABELS: Record<MechId, string> = {
   echo7: '工程先锋',
   titan_x: '重装堡垒',
   valkyrie_9: '幽灵猎手',
+  solaris_0: '星穹指挥',
+};
+
+export const GEAR_SET_SHORT_NAMES: Record<GearSetId, string> = {
+  dyson_sovereign: '戴森星穹',
+  void_cataclysm: '虚空裂变',
+  cryo_storm: '寒霜雷暴',
+  titan_bastion: '泰坦壁垒',
 };
 
 export const EVOLUTION_TIER_BADGES: Record<0 | 1 | 2 | 3, string> = {
@@ -169,6 +179,12 @@ export const MECH_ICONS: Record<MechId, string> = {
   valkyrie_9: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12 3l2.5 7 7.5-3.5-5.5 8.5L12 21l-4.5-6L2 6.5 9.5 10 12 3z"/>
     <circle cx="12" cy="12" r="1.6" fill="currentColor"/>
+  </svg>`,
+
+  solaris_0: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="12,4.5 17.5,12 12,19.5 6.5,12"/>
+    <circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none"/>
+    <path d="M12 1.8v2.2M12 20v2.2M2 12h2.2M19.8 12H22M4.8 4.8l1.6 1.6M17.6 17.6l1.6 1.6M19.2 4.8l-1.6 1.6M6.4 17.6l-1.6 1.6"/>
   </svg>`,
 };
 

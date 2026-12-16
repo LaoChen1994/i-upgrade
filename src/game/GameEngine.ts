@@ -229,6 +229,12 @@ export class GameEngine implements IGameController {
   private selectedRangeRing: THREE.Mesh | null = null;
   private readonly orbitalAimReticle: THREE.Mesh;
   private readonly titanDomeMesh: THREE.Mesh;
+  private readonly solarisMatrixGroup: THREE.Group;
+  private readonly solarisMatrixRingA: THREE.Mesh;
+  private readonly solarisMatrixRingB: THREE.Mesh;
+  private readonly solarisMatrixCrystal: THREE.Mesh;
+  private readonly solarisMatrixAuraMat: THREE.MeshBasicMaterial;
+  private readonly solarisMatrixEdgeMat: THREE.MeshBasicMaterial;
 
   // Subsystems
   private readonly upgradeSystem: UpgradeSystem;
@@ -327,6 +333,10 @@ export class GameEngine implements IGameController {
   // V5 Mechs, Visual Evolutions, Equipment Perks & Armory Showcase
   private evolutionTier: 0 | 1 | 2 | 3 = 0;
   private isArmoryPreviewing = false;
+  private armoryPreviewEvoTier: 0 | 1 | 2 | 3 = 0;
+  private armoryPreviewYaw = 0;
+  private armoryDragActive = false;
+  private armoryDragLastX = 0;
   private activeGearDropToast: GearConfig | null = null;
   private gearDropToastTimer = 0;
   private equippedBackUnit: GearId | undefined = undefined;
@@ -336,6 +346,17 @@ export class GameEngine implements IGameController {
   private titanDomeThornsAccum = 0;
   private valkyrieOverdriveTimer = 0;
   private pendingTitanAftershocks: PendingTitanAftershock[] = [];
+
+  // V6.0 Solaris-0 Dyson Matrix, 4 Set Bonuses & Orbital Array
+  private solarisMatrixTimer = 0;
+  private solarisMatrixX = 0;
+  private solarisMatrixZ = 0;
+  private solarisMatrixPulseAccum = 0;
+  private solarisMatrixMidNovaFired = false;
+  private usedSolarisMatrixThisRun = false;
+  private dysonAutoFlareTimer = 12.0;
+  private orbitalArrayTimer = 1.6;
+  private voidNovaDepth = 0;
 
   // Dyson Power Grid, Megastructure, Relays, Drones & Weather (V4)
   private powerProducedMw: number = POWER_CONSTANTS.beaconBasePowerMw;
@@ -405,7 +426,8 @@ export class GameEngine implements IGameController {
       profile.metaLevels,
       profile.selectedMechId,
       profile.equippedGear,
-      1
+      1,
+      profile.equipmentRanks
     );
     this.equippedBackUnit = profile.equippedGear.back_unit;
     const initStats = this.upgradeSystem.getStats();
@@ -540,7 +562,7 @@ export class GameEngine implements IGameController {
     this.scene.add(this.beaconRig.group);
 
     this.survivorRig = createSurvivorMesh();
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear, profile.equipmentRanks);
     this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.scene.add(this.survivorRig.group);
@@ -553,6 +575,85 @@ export class GameEngine implements IGameController {
     this.titanDomeMesh.visible = false;
     this.titanDomeMesh.renderOrder = 4;
     this.scene.add(this.titanDomeMesh);
+
+    // Solaris-0 E-Skill 3D Stellar Resonator Pylon (golden obelisk + spinning double rings + 14m aura)
+    this.solarisMatrixGroup = new THREE.Group();
+    this.solarisMatrixGroup.name = 'SolarisMatrixPylon';
+    const pylonBaseMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      metalness: 0.82,
+      roughness: 0.28,
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.35,
+    });
+    const pylonBase = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.48, 0.45, 8), pylonBaseMat);
+    pylonBase.position.y = 0.225;
+    this.solarisMatrixGroup.add(pylonBase);
+
+    const obeliskMat = new THREE.MeshStandardMaterial({
+      color: '#fef08a',
+      metalness: 0.55,
+      roughness: 0.18,
+      emissive: new THREE.Color('#facc15'),
+      emissiveIntensity: 1.8,
+    });
+    const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.5, 4.3, 6), obeliskMat);
+    obelisk.position.y = 2.4;
+    this.solarisMatrixGroup.add(obelisk);
+
+    const crystalMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fde047').multiplyScalar(2.1),
+      toneMapped: false,
+    });
+    this.solarisMatrixCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), crystalMat);
+    this.solarisMatrixCrystal.position.y = 5.1;
+    this.solarisMatrixGroup.add(this.solarisMatrixCrystal);
+
+    const ringAMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#facc15').multiplyScalar(1.9),
+      toneMapped: false,
+    });
+    this.solarisMatrixRingA = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.08, 10, 36), ringAMat);
+    this.solarisMatrixRingA.position.y = 3.2;
+    this.solarisMatrixGroup.add(this.solarisMatrixRingA);
+
+    const ringBMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#38bdf8').multiplyScalar(1.8),
+      toneMapped: false,
+    });
+    this.solarisMatrixRingB = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.065, 10, 40), ringBMat);
+    this.solarisMatrixRingB.position.y = 3.2;
+    this.solarisMatrixGroup.add(this.solarisMatrixRingB);
+
+    this.solarisMatrixEdgeMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#facc15').multiplyScalar(1.75),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    const groundRing = new THREE.Mesh(new THREE.RingGeometry(13.55, 14.0, 56), this.solarisMatrixEdgeMat);
+    groundRing.rotation.x = -Math.PI / 2;
+    groundRing.position.y = 0.13;
+    this.solarisMatrixGroup.add(groundRing);
+
+    this.solarisMatrixAuraMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.11,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const groundAura = new THREE.Mesh(new THREE.CircleGeometry(13.6, 48), this.solarisMatrixAuraMat);
+    groundAura.rotation.x = -Math.PI / 2;
+    groundAura.position.y = 0.08;
+    this.solarisMatrixGroup.add(groundAura);
+
+    this.solarisMatrixGroup.visible = false;
+    this.scene.add(this.solarisMatrixGroup);
 
     this.entitiesRoot = new THREE.Group();
     this.entitiesRoot.name = 'EntitiesRoot';
@@ -649,7 +750,8 @@ export class GameEngine implements IGameController {
       profile.metaLevels,
       profile.selectedMechId,
       profile.equippedGear,
-      1
+      1,
+      profile.equipmentRanks
     );
     this.equippedBackUnit = profile.equippedGear.back_unit;
     this.narrative.reset();
@@ -663,6 +765,8 @@ export class GameEngine implements IGameController {
     this.isEndless = false;
     this.evolutionTier = 0;
     this.isArmoryPreviewing = false;
+    this.armoryPreviewYaw = 0;
+    this.armoryDragActive = false;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.funnelBitsTimer = 0.6;
@@ -671,7 +775,23 @@ export class GameEngine implements IGameController {
     this.titanDomeThornsAccum = 0;
     this.titanDomeMesh.visible = false;
     this.valkyrieOverdriveTimer = 0;
+    this.solarisMatrixTimer = 0;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.solarisMatrixGroup.visible = false;
+    this.usedSolarisMatrixThisRun = false;
+    this.dysonAutoFlareTimer = 12.0;
+    this.orbitalArrayTimer = 1.6;
+    this.voidNovaDepth = 0;
     this.pendingTitanAftershocks = [];
+    this.solarisMatrixTimer = 0;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.solarisMatrixGroup.visible = false;
+    this.usedSolarisMatrixThisRun = false;
+    this.dysonAutoFlareTimer = 12.0;
+    this.orbitalArrayTimer = 1.6;
+    this.voidNovaDepth = 0;
     this.currentWaveConfig = getWaveConfig(1);
     this.prepTimeTotal = Math.max(12, this.currentWaveConfig.prepDuration + diffCfg.prepTimeOffsetSec);
     this.prepTimeRemaining = this.prepTimeTotal;
@@ -742,7 +862,7 @@ export class GameEngine implements IGameController {
     this.solarRocketCursor = 0;
     this.capturingRelay = null;
     this.pendingRocketSalvos = [];
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear, profile.equipmentRanks);
     this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.survivorRig.setShieldRatio(this.playerMaxShield > 0 ? 1 : 0);
@@ -792,6 +912,14 @@ export class GameEngine implements IGameController {
         'A.R.I.A.',
         '曙光前哨战术人工智能',
         '量子隐形舱解除锁定。欢迎归来，女武神九号！方舟信标核心已点火——请利用高机动掠翼清扫废土能源站，升级解锁光子刃风暴与量子幻影。',
+        7.5,
+        'normal'
+      );
+    } else if (activeMechId === 'solaris_0') {
+      this.narrative.triggerCustom(
+        'A.R.I.A.',
+        '曙光前哨战术人工智能',
+        '星穹休眠舱解除锁定。欢迎执掌全局，曜阳零号！你的恒星核心已并入前哨电网 +20 MW——随时以星穹轨道光矛与戴森聚变矩阵粉碎异星潮汐！',
         7.5,
         'normal'
       );
@@ -866,6 +994,8 @@ export class GameEngine implements IGameController {
     this.pendingRocketSalvos = [];
     this.evolutionTier = 0;
     this.isArmoryPreviewing = false;
+    this.armoryPreviewYaw = 0;
+    this.armoryDragActive = false;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.equippedBackUnit = profile.equippedGear.back_unit;
@@ -873,18 +1003,35 @@ export class GameEngine implements IGameController {
     this.titanDomeThornsAccum = 0;
     this.titanDomeMesh.visible = false;
     this.valkyrieOverdriveTimer = 0;
+    this.solarisMatrixTimer = 0;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.solarisMatrixGroup.visible = false;
+    this.usedSolarisMatrixThisRun = false;
+    this.dysonAutoFlareTimer = 12.0;
+    this.orbitalArrayTimer = 1.6;
+    this.voidNovaDepth = 0;
     this.pendingTitanAftershocks = [];
+    this.solarisMatrixTimer = 0;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.solarisMatrixGroup.visible = false;
+    this.usedSolarisMatrixThisRun = false;
+    this.dysonAutoFlareTimer = 12.0;
+    this.orbitalArrayTimer = 1.6;
+    this.voidNovaDepth = 0;
     this.upgradeSystem.reset(
       profile.metaLevels,
       profile.selectedMechId,
       profile.equippedGear,
-      1
+      1,
+      profile.equipmentRanks
     );
     this.playerX = 0;
     this.playerZ = 8.5;
     this.playerAimAngle = 0;
     this.titleCamLookAt.set(0, 3.8, 0);
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear, profile.equipmentRanks);
     this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.survivorRig.setShieldRatio(1);
@@ -1251,6 +1398,12 @@ export class GameEngine implements IGameController {
       this.executeValkyriePhotonBarrage();
       return;
     }
+    if (mechId === 'solaris_0') {
+      this.selectBuildTower(null);
+      this.setSelectedTower(null);
+      this.executeSolarisSolarLance();
+      return;
+    }
 
     // Echo-7: 天基轨道打击 (Orbital Strike targeting or double-press auto-lock)
     if (this.orbitalAiming) {
@@ -1284,6 +1437,10 @@ export class GameEngine implements IGameController {
     }
     if (mechId === 'valkyrie_9') {
       this.executeValkyrieQuantumOverdrive();
+      return;
+    }
+    if (mechId === 'solaris_0') {
+      this.executeSolarisDysonMatrix();
       return;
     }
 
@@ -1528,20 +1685,44 @@ export class GameEngine implements IGameController {
   }
 
   // ==========================================================================
-  // V5 Mechs & Equipment Armory Methods
+  // V5 & V6 Mechs, Equipment Armory, Star-Tier Forging & Live 3D Orbit
   // ==========================================================================
+
+  private computeTitlePowerProducedMw(): number {
+    const stats = this.upgradeSystem.getStats();
+    return (
+      POWER_CONSTANTS.beaconBasePowerMw +
+      45 +
+      (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0) +
+      Math.round(
+        (stats.flags['solaris_grid_mw_bonus'] ?? 0) +
+          (stats.flags['gear_dyson_plate_mw'] ?? 0) +
+          (stats.flags['set_dyson_grid_mw'] ?? 0)
+      )
+    );
+  }
 
   public selectMech(id: MechId): void {
     metaStore.selectMech(id);
     const profile = metaStore.getProfile();
     const prevStats = this.upgradeSystem.getStats();
-    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.upgradeSystem.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.equippedBackUnit = profile.equippedGear.back_unit;
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.applyStatDeltasFromUpgradeSystem(prevStats);
 
     if (this.screen !== 'title') {
       this.recomputePowerGrid();
+    } else {
+      this.powerProducedMw = this.computeTitlePowerProducedMw();
     }
     audioEngine.playWeaponSwitch();
     this.broadcastSnapshot();
@@ -1555,18 +1736,23 @@ export class GameEngine implements IGameController {
     }
     const profile = metaStore.getProfile();
     const prevStats = this.upgradeSystem.getStats();
-    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.upgradeSystem.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.equippedBackUnit = profile.equippedGear.back_unit;
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.applyStatDeltasFromUpgradeSystem(prevStats);
 
     if (this.screen !== 'title') {
       this.recomputePowerGrid();
     } else {
-      this.powerProducedMw =
-        POWER_CONSTANTS.beaconBasePowerMw +
-        45 +
-        (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+      this.powerProducedMw = this.computeTitlePowerProducedMw();
     }
     audioEngine.playUpgrade();
     this.broadcastSnapshot();
@@ -1576,27 +1762,100 @@ export class GameEngine implements IGameController {
     metaStore.unequipGearSlot(slot);
     const profile = metaStore.getProfile();
     const prevStats = this.upgradeSystem.getStats();
-    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.upgradeSystem.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.equippedBackUnit = profile.equippedGear.back_unit;
-    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
     this.applyStatDeltasFromUpgradeSystem(prevStats);
 
     if (this.screen !== 'title') {
       this.recomputePowerGrid();
     } else {
-      this.powerProducedMw =
-        POWER_CONSTANTS.beaconBasePowerMw +
-        45 +
-        (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+      this.powerProducedMw = this.computeTitlePowerProducedMw();
     }
     audioEngine.playUpgrade();
     this.broadcastSnapshot();
   }
 
+  public upgradeEquipment(id: GearId): boolean {
+    const res = metaStore.upgradeEquipment(id);
+    if (!res.ok) {
+      audioEngine.playError();
+      return false;
+    }
+
+    audioEngine.playForgeUpgrade(res.newRank);
+    const profile = metaStore.getProfile();
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.survivorRig.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    } else {
+      this.powerProducedMw = this.computeTitlePowerProducedMw();
+    }
+
+    const fxX = this.screen === 'title' ? 0 : this.playerX;
+    const fxZ = this.screen === 'title' ? 8.5 : this.playerZ;
+    this.vfx.spawnBurst(new THREE.Vector3(fxX, 1.4, fxZ), '#facc15', 16, 7, 0.24);
+    this.vfx.spawnShockwave(new THREE.Vector3(fxX, 0.25, fxZ), 4.2, '#fde047', 0.45);
+
+    if (res.newRank >= 3) {
+      this.tryUnlockAchievement('ach_apex_forger');
+    }
+    this.broadcastSnapshot();
+    return true;
+  }
+
   public setArmoryPreview(active: boolean): void {
     if (this.isArmoryPreviewing === active) return;
     this.isArmoryPreviewing = active;
+    if (active) {
+      this.survivorRig.setEvolutionTier(this.armoryPreviewEvoTier);
+    } else {
+      this.armoryDragActive = false;
+      this.armoryPreviewYaw = 0;
+      const actualTier =
+        this.screen === 'title' ? 0 : getEvolutionTierForLevel(this.level);
+      this.survivorRig.setEvolutionTier(actualTier);
+    }
     this.broadcastSnapshot();
+  }
+
+  public setArmoryPreviewEvoTier(tier: 0 | 1 | 2 | 3): void {
+    this.armoryPreviewEvoTier = tier;
+    if (this.isArmoryPreviewing) {
+      this.survivorRig.setEvolutionTier(tier);
+      const fxX = this.screen === 'title' ? 0 : this.playerX;
+      const fxZ = this.screen === 'title' ? 8.5 : this.playerZ;
+      this.vfx.spawnShockwave(new THREE.Vector3(fxX, 0.28, fxZ), 4.8, '#facc15', 0.48);
+      this.vfx.spawnBurst(new THREE.Vector3(fxX, 1.35, fxZ), '#fde047', 14, 7, 0.22);
+    }
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
+  }
+
+  public rotateArmoryPreview(deltaYaw: number): void {
+    if (!Number.isFinite(deltaYaw)) return;
+    this.armoryPreviewYaw += deltaYaw;
   }
 
   public equipToastGear(): void {
@@ -1674,6 +1933,9 @@ export class GameEngine implements IGameController {
     const prevTier = this.evolutionTier;
     this.evolutionTier = newTier;
     this.survivorRig.setEvolutionTier(newTier);
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    }
 
     if (announce && newTier > prevTier) {
       const mechId = this.upgradeSystem.getMechId();
@@ -1731,6 +1993,7 @@ export class GameEngine implements IGameController {
     disposeObject3D(this.survivorRig.group);
     disposeObject3D(this.orbitalAimReticle);
     disposeObject3D(this.titanDomeMesh);
+    disposeObject3D(this.solarisMatrixGroup);
     disposeObject3D(this.dustPoints);
 
     this.playerBulletGeo.dispose();
@@ -1959,10 +2222,7 @@ export class GameEngine implements IGameController {
         toZ: spec.z,
       });
     }
-    this.powerProducedMw =
-      POWER_CONSTANTS.beaconBasePowerMw +
-      45 +
-      (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+    this.powerProducedMw = this.computeTitlePowerProducedMw();
     this.powerConsumedMw = 55;
     this.powerEfficiency = 1.0;
     this.powerOverdrive = true;
@@ -1988,7 +2248,9 @@ export class GameEngine implements IGameController {
       this.camera.position.lerp(TEMP_VEC3, smooth);
       this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
       this.camera.lookAt(this.titleCamLookAt);
-      this.armoryShowcaseYaw += dt * 0.52;
+      if (!this.armoryDragActive) {
+        this.armoryShowcaseYaw += dt * 0.36;
+      }
     } else {
       this.dioramaAngle += dt * 0.14;
       const radius = 27.5;
@@ -2009,7 +2271,13 @@ export class GameEngine implements IGameController {
     this.environment.update(this.simTime, dt, 0.15);
     this.beaconRig.update(this.simTime, dt, 1.0, 0.15);
     this.survivorRig.group.position.set(0, 0, 8.5);
-    this.survivorRig.update(this.simTime, dt, 0, this.armoryShowcaseYaw, false, 0);
+    const previewYaw = this.isArmoryPreviewing
+      ? this.armoryShowcaseYaw + this.armoryPreviewYaw
+      : this.armoryShowcaseYaw;
+    this.survivorRig.update(this.simTime, dt, 0, previewYaw, false, 0);
+    if (this.isArmoryPreviewing) {
+      this.survivorRig.group.rotation.y = previewYaw;
+    }
 
     for (const child of this.dioramaGroup.children) {
       const rig = child.userData['dioramaRig'] as { update?: (t: number, d: number, yaw: number, rec: number, oc: boolean) => void } | undefined;
@@ -2216,6 +2484,9 @@ export class GameEngine implements IGameController {
     this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, this.waveNumber);
     if (this.waveNumber >= 1) {
       this.tryUnlockAchievement('ach_first_wave');
+    }
+    if (this.upgradeSystem.getMechId() === 'solaris_0' && this.usedSolarisMatrixThisRun) {
+      this.tryUnlockAchievement('ach_solaris_ascendant');
     }
 
     // Base wave clear rewards
@@ -2645,7 +2916,9 @@ export class GameEngine implements IGameController {
       const novaPos = new THREE.Vector3(this.playerX, 0.2, this.playerZ);
       this.vfx.spawnShockwave(novaPos, novaRadius, '#22d3ee', 0.5);
       audioEngine.playCryoPulse();
-      for (const enemy of this.enemies) {
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
         if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= novaRadius) {
           enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.8);
           enemy.chillTimer = Math.max(enemy.chillTimer, 3.5);
@@ -2653,6 +2926,41 @@ export class GameEngine implements IGameController {
           this.damageEnemy(enemy, 32 * cryoDashStacks, 'player', false, undefined, '#22d3ee');
         }
       }
+    }
+
+    // V6 Cryo-Storm 4pc Set Bonus: unleash 6.5m Cryo-Storm shockwave chilling & zapping nearby enemies
+    if ((stats.flags['set_cryo_dash_nova'] ?? 0) > 0) {
+      const cryoStormRadius = 6.5;
+      const cryoStormDmg = Math.round(stats.playerDamage * 1.4);
+      const originPos = new THREE.Vector3(this.playerX, 0.24, this.playerZ);
+      const arcOrigin = new THREE.Vector3(this.playerX, 1.2, this.playerZ);
+      this.vfx.spawnShockwave(originPos, cryoStormRadius, '#22d3ee', 0.56);
+      this.vfx.spawnShockwave(
+        new THREE.Vector3(this.playerX, 0.32, this.playerZ),
+        cryoStormRadius * 0.72,
+        '#818cf8',
+        0.44
+      );
+      audioEngine.playCryoPulse();
+      audioEngine.playTeslaZap();
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
+        if (
+          dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <=
+          cryoStormRadius + ENEMIES[enemy.enemyId].collisionRadius
+        ) {
+          enemy.chillTimer = Math.max(enemy.chillTimer, 3.2);
+          enemy.chillStrength = Math.max(enemy.chillStrength, 0.45);
+          this.vfx.spawnLightning(
+            arcOrigin,
+            new THREE.Vector3(enemy.x, enemy.y + 0.9, enemy.z),
+            '#22d3ee'
+          );
+          this.damageEnemy(enemy, cryoStormDmg, 'player', false, undefined, '#22d3ee');
+        }
+      }
+      this.spawnFloatingText(this.playerX, 2.5, this.playerZ, '极寒雷暴波!', '#22d3ee', 1.15);
     }
 
     this.broadcastSnapshot();
@@ -3587,12 +3895,347 @@ export class GameEngine implements IGameController {
     this.broadcastSnapshot();
   }
 
+  private executeSolarisSolarLance(): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+    this.orbitalCooldownRemaining = stats.orbitalCooldown;
+
+    const hasTriPrism = (stats.flags['solaris_q_tri_prism'] ?? 0) > 0;
+    const beamOffsets = hasTriPrism ? [0, (24 * Math.PI) / 180, (-24 * Math.PI) / 180] : [0];
+    const lanceLength = 26.0;
+    const halfWidth = 1.3; // 2.6m total beam width
+    const lanceDmg = stats.orbitalDamage * 1.05;
+    const burnDps = Math.max(28, pCfg.orbitalBurnDps + stats.burnDpsBonus);
+
+    this.survivorRig.group.updateMatrixWorld(true);
+    this.survivorRig.muzzleAnchor.getWorldPosition(TEMP_VEC3);
+    const originX = this.playerX;
+    const originY = Math.max(1.25, TEMP_VEC3.y);
+    const originZ = this.playerZ;
+
+    audioEngine.playSolarLance();
+    this.addCameraShake(1.1);
+    this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+    this.vfx.spawnShockwave(new THREE.Vector3(originX, 0.3, originZ), 5.8, '#facc15', 0.5);
+    this.vfx.spawnBurst(new THREE.Vector3(originX, originY, originZ), '#fde047', 16, 10, 0.24);
+
+    const killsBefore = this.runStats.enemiesKilled;
+    const hitUids = new Set<number>();
+
+    for (const offsetRad of beamOffsets) {
+      const ang = this.playerAimAngle + offsetRad;
+      const dirX = Math.sin(ang);
+      const dirZ = Math.cos(ang);
+      const endX = originX + dirX * lanceLength;
+      const endZ = originZ + dirZ * lanceLength;
+
+      const fromVec = new THREE.Vector3(originX + dirX * 0.8, originY, originZ + dirZ * 0.8);
+      const toVec = new THREE.Vector3(endX, 1.05, endZ);
+      this.vfx.spawnTracer(fromVec, toVec, '#facc15', 0.58);
+      this.vfx.spawnTracer(fromVec, toVec, '#fef08a', 0.28);
+      this.vfx.spawnTracer(fromVec, toVec, '#38bdf8', 0.16);
+
+      // Periodic impact bursts along the lance path
+      for (let d = 5; d <= lanceLength; d += 7) {
+        const bx = originX + dirX * d;
+        const bz = originZ + dirZ * d;
+        this.vfx.spawnBurst(new THREE.Vector3(bx, 1.0, bz), '#fde047', 6, 8, 0.2);
+      }
+
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        if (!enemy || enemy.hp <= 0 || hitUids.has(enemy.uid)) continue;
+        const hitThreshold = halfWidth + ENEMIES[enemy.enemyId].collisionRadius;
+        if (
+          this.pointNearSegment2D(enemy.x, enemy.z, originX, originZ, endX, endZ, hitThreshold)
+        ) {
+          hitUids.add(enemy.uid);
+          this.applyBurnToEnemy(enemy, burnDps, pCfg.orbitalBurnDurationSec);
+          this.vfx.spawnBurst(
+            new THREE.Vector3(enemy.x, enemy.y + 1.0, enemy.z),
+            '#facc15',
+            8,
+            9,
+            0.22
+          );
+          this.damageEnemy(enemy, lanceDmg, 'player', true, undefined, '#facc15', false, 0.35);
+        }
+      }
+    }
+
+    this.lastOrbitalStrikeKills = this.runStats.enemiesKilled - killsBefore;
+    if (this.lastOrbitalStrikeKills >= 5) {
+      this.tryUnlockAchievement('ach_orbital_wipe');
+    }
+
+    this.spawnFloatingText(
+      originX,
+      2.3,
+      originZ,
+      hasTriPrism ? '三棱恒星交叉光矛!' : '星穹轨道光矛!',
+      '#facc15',
+      1.35
+    );
+    this.broadcastSnapshot();
+  }
+
+  private executeSolarisDysonMatrix(): void {
+    const stats = this.upgradeSystem.getStats();
+    this.overclockCooldownRemaining = stats.overclockCooldown;
+
+    this.solarisMatrixTimer = 10.0;
+    this.solarisMatrixX = this.playerX;
+    this.solarisMatrixZ = this.playerZ;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.usedSolarisMatrixThisRun = true;
+
+    this.solarisMatrixGroup.position.set(this.solarisMatrixX, 0, this.solarisMatrixZ);
+    this.solarisMatrixGroup.visible = true;
+    this.solarisMatrixEdgeMat.opacity = 0.72;
+    this.solarisMatrixAuraMat.opacity = 0.11;
+
+    this.recomputePowerGrid();
+    audioEngine.playDysonMatrix();
+    this.addCameraShake(0.55);
+    this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.solarisMatrixX, 0, this.solarisMatrixZ));
+    this.vfx.spawnShockwave(
+      new THREE.Vector3(this.solarisMatrixX, 0.25, this.solarisMatrixZ),
+      14.0,
+      '#facc15',
+      0.72
+    );
+    this.vfx.spawnShockwave(
+      new THREE.Vector3(this.solarisMatrixX, 0.32, this.solarisMatrixZ),
+      9.0,
+      '#38bdf8',
+      0.52
+    );
+    this.vfx.spawnBurst(
+      new THREE.Vector3(this.solarisMatrixX, 1.5, this.solarisMatrixZ),
+      '#fde047',
+      22,
+      10,
+      0.26
+    );
+    this.spawnFloatingText(
+      this.solarisMatrixX,
+      4.5,
+      this.solarisMatrixZ,
+      '戴森聚变矩阵! (+40 MW)',
+      '#fde047',
+      1.35
+    );
+
+    // Lv.7 EVO II (solaris_e_solar_nova): immediately drop 2 golden Orbital Solar Flare Novas onto strongest enemies
+    if ((stats.flags['solaris_e_solar_nova'] ?? 0) > 0) {
+      this.dropSolarFlaresOnStrongest(2, stats.orbitalDamage * 0.55, 6.2, '星穹耀斑新星!');
+    }
+
+    this.broadcastSnapshot();
+  }
+
+  private triggerGoldenSolarFlareAt(
+    x: number,
+    z: number,
+    damage: number,
+    radius: number,
+    label?: string
+  ): void {
+    const stats = this.upgradeSystem.getStats();
+    const burnDps = Math.max(24, GAME_CONSTANTS.player.orbitalBurnDps + stats.burnDpsBonus);
+    const groundPos = new THREE.Vector3(x, 0.25, z);
+    this.vfx.spawnTracer(new THREE.Vector3(x, 30, z), new THREE.Vector3(x, 0.3, z), '#facc15', 0.48);
+    this.vfx.spawnTracer(new THREE.Vector3(x, 30, z), new THREE.Vector3(x, 0.3, z), '#fef08a', 0.22);
+    this.vfx.spawnExplosion(new THREE.Vector3(x, 0.6, z), radius * 0.85, '#facc15');
+    this.vfx.spawnShockwave(groundPos, radius, '#fde047', 0.62);
+    audioEngine.playOrbitalStrike();
+    this.addCameraShake(0.65);
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const enemy = this.enemies[i];
+      if (!enemy || enemy.hp <= 0) continue;
+      if (dist2D(x, z, enemy.x, enemy.z) <= radius + ENEMIES[enemy.enemyId].collisionRadius) {
+        this.applyBurnToEnemy(enemy, burnDps, 3.5);
+        this.damageEnemy(enemy, damage, 'player', true, undefined, '#facc15');
+      }
+    }
+    if (label) {
+      this.spawnFloatingText(x, 2.8, z, label, '#facc15', 1.2);
+    }
+  }
+
+  private dropSolarFlaresOnStrongest(
+    count: number,
+    damage: number,
+    radius: number,
+    label?: string
+  ): void {
+    const candidates = this.enemies
+      .filter((e) => e.hp > 0 && (!e.isGuardian || e.guardianAggro))
+      .sort((a, b) => {
+        const aScore = a.hp + a.shield + (ENEMIES[a.enemyId].isBoss ? 100000 : 0);
+        const bScore = b.hp + b.shield + (ENEMIES[b.enemyId].isBoss ? 100000 : 0);
+        return bScore - aScore;
+      });
+    if (candidates.length === 0) return;
+
+    const picks = Math.min(count, candidates.length);
+    const coords: Array<{ x: number; z: number }> = [];
+    for (let i = 0; i < picks; i++) {
+      coords.push({ x: candidates[i].x, z: candidates[i].z });
+    }
+    for (let i = 0; i < coords.length; i++) {
+      this.triggerGoldenSolarFlareAt(coords[i].x, coords[i].z, damage, radius, i === 0 ? label : undefined);
+    }
+  }
+
   private updateMechSkillsAndBackUnitPerks(dt: number): void {
     const stats = this.upgradeSystem.getStats();
 
     // 1. Valkyrie-9 Quantum Overdrive Timer
     if (this.valkyrieOverdriveTimer > 0) {
       this.valkyrieOverdriveTimer = Math.max(0, this.valkyrieOverdriveTimer - dt);
+    }
+
+    // 1b. Solaris-0 Dyson Matrix 3D Resonator Pylon Active Loop
+    if (this.solarisMatrixTimer > 0) {
+      this.solarisMatrixTimer = Math.max(0, this.solarisMatrixTimer - dt);
+      const fade = this.solarisMatrixTimer < 0.8 ? this.solarisMatrixTimer / 0.8 : 1.0;
+
+      // Animate obelisk gyroscopic rings, crystal crown & pulsing aura
+      this.solarisMatrixRingA.rotation.x = this.simTime * 1.4;
+      this.solarisMatrixRingA.rotation.y = this.simTime * 1.8;
+      this.solarisMatrixRingB.rotation.x = -this.simTime * 1.1;
+      this.solarisMatrixRingB.rotation.z = this.simTime * 1.5;
+      this.solarisMatrixCrystal.rotation.y = this.simTime * 2.4;
+      this.solarisMatrixCrystal.position.y = 5.1 + Math.sin(this.simTime * 3.6) * 0.22;
+      const pulseWave = 0.85 + 0.15 * Math.sin(this.simTime * 6.0);
+      this.solarisMatrixEdgeMat.opacity = 0.72 * fade * pulseWave;
+      this.solarisMatrixAuraMat.opacity = 0.11 * fade * pulseWave;
+
+      // Supercharge & repair all towers within 16m
+      for (const tower of this.towers) {
+        if (dist2D(this.solarisMatrixX, this.solarisMatrixZ, tower.x, tower.z) <= 16.0) {
+          tower.overclockTimer = Math.max(tower.overclockTimer, 1.5);
+          if (tower.hp < tower.maxHp) {
+            tower.hp = Math.min(tower.maxHp, tower.hp + 12.0 * dt);
+            tower.rig.setHealthRatio(tower.hp / Math.max(1, tower.maxHp));
+          }
+        }
+      }
+
+      // Heal Ark Beacon +10 HP/s
+      if (this.beaconHp > 0 && this.beaconHp < this.beaconMaxHp) {
+        this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + 10.0 * dt);
+      }
+
+      // Pulse solar AoE damage (radius 12m, dmg = stats.playerDamage * 1.25) every 1.6s
+      this.solarisMatrixPulseAccum += dt;
+      if (this.solarisMatrixPulseAccum >= 1.6) {
+        this.solarisMatrixPulseAccum -= 1.6;
+        const pulseDmg = Math.round(stats.playerDamage * 1.25);
+        this.vfx.spawnShockwave(
+          new THREE.Vector3(this.solarisMatrixX, 0.25, this.solarisMatrixZ),
+          12.0,
+          '#facc15',
+          0.56
+        );
+        audioEngine.playTurretShot('solar_collector');
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const enemy = this.enemies[i];
+          if (!enemy || enemy.hp <= 0) continue;
+          if (
+            dist2D(this.solarisMatrixX, this.solarisMatrixZ, enemy.x, enemy.z) <=
+            12.0 + ENEMIES[enemy.enemyId].collisionRadius
+          ) {
+            this.applyBurnToEnemy(enemy, Math.max(18, stats.burnDpsBonus), 2.5);
+            this.damageEnemy(enemy, pulseDmg, 'player', false, undefined, '#facc15');
+          }
+        }
+      }
+
+      // Lv.7 EVO II (solaris_e_solar_nova): mid-duration (5s remaining) 2 Solar Flare Novas
+      if (
+        !this.solarisMatrixMidNovaFired &&
+        this.solarisMatrixTimer <= 5.0 &&
+        (stats.flags['solaris_e_solar_nova'] ?? 0) > 0
+      ) {
+        this.solarisMatrixMidNovaFired = true;
+        this.dropSolarFlaresOnStrongest(2, stats.orbitalDamage * 0.55, 6.2, '星穹耀斑新星!');
+      }
+
+      if (this.solarisMatrixTimer <= 0) {
+        this.solarisMatrixGroup.visible = false;
+        this.recomputePowerGrid();
+      }
+    }
+
+    // 1c. Titan Bastion 2pc/4pc Set Bonus: Night-phase Beacon auto-regeneration
+    const nightBeaconRegen = stats.flags['set_titan_beacon_night_regen'] ?? 0;
+    if (
+      this.phase === 'night' &&
+      nightBeaconRegen > 0 &&
+      this.beaconHp > 0 &&
+      this.beaconHp < this.beaconMaxHp
+    ) {
+      this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + nightBeaconRegen * dt);
+    }
+
+    // 1d. Dyson Sovereign 4pc Set Bonus: Auto Orbital Solar Flare every 12s during active combat
+    if ((stats.flags['set_dyson_auto_flare'] ?? 0) > 0) {
+      const hasCombatEnemy = this.enemies.some((e) => e.hp > 0 && (!e.isGuardian || e.guardianAggro));
+      if (hasCombatEnemy) {
+        this.dysonAutoFlareTimer -= dt;
+        if (this.dysonAutoFlareTimer <= 0) {
+          this.dysonAutoFlareTimer = 12.0;
+          this.dropSolarFlaresOnStrongest(1, stats.orbitalDamage * 0.55, 6.5, '戴森星穹耀斑!');
+        }
+      }
+    }
+
+    // 1e. Back-Unit Flag: Orbital Array Laser (every 3.2s within 24m, vertical armor-piercing laser)
+    if ((stats.flags['gear_orbital_array_laser'] ?? 0) > 0) {
+      this.orbitalArrayTimer -= dt;
+      if (this.orbitalArrayTimer <= 0) {
+        let bestTarget: EnemyEntity | null = null;
+        let bestScore = -1;
+        const maxSq = 24 * 24;
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || (e.isGuardian && !e.guardianAggro)) continue;
+          if (distSq2D(this.playerX, this.playerZ, e.x, e.z) > maxSq) continue;
+          const score = e.hp + e.shield + (ENEMIES[e.enemyId].isBoss ? 100000 : 0);
+          if (score > bestScore) {
+            bestScore = score;
+            bestTarget = e;
+          }
+        }
+        if (bestTarget) {
+          this.orbitalArrayTimer = 3.2;
+          const tx = bestTarget.x;
+          const ty = bestTarget.y;
+          const tz = bestTarget.z;
+          const laserDmg = Math.round(stats.playerDamage * 2.2);
+          this.vfx.spawnTracer(
+            new THREE.Vector3(tx, 28, tz),
+            new THREE.Vector3(tx, ty + 0.5, tz),
+            '#e879f9',
+            0.34
+          );
+          this.vfx.spawnTracer(
+            new THREE.Vector3(tx, 28, tz),
+            new THREE.Vector3(tx, ty + 0.5, tz),
+            '#facc15',
+            0.16
+          );
+          this.vfx.spawnShockwave(new THREE.Vector3(tx, 0.25, tz), 3.4, '#e879f9', 0.42);
+          this.vfx.spawnBurst(new THREE.Vector3(tx, ty + 0.9, tz), '#facc15', 10, 8, 0.2);
+          audioEngine.playRailgunShot();
+          this.damageEnemy(bestTarget, laserDmg, 'player', false, undefined, '#e879f9', false, 1.0);
+        } else {
+          this.orbitalArrayTimer = 0.35;
+        }
+      }
     }
 
     // 2. Titan-X Fortress Dome Active Loop
@@ -3929,6 +4572,7 @@ export class GameEngine implements IGameController {
       combatIncomeTimer: 5.0,
       kills: 0,
       totalDamage: 0,
+      pulseCount: 0,
       targetPriority: 'nearest',
       isPowered: true,
       rig,
@@ -4215,10 +4859,18 @@ export class GameEngine implements IGameController {
         const dx = target.x - wx;
         const dz = target.z - wz;
         const len = Math.max(0.01, Math.hypot(dx, dz));
+        const dirX = dx / len;
+        const dirZ = dz / len;
+        const perpX = -dirZ;
+        const perpZ = dirX;
         const speed = lvStats.projectileSpeed ?? 50;
+        const isApexLv3 = tower.level >= 3;
+        const primaryOffset = isApexLv3 ? -0.26 : 0;
+        const pWx = wx + perpX * primaryOffset;
+        const pWz = wz + perpZ * primaryOffset;
 
         const mesh = new THREE.Mesh(this.playerBulletGeo, this.turretBulletMat);
-        mesh.position.set(wx, wy, wz);
+        mesh.position.set(pWx, wy, pWz);
         this.entitiesRoot.add(mesh);
 
         this.projectiles.push({
@@ -4226,22 +4878,22 @@ export class GameEngine implements IGameController {
           owner: 'tower',
           sourceTowerUid: tower.uid,
           kind: 'bullet',
-          x: wx,
+          x: pWx,
           y: wy,
-          z: wz,
-          vx: (dx / len) * speed,
+          z: pWz,
+          vx: dirX * speed,
           vy: 0,
-          vz: (dz / len) * speed,
-          startX: wx,
-          startZ: wz,
-          targetX: target.x,
-          targetZ: target.z,
+          vz: dirZ * speed,
+          startX: pWx,
+          startZ: pWz,
+          targetX: target.x + perpX * primaryOffset,
+          targetZ: target.z + perpZ * primaryOffset,
           flightTime: 0,
           flightDuration: len / speed,
           damage,
           isCrit: false,
           splashRadius: 0,
-          pierceRemaining: tower.level >= 3 ? 1 : 0,
+          pierceRemaining: isApexLv3 ? 1 : 0,
           hitEnemyIds: new Set<number>(),
           applyChill: false,
           applyBurnDps: 0,
@@ -4255,11 +4907,62 @@ export class GameEngine implements IGameController {
         });
 
         this.vfx.spawnTracer(
-          new THREE.Vector3(wx, wy, wz),
-          new THREE.Vector3(target.x, target.y + 0.8, target.z),
+          new THREE.Vector3(pWx, wy, pWz),
+          new THREE.Vector3(target.x + perpX * primaryOffset, target.y + 0.8, target.z + perpZ * primaryOffset),
           cfg.accentColor,
           0.075
         );
+
+        // Lv.3 Apex Mastery: Twin parallel bolts (+1 extra micro-bolt at 45% dmg)
+        if (isApexLv3) {
+          const sWx = wx + perpX * 0.26;
+          const sWz = wz + perpZ * 0.26;
+          const microMesh = new THREE.Mesh(this.playerBulletGeo, this.playerCritBulletMat);
+          microMesh.position.set(sWx, wy, sWz);
+          microMesh.scale.setScalar(0.8);
+          this.entitiesRoot.add(microMesh);
+
+          this.projectiles.push({
+            uid: this.uidCounter++,
+            owner: 'tower',
+            sourceTowerUid: tower.uid,
+            kind: 'bullet',
+            x: sWx,
+            y: wy,
+            z: sWz,
+            vx: dirX * speed,
+            vy: 0,
+            vz: dirZ * speed,
+            startX: sWx,
+            startZ: sWz,
+            targetX: target.x + perpX * 0.26,
+            targetZ: target.z + perpZ * 0.26,
+            flightTime: 0,
+            flightDuration: len / speed,
+            damage: damage * 0.45,
+            isCrit: false,
+            splashRadius: 0,
+            pierceRemaining: 1,
+            hitEnemyIds: new Set<number>(),
+            applyChill: false,
+            applyBurnDps: 0,
+            applyBurnDuration: 0,
+            applyArmorShred: 0.1,
+            triggerChainChance: towerArcChance * 0.5,
+            triggerSkyBolt: false,
+            age: 0,
+            maxAge: (effectiveRange + 4) / speed,
+            mesh: microMesh,
+          });
+
+          this.vfx.spawnTracer(
+            new THREE.Vector3(sWx, wy, sWz),
+            new THREE.Vector3(target.x + perpX * 0.26, target.y + 0.8, target.z + perpZ * 0.26),
+            '#fde047',
+            0.06
+          );
+        }
+
         audioEngine.playTurretShot('pulse_turret');
         break;
       }
@@ -4312,35 +5015,60 @@ export class GameEngine implements IGameController {
       }
 
       case 'cryo_pylon': {
-        const maxTargets = 4 + tower.level * 2;
+        tower.pulseCount += 1;
+        const isApexShatter = tower.level >= 3 && tower.pulseCount % 3 === 0;
+        const pulseRange = isApexShatter ? effectiveRange * 1.35 : effectiveRange;
+        const maxTargets = isApexShatter ? 18 : 4 + tower.level * 2;
         const slowStrength = clamp((lvStats.slowFactor ?? 0.35) + stats.towerSlowBonus, 0.1, 0.8);
         const slowDur = lvStats.slowDuration ?? 2.5;
         const freezeChance = lvStats.freezeChance ?? 0;
 
-        this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.25, tower.z), effectiveRange, '#22d3ee', 0.48);
+        this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.25, tower.z), pulseRange, '#22d3ee', 0.48);
+        if (isApexShatter) {
+          this.vfx.spawnShockwave(
+            new THREE.Vector3(tower.x, 0.34, tower.z),
+            pulseRange * 0.88,
+            '#fde047',
+            0.55
+          );
+          this.spawnFloatingText(tower.x, 2.5, tower.z, '极寒碎裂波!', '#7dd3fc', 0.98);
+        }
         audioEngine.playTurretShot('cryo_pylon');
 
         let hitCount = 0;
         for (let i = this.enemies.length - 1; i >= 0 && hitCount < maxTargets; i--) {
           const enemy = this.enemies[i];
-          if (dist2D(tower.x, tower.z, enemy.x, enemy.z) <= effectiveRange) {
+          if (!enemy || enemy.hp <= 0) continue;
+          if (dist2D(tower.x, tower.z, enemy.x, enemy.z) <= pulseRange) {
             hitCount++;
+            const wasChilled = enemy.chillTimer > 0 || enemy.freezeTimer > 0;
             enemy.chillTimer = Math.max(enemy.chillTimer, slowDur);
             enemy.chillStrength = Math.max(enemy.chillStrength, slowStrength);
             if (tower.level >= 2) {
               enemy.brittleTimer = Math.max(enemy.brittleTimer, slowDur);
             }
-            if (freezeChance > 0 && Math.random() < freezeChance) {
-              enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.2);
+            if ((freezeChance > 0 && Math.random() < freezeChance) || isApexShatter) {
+              enemy.freezeTimer = Math.max(enemy.freezeTimer, isApexShatter ? 1.45 : 1.2);
             }
-            this.damageEnemy(enemy, damage, 'tower', false, tower, '#22d3ee');
+            const pulseDmg = isApexShatter
+              ? damage * (wasChilled ? 1.85 : 1.4)
+              : damage;
+            this.damageEnemy(
+              enemy,
+              pulseDmg,
+              'tower',
+              isApexShatter && wasChilled,
+              tower,
+              isApexShatter ? '#7dd3fc' : '#22d3ee'
+            );
           }
         }
         break;
       }
 
       case 'arc_tesla': {
-        const totalJumps = (lvStats.chainCount ?? 3) + stats.towerChainBonus;
+        const totalJumps =
+          (lvStats.chainCount ?? 3) + stats.towerChainBonus + (tower.level >= 3 ? 1 : 0);
         const falloff = lvStats.chainFalloff ?? 0.85;
         const visited = new Set<number>();
         let currentTarget: EnemyEntity | null = target;
@@ -4399,7 +5127,7 @@ export class GameEngine implements IGameController {
         const endX = wx + dirX * beamLen;
         const endZ = wz + dirZ * beamLen;
 
-        const pierceCount = lvStats.pierceCount ?? 3;
+        const pierceCount = (lvStats.pierceCount ?? 3) + (tower.level >= 3 ? 2 : 0);
         const armorIgnore = lvStats.armorIgnore ?? 0.6;
 
         // Collect all valid enemies along the hypersonic rail line
@@ -4428,6 +5156,11 @@ export class GameEngine implements IGameController {
         const toVec = new THREE.Vector3(endX, Math.max(0.9, target.y + 0.85), endZ);
         this.vfx.spawnTracer(fromVec, toVec, '#e0f2fe', 0.24);
         this.vfx.spawnTracer(fromVec, toVec, '#60a5fa', 0.36);
+        if (tower.level >= 3) {
+          // Lv.3 Apex Mastery: golden-cyan hyper-rail flash!
+          this.vfx.spawnTracer(fromVec, toVec, '#facc15', 0.16);
+          this.vfx.spawnShockwave(new THREE.Vector3(wx, 0.35, wz), 4.2, '#fde047', 0.38);
+        }
         this.vfx.spawnShockwave(new THREE.Vector3(wx, 0.3, wz), 3.0, '#60a5fa', 0.32);
         audioEngine.playRailgunShot();
 
@@ -5046,6 +5779,63 @@ export class GameEngine implements IGameController {
             }
             this.spawnFloatingText(boss.x, 4.5, boss.z, '+450 虚空护盾!', '#ec4899', 1.3);
             boss.activeSkill = null;
+          } else if (sk.id === 'eclipse_spokes') {
+            act.phase = 'active';
+            act.timer = 2.8;
+            act.beamTickAccum = 0;
+            audioEngine.playOrbitalStrike();
+            this.addCameraShake(0.9);
+          } else if (sk.id === 'singularity_nova') {
+            audioEngine.playExplosion(true);
+            this.addCameraShake(0.95);
+            for (const spot of act.barrageSpots) {
+              this.vfx.spawnTracer(
+                new THREE.Vector3(spot.x + 2.5, 24, spot.z - 2.5),
+                new THREE.Vector3(spot.x, 0.4, spot.z),
+                '#f59e0b',
+                0.24
+              );
+              this.vfx.spawnExplosion(new THREE.Vector3(spot.x, 0.45, spot.z), sk.radius, '#c084fc');
+              this.vfx.spawnShockwave(new THREE.Vector3(spot.x, 0.2, spot.z), sk.radius, '#f59e0b', 0.48);
+              if (dist2D(spot.x, spot.z, this.playerX, this.playerZ) <= sk.radius) {
+                this.damagePlayer(sk.damage);
+              }
+              for (let t = this.towers.length - 1; t >= 0; t--) {
+                if (dist2D(spot.x, spot.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
+                  this.damageTower(this.towers[t], sk.damage);
+                }
+              }
+              if (dist2D(spot.x, spot.z, 0, 0) <= sk.radius + BEACON_COLLISION_RADIUS) {
+                this.damageBeaconInternal(sk.damage * 0.65);
+              }
+            }
+            boss.activeSkill = null;
+          } else if (sk.id === 'void_legion') {
+            boss.shield += 500;
+            this.vfx.spawnShockwave(new THREE.Vector3(boss.x, 1.0, boss.z), sk.radius, '#c084fc', 0.72);
+            this.vfx.spawnShockwave(new THREE.Vector3(boss.x, 0.4, boss.z), sk.radius * 0.75, '#f59e0b', 0.55);
+            audioEngine.playOverclock();
+            for (let k = 0; k < 3; k++) {
+              const ang = (k / 3) * Math.PI * 2 + 0.4;
+              this.spawnEnemyAt(
+                'phase_stalker',
+                clamp(boss.x + Math.cos(ang) * 5.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+                clamp(boss.z + Math.sin(ang) * 5.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+                1.0
+              );
+            }
+            this.spawnFloatingText(boss.x, 4.8, boss.z, '+500 星蚀护盾!', '#f59e0b', 1.4);
+            if (!boss.phase2Triggered) {
+              this.triggerBossPhase2Enrage(boss);
+            } else {
+              this.showBanner(
+                '星蚀卫队召令 · 虚空君主狂暴！',
+                '3 名相位猎杀者降临 · 虚空君主获得 +500 护盾',
+                '#f59e0b',
+                4.0
+              );
+            }
+            boss.activeSkill = null;
           } else {
             boss.activeSkill = null;
           }
@@ -5112,6 +5902,71 @@ export class GameEngine implements IGameController {
         return true;
       }
 
+      if (sk.id === 'eclipse_spokes') {
+        const progress = 1 - Math.max(0, act.timer / 2.8);
+        const baseAngle = act.beamStartAngle + progress * (Math.PI * 0.8);
+        boss.yaw = baseAngle;
+        const beamLen = 17.0;
+        const originVec = new THREE.Vector3(boss.x, boss.y + 2.6, boss.z);
+
+        const spokeEnds: Array<{ x: number; z: number }> = [];
+        for (let s = 0; s < 4; s++) {
+          const ang = baseAngle + s * (Math.PI / 2);
+          const endX = boss.x + Math.sin(ang) * beamLen;
+          const endZ = boss.z + Math.cos(ang) * beamLen;
+          spokeEnds.push({ x: endX, z: endZ });
+          this.vfx.spawnTracer(
+            originVec,
+            new THREE.Vector3(endX, 0.5, endZ),
+            s % 2 === 0 ? '#f59e0b' : '#ef4444',
+            0.34
+          );
+          this.vfx.spawnTracer(
+            originVec,
+            new THREE.Vector3(endX, 0.5, endZ),
+            '#fde047',
+            0.14
+          );
+        }
+
+        act.beamTickAccum += dt;
+        if (act.beamTickAccum >= 0.25) {
+          act.beamTickAccum -= 0.25;
+          this.addCameraShake(0.32);
+          const tickDmg = Math.round(sk.damage * 0.24);
+          let hitPlayer = false;
+          const hitTowerUids = new Set<number>();
+
+          for (const end of spokeEnds) {
+            if (
+              !hitPlayer &&
+              this.pointNearSegment2D(this.playerX, this.playerZ, boss.x, boss.z, end.x, end.z, 1.75)
+            ) {
+              hitPlayer = true;
+              this.damagePlayer(tickDmg);
+              this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.2, this.playerZ), '#f59e0b', 6, 7, 0.18);
+            }
+            for (let t = this.towers.length - 1; t >= 0; t--) {
+              const tw = this.towers[t];
+              if (
+                !hitTowerUids.has(tw.uid) &&
+                this.pointNearSegment2D(tw.x, tw.z, boss.x, boss.z, end.x, end.z, 1.75)
+              ) {
+                hitTowerUids.add(tw.uid);
+                this.damageTower(tw, tickDmg);
+              }
+            }
+            if (this.pointNearSegment2D(0, 0, boss.x, boss.z, end.x, end.z, BEACON_COLLISION_RADIUS + 0.8)) {
+              this.damageBeaconInternal(tickDmg * 0.65);
+            }
+          }
+        }
+        if (act.timer <= 0) {
+          boss.activeSkill = null;
+        }
+        return true;
+      }
+
       return true;
     }
 
@@ -5155,6 +6010,25 @@ export class GameEngine implements IGameController {
         }
       } else if (sk.id === 'annihilation_beam') {
         this.vfx.spawnTelegraphRing(new THREE.Vector3(targetX, 0, targetZ), 4.5, sk.windup, '#ef4444');
+      } else if (sk.id === 'eclipse_spokes') {
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), 9.5, sk.windup, '#f59e0b');
+      } else if (sk.id === 'singularity_nova') {
+        barrageSpots.push({ x: this.playerX, z: this.playerZ });
+        barrageSpots.push({
+          x: clamp(this.playerX + (Math.random() - 0.5) * 6.5, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+          z: clamp(this.playerZ + (Math.random() - 0.5) * 6.5, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT),
+        });
+        for (let k = 0; k < 4; k++) {
+          const t = this.towers[k % Math.max(1, this.towers.length)];
+          const sx = t ? t.x + (Math.random() - 0.5) * 3.5 : (Math.random() - 0.5) * 26;
+          const sz = t ? t.z + (Math.random() - 0.5) * 3.5 : (Math.random() - 0.5) * 26;
+          barrageSpots.push({ x: sx, z: sz });
+        }
+        for (const spot of barrageSpots) {
+          this.vfx.spawnTelegraphRing(new THREE.Vector3(spot.x, 0, spot.z), sk.radius, sk.windup, '#c084fc');
+        }
+      } else if (sk.id === 'void_legion') {
+        this.vfx.spawnTelegraphRing(new THREE.Vector3(boss.x, 0, boss.z), sk.radius, sk.windup, '#f59e0b');
       }
 
       boss.activeSkill = {
@@ -5379,6 +6253,9 @@ export class GameEngine implements IGameController {
         this.tryUnlockAchievement('ach_titan_slayer');
       } else if (enemy.enemyId === 'overlord_leviathan') {
         this.tryUnlockAchievement('ach_dawn_of_terra');
+      } else if (enemy.enemyId === 'void_sovereign') {
+        this.tryUnlockAchievement('ach_sovereign_bane');
+        this.rollAndGrantWaveGearDrop(15);
       }
       // Drop music back to night if no other boss remains
       if (!this.enemies.some((e) => ENEMIES[e.enemyId].isBoss)) {
@@ -5409,6 +6286,30 @@ export class GameEngine implements IGameController {
           other.chillStrength = Math.max(other.chillStrength, 0.45);
           this.damageEnemy(other, 95, 'player', false, undefined, '#22d3ee');
         }
+      }
+    }
+
+    // V6 Void Cataclysm 2pc/4pc Set Bonus: Violet Void Nova splash on enemy death
+    const voidNovaTier = stats.flags['set_void_death_nova'] ?? 0;
+    if (!this.isDebugKill && voidNovaTier > 0 && this.voidNovaDepth < 3) {
+      const novaRadius = voidNovaTier >= 2 ? 5.2 : 3.4;
+      const novaDmg = Math.round(stats.playerDamage * (voidNovaTier >= 2 ? 1.8 : 0.95));
+      this.vfx.spawnExplosion(new THREE.Vector3(enemy.x, 0.55, enemy.z), novaRadius * 0.85, '#c084fc');
+      this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.22, enemy.z), novaRadius, '#a855f7', 0.45);
+      this.voidNovaDepth += 1;
+      try {
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const other = this.enemies[j];
+          if (!other || other.hp <= 0) continue;
+          if (
+            dist2D(enemy.x, enemy.z, other.x, other.z) <=
+            novaRadius + ENEMIES[other.enemyId].collisionRadius
+          ) {
+            this.damageEnemy(other, novaDmg, 'player', false, undefined, '#c084fc');
+          }
+        }
+      } finally {
+        this.voidNovaDepth = Math.max(0, this.voidNovaDepth - 1);
       }
     }
 
@@ -6548,6 +7449,15 @@ export class GameEngine implements IGameController {
       produced += 15;
     }
 
+    // V6 Solaris-0 passive + Dyson Plate + Dyson Sovereign 2pc + active Dyson Matrix pylon (+40 MW)
+    const stats = this.upgradeSystem.getStats();
+    produced += Math.round(
+      (stats.flags['solaris_grid_mw_bonus'] ?? 0) +
+        (stats.flags['gear_dyson_plate_mw'] ?? 0) +
+        (stats.flags['set_dyson_grid_mw'] ?? 0) +
+        (this.solarisMatrixTimer > 0 ? 40 : 0)
+    );
+
     this.powerProducedMw = produced;
     this.powerConsumedMw = consumed;
     this.powerOverdrive =
@@ -7277,6 +8187,8 @@ export class GameEngine implements IGameController {
       evolutionTier: this.evolutionTier,
       activeGearDropToast: this.activeGearDropToast,
       isArmoryPreviewing: this.isArmoryPreviewing,
+      armoryPreviewEvoTier: this.armoryPreviewEvoTier,
+      activeGearSets: this.upgradeSystem.getGearSetStatuses(),
 
       powerProducedMw: this.powerProducedMw,
       powerConsumedMw: this.powerConsumedMw,
@@ -7386,6 +8298,14 @@ export class GameEngine implements IGameController {
     this.titanDomeThornsAccum = 0;
     this.titanDomeMesh.visible = false;
     this.valkyrieOverdriveTimer = 0;
+    this.solarisMatrixTimer = 0;
+    this.solarisMatrixPulseAccum = 0;
+    this.solarisMatrixMidNovaFired = false;
+    this.solarisMatrixGroup.visible = false;
+    this.usedSolarisMatrixThisRun = false;
+    this.dysonAutoFlareTimer = 12.0;
+    this.orbitalArrayTimer = 1.6;
+    this.voidNovaDepth = 0;
     this.floatingTexts = [];
     this.activeSpawnGroups = [];
     this.powerGridVisuals.rebuildLinks([]);
@@ -7474,6 +8394,7 @@ export class GameEngine implements IGameController {
   private readonly onWindowBlur = (): void => {
     this.keysDown.clear();
     this.mouseLeftDown = false;
+    this.armoryDragActive = false;
   };
 
   private readonly onContextMenu = (e: MouseEvent): void => {
@@ -7502,11 +8423,22 @@ export class GameEngine implements IGameController {
   }
 
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.armoryDragActive && this.screen === 'title' && this.isArmoryPreviewing) {
+      const dx = e.clientX - this.armoryDragLastX;
+      this.armoryDragLastX = e.clientX;
+      this.rotateArmoryPreview(dx * 0.011);
+      return;
+    }
     this.updateMouseWorldFromEvent(e);
   };
 
   private readonly onPointerDown = (e: PointerEvent): void => {
     audioEngine.unlock();
+    if (this.screen === 'title' && this.isArmoryPreviewing && e.button === 0) {
+      this.armoryDragActive = true;
+      this.armoryDragLastX = e.clientX;
+      return;
+    }
     this.updateMouseWorldFromEvent(e);
     if (this.screen !== 'playing') return;
 
@@ -7550,6 +8482,7 @@ export class GameEngine implements IGameController {
   private readonly onPointerUp = (e: PointerEvent): void => {
     if (e.button === 0) {
       this.mouseLeftDown = false;
+      this.armoryDragActive = false;
     }
   };
 
@@ -7735,7 +8668,7 @@ export class GameEngine implements IGameController {
         }
         this.broadcastSnapshot();
       },
-      spawnBoss: (enemyId: 'rift_behemoth' | 'overlord_leviathan') => {
+      spawnBoss: (enemyId: 'rift_behemoth' | 'overlord_leviathan' | 'void_sovereign') => {
         if (this.screen === 'playing') {
           if (this.phase === 'day') {
             this.phase = 'night';
@@ -7746,6 +8679,19 @@ export class GameEngine implements IGameController {
           this.showBanner(`领主降临 · ${bossCfg.name}`, bossCfg.callsign, '#ef4444', 3.5);
           this.broadcastSnapshot();
         }
+      },
+      grantChronoShards: (amount: number) => {
+        const gain = Math.max(0, Math.floor(amount));
+        if (gain <= 0) return;
+        metaStore.recordRunResult({
+          score: this.runStats.score,
+          wave: this.waveNumber,
+          difficulty: this.difficulty,
+          victory: false,
+          kills: this.runStats.enemiesKilled,
+          chronoEarned: gain,
+        });
+        this.broadcastSnapshot();
       },
       projectToScreen: (x: number, y: number, z: number) => {
         const v = new THREE.Vector3(x, y, z).project(this.camera);

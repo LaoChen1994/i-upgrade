@@ -1,6 +1,6 @@
 // ============================================================================
 // LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
-// Sculpted Biomechanical 3D Alien Enemies & Monumental Bosses (6 Regular + 2 Bosses)
+// Sculpted Biomechanical 3D Alien Enemies & Monumental Bosses (6 Regular + 3 Bosses)
 // Zero External Assets — 100% Procedural Sculpted Geometries, PBR Chitin & GLSL Shaders
 // ============================================================================
 
@@ -455,7 +455,7 @@ function buildArticulatedLeg(
 }
 
 // ============================================================================
-// Main Export: Create Any of the 8 Sculpted Biomechanical Enemy Visual Rigs
+// Main Export: Create Any of the 9 Sculpted Biomechanical Enemy Visual Rigs
 // ============================================================================
 
 export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
@@ -2847,6 +2847,474 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
           s3.rotation.x = Math.sin(phase - 1.7) * 0.34;
           s3.rotation.z = Math.cos(phase * 0.85 - 1.7) * 0.28;
         });
+      });
+      break;
+    }
+
+    // ========================================================================
+    // 9. VOID SOVEREIGN (V6 3RD BOSS — 虚空君主·星蚀级)
+    //    Towering Floating Obsidian-and-Gold Celestial Void Deity!
+    // ========================================================================
+    case 'void_sovereign': {
+      const obsPbr = getChitinPBR('#110d1c', '#581c87');
+
+      // Flashable structural materials: strictly emissive: 0x000000 so hitFlash/chill never washes out!
+      const obsidianMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          map: obsPbr.map,
+          bumpMap: obsPbr.bumpMap,
+          bumpScale: 0.08,
+          roughnessMap: obsPbr.roughnessMap,
+          emissive: 0x000000,
+          roughness: 0.24,
+          metalness: 0.58,
+        })
+      );
+
+      const darkMonolithMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#151024',
+          emissive: 0x000000,
+          roughness: 0.28,
+          metalness: 0.74,
+        })
+      );
+
+      const sovereignGoldMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#eab308',
+          emissive: 0x000000,
+          roughness: 0.22,
+          metalness: 0.9,
+        })
+      );
+
+      // Non-flashable selective HDR emissive accents (bounded <= 1.25 for crisp UnrealBloom!)
+      const goldEmissiveMat = new THREE.MeshStandardMaterial({
+        color: '#fef08a',
+        emissive: '#f59e0b',
+        emissiveIntensity: 1.2,
+        roughness: 0.16,
+        metalness: 0.35,
+      });
+
+      const violetEmissiveMat = new THREE.MeshStandardMaterial({
+        color: '#e9d5ff',
+        emissive: '#a855f7',
+        emissiveIntensity: 1.22,
+        roughness: 0.14,
+        metalness: 0.2,
+      });
+
+      const crimsonEmissiveMat = new THREE.MeshStandardMaterial({
+        color: '#fecdd3',
+        emissive: '#e11d48',
+        emissiveIntensity: 1.25,
+        roughness: 0.12,
+        metalness: 0.15,
+      });
+
+      // 1. Central Dark Obsidian Geometric Monolith Torso + Golden Filigree Ribs
+      const lowerMonolithGeo = cachedGeo('vsovereign_lower_monolith', () =>
+        createLatheProfile(
+          [
+            [0.02, -0.62],
+            [0.16, -0.44],
+            [0.32, -0.14],
+            [0.44, 0.16],
+            [0.36, 0.28],
+          ],
+          6,
+          [1.06, 1.0, 0.86]
+        )
+      );
+      const lowerMonolith = new THREE.Mesh(lowerMonolithGeo, obsidianMat);
+      bodyRoot.add(lowerMonolith);
+
+      const upperMonolithGeo = cachedGeo('vsovereign_upper_monolith', () =>
+        createLatheProfile(
+          [
+            [0.34, 0.14],
+            [0.54, 0.44],
+            [0.64, 0.72],
+            [0.46, 0.92],
+            [0.2, 1.0],
+          ],
+          6,
+          [1.14, 1.0, 0.82]
+        )
+      );
+      const upperMonolith = new THREE.Mesh(upperMonolithGeo, darkMonolithMat);
+      upperMonolith.position.set(0, 0.0, -0.06);
+      bodyRoot.add(upperMonolith);
+
+      // Sculpted obsidian geometric shoulder monolith fins flanking upper torso
+      const shoulderMonolithGeo = cachedGeo('vsovereign_shoulder_fin', () =>
+        createCurvedCarapacePlateGeo(0.56, 0.84, 0.1, 0.18, 0.14, 0.52, 0.78)
+      );
+      for (const side of [-1, 1]) {
+        const shoulderPlate = new THREE.Mesh(shoulderMonolithGeo, obsidianMat);
+        shoulderPlate.position.set(side * 0.56, 0.68, -0.06);
+        shoulderPlate.rotation.set(-0.34, side * 0.28, -side * 0.62);
+        bodyRoot.add(shoulderPlate);
+
+        const goldEdgeBar = new THREE.Mesh(
+          cachedGeo('vsovereign_shoulder_gold_bar', () => new THREE.BoxGeometry(0.055, 0.56, 0.075)),
+          sovereignGoldMat
+        );
+        goldEdgeBar.position.set(side * 0.68, 0.72, 0.02);
+        goldEdgeBar.rotation.z = -side * 0.34;
+        bodyRoot.add(goldEdgeBar);
+      }
+
+      // 3 Tiered Pairs of Golden Filigree Ribs arching around monolith & cradling core
+      const filigreeRibGeo = cachedGeo('vsovereign_gold_rib', () =>
+        createTaperedTubeGeo(
+          [
+            [0.54, 0.22, -0.08],
+            [0.5, 0.08, 0.24],
+            [0.32, -0.06, 0.38],
+            [0.12, -0.14, 0.32],
+          ],
+          (t) => 0.038 * (1 - t * 0.52),
+          10,
+          6,
+          [0.85, 1.25]
+        )
+      );
+      const ribOffsetsY = [0.56, 0.32, 0.08];
+      const ribScales = [1.06, 0.96, 0.8];
+      for (let r = 0; r < 3; r++) {
+        for (const side of [-1, 1]) {
+          const rib = new THREE.Mesh(filigreeRibGeo, sovereignGoldMat);
+          rib.position.set(0, ribOffsetsY[r], 0);
+          rib.scale.set(side * ribScales[r], ribScales[r], ribScales[r]);
+          bodyRoot.add(rib);
+        }
+      }
+
+      // Golden vertical spine & lower obsidian obelisk filigree trim bands
+      for (const gy of [-0.36, -0.12, 0.86]) {
+        const trimBand = new THREE.Mesh(
+          cachedGeo(`vsovereign_band_${gy}`, () =>
+            new THREE.TorusGeometry(gy > 0 ? 0.36 : gy > -0.2 ? 0.33 : 0.2, 0.026, 6, 6)
+          ),
+          sovereignGoldMat
+        );
+        trimBand.rotation.x = Math.PI / 2;
+        trimBand.position.y = gy;
+        bodyRoot.add(trimBand);
+      }
+
+      // 2. Glowing Crimson-Violet Singularity Core Sphere (GLSL Energy Core)
+      const coreGroup = new THREE.Group();
+      coreGroup.position.set(0, 0.34, 0.28);
+      bodyRoot.add(coreGroup);
+
+      const singularityCoreMat = createEnergyCoreMaterial('#c084fc', '#9f1239');
+      singularityCoreMat.uniforms.uIntensity.value = 1.2;
+      shaderMaterials.push(singularityCoreMat);
+
+      const singularitySphere = new THREE.Mesh(
+        cachedGeo('vsovereign_singularity_sphere', () => new THREE.SphereGeometry(0.28, 18, 14)),
+        singularityCoreMat
+      );
+      coreGroup.add(singularitySphere);
+
+      // Brushed-gold + crimson-violet eclipse containment bezel framing the singularity
+      const coreGoldBezel = new THREE.Mesh(
+        cachedGeo('vsovereign_core_bezel', () => new THREE.TorusGeometry(0.34, 0.032, 8, 24)),
+        sovereignGoldMat
+      );
+      coreGroup.add(coreGoldBezel);
+
+      const coreGlowBand = new THREE.Mesh(
+        cachedGeo('vsovereign_core_glow_band', () => new THREE.TorusGeometry(0.305, 0.016, 6, 24)),
+        crimsonEmissiveMat
+      );
+      coreGlowBand.position.z = 0.025;
+      coreGroup.add(coreGlowBand);
+
+      // Tight focused crimson-violet aura sprite (subtle & clean — no bloom washout!)
+      const coreSprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: getGlowSpriteTexture(),
+          color: '#c084fc',
+          transparent: true,
+          opacity: 0.26,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      coreSprite.scale.set(0.92, 0.92, 1);
+      coreSprite.position.z = 0.14;
+      coreGroup.add(coreSprite);
+      noShadowMeshes.push(coreSprite);
+
+      // 3. THREE Counter-Rotating Tilted Void Eclipse Rings (TorusGeometry)
+      const ringsCenter = new THREE.Group();
+      ringsCenter.position.set(0, 0.34, 0);
+      bodyRoot.add(ringsCenter);
+
+      // Ring 1 (Inner): Obsidian & golden-amber emissive eclipse ring
+      const eclipseRing1 = new THREE.Group();
+      eclipseRing1.rotation.set(0.46, 0, 0.22);
+      ringsCenter.add(eclipseRing1);
+
+      const r1Main = new THREE.Mesh(
+        cachedGeo('vsovereign_ring1_main', () => new THREE.TorusGeometry(0.76, 0.036, 8, 36)),
+        darkMonolithMat
+      );
+      r1Main.rotation.x = Math.PI / 2;
+      eclipseRing1.add(r1Main);
+
+      const r1Accent = new THREE.Mesh(
+        cachedGeo('vsovereign_ring1_glow', () => new THREE.TorusGeometry(0.72, 0.015, 6, 36)),
+        goldEmissiveMat
+      );
+      r1Accent.rotation.x = Math.PI / 2;
+      eclipseRing1.add(r1Accent);
+
+      const rNodeGeo = cachedGeo('vsovereign_ring_node', () => new THREE.OctahedronGeometry(0.075, 0));
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const node = new THREE.Mesh(rNodeGeo, i % 2 === 0 ? goldEmissiveMat : violetEmissiveMat);
+        node.position.set(Math.cos(a) * 0.76, 0, Math.sin(a) * 0.76);
+        eclipseRing1.add(node);
+      }
+
+      // Ring 2 (Middle): Brushed gold & violet-accented counter-rotating eclipse ring
+      const eclipseRing2 = new THREE.Group();
+      eclipseRing2.rotation.set(-0.52, 0, 0.34);
+      ringsCenter.add(eclipseRing2);
+
+      const r2Main = new THREE.Mesh(
+        cachedGeo('vsovereign_ring2_main', () => new THREE.TorusGeometry(1.04, 0.04, 8, 40)),
+        sovereignGoldMat
+      );
+      r2Main.rotation.x = Math.PI / 2;
+      eclipseRing2.add(r2Main);
+
+      const r2Accent = new THREE.Mesh(
+        cachedGeo('vsovereign_ring2_glow', () => new THREE.TorusGeometry(0.99, 0.017, 6, 40)),
+        violetEmissiveMat
+      );
+      r2Accent.rotation.x = Math.PI / 2;
+      eclipseRing2.add(r2Accent);
+
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const shard = new THREE.Mesh(rNodeGeo, i % 2 === 0 ? violetEmissiveMat : sovereignGoldMat);
+        shard.scale.set(0.7, 1.45, 0.7);
+        shard.position.set(Math.cos(a) * 1.07, 0, Math.sin(a) * 1.07);
+        eclipseRing2.add(shard);
+      }
+
+      // Ring 3 (Outer): Grand obsidian & brushed-gold celestial Void Eclipse Ring
+      const eclipseRing3 = new THREE.Group();
+      eclipseRing3.rotation.set(0.32, 0, -0.44);
+      ringsCenter.add(eclipseRing3);
+
+      const r3Main = new THREE.Mesh(
+        cachedGeo('vsovereign_ring3_main', () => new THREE.TorusGeometry(1.32, 0.042, 8, 48)),
+        obsidianMat
+      );
+      r3Main.rotation.x = Math.PI / 2;
+      eclipseRing3.add(r3Main);
+
+      const r3GoldTrim = new THREE.Mesh(
+        cachedGeo('vsovereign_ring3_gold', () => new THREE.TorusGeometry(1.36, 0.018, 6, 48)),
+        sovereignGoldMat
+      );
+      r3GoldTrim.rotation.x = Math.PI / 2;
+      eclipseRing3.add(r3GoldTrim);
+
+      const r3DashGeo = cachedGeo('vsovereign_ring3_dash', () =>
+        new THREE.TorusGeometry(1.28, 0.016, 6, 8, Math.PI / 14)
+      );
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const dash = new THREE.Mesh(
+          r3DashGeo,
+          i % 2 === 0 ? goldEmissiveMat : violetEmissiveMat
+        );
+        dash.rotation.x = Math.PI / 2;
+        dash.rotation.z = a;
+        eclipseRing3.add(dash);
+      }
+
+      // 4. Celestial Monolith Helm + Levitating Spiked Crown Spires Above Head
+      const helmGroup = new THREE.Group();
+      helmGroup.position.set(0, 1.08, 0.06);
+      bodyRoot.add(helmGroup);
+
+      const helmCore = new THREE.Mesh(
+        cachedGeo('vsovereign_helm', () => new THREE.CylinderGeometry(0.18, 0.24, 0.36, 6)),
+        darkMonolithMat
+      );
+      helmGroup.add(helmCore);
+
+      const helmFaceMask = new THREE.Mesh(
+        cachedGeo('vsovereign_face_mask', () => new THREE.ConeGeometry(0.18, 0.34, 4)),
+        sovereignGoldMat
+      );
+      helmFaceMask.rotation.x = Math.PI;
+      helmFaceMask.position.set(0, -0.02, 0.12);
+      helmFaceMask.scale.set(0.85, 1.0, 0.55);
+      helmGroup.add(helmFaceMask);
+
+      const helmEyeSlit = new THREE.Mesh(
+        cachedGeo('vsovereign_helm_eye', () => new THREE.OctahedronGeometry(0.062, 0)),
+        crimsonEmissiveMat
+      );
+      helmEyeSlit.scale.set(0.45, 1.65, 0.5);
+      helmEyeSlit.position.set(0, 0.03, 0.21);
+      helmGroup.add(helmEyeSlit);
+
+      // Levitating Spiked Crown Spires hovering cleanly above the head
+      const crownPivot = new THREE.Group();
+      crownPivot.position.set(0, 1.38, 0.04);
+      bodyRoot.add(crownPivot);
+
+      const crownSpireGeo = cachedGeo('vsovereign_crown_spire', () =>
+        createTaperedTubeGeo(
+          [
+            [0, 0, 0],
+            [0.04, 0.24, -0.02],
+            [0.01, 0.52, 0.06],
+          ],
+          (t) => 0.058 * (1 - t * 0.88),
+          8,
+          5
+        )
+      );
+      const spireAngles = [-0.85, -0.42, 0, 0.42, 0.85];
+      const spireScales = [0.76, 0.94, 1.22, 0.94, 0.76];
+      for (let i = 0; i < spireAngles.length; i++) {
+        const ang = spireAngles[i];
+        const spireWrap = new THREE.Group();
+        spireWrap.position.set(Math.sin(ang) * 0.32, 0, -Math.cos(ang) * 0.14 + 0.06);
+        spireWrap.rotation.z = -ang * 0.35;
+        spireWrap.scale.setScalar(spireScales[i]);
+
+        const spireObs = new THREE.Mesh(crownSpireGeo, obsidianMat);
+        spireWrap.add(spireObs);
+
+        const spireGoldBase = new THREE.Mesh(
+          cachedGeo('vsovereign_crown_collar', () => new THREE.OctahedronGeometry(0.055, 0)),
+          i === 2 ? goldEmissiveMat : sovereignGoldMat
+        );
+        spireGoldBase.scale.set(1.0, 1.5, 0.75);
+        spireGoldBase.position.y = 0.04;
+        spireWrap.add(spireGoldBase);
+
+        crownPivot.add(spireWrap);
+      }
+
+      // Floating Eclipse Apex Diamond hovering inside the crown spires
+      const crownApexCrystal = new THREE.Mesh(
+        cachedGeo('vsovereign_crown_apex', () => new THREE.OctahedronGeometry(0.11, 0)),
+        violetEmissiveMat
+      );
+      crownApexCrystal.scale.set(0.72, 1.65, 0.72);
+      crownApexCrystal.position.set(0, 0.34, 0.12);
+      crownPivot.add(crownApexCrystal);
+
+      // 5. Twin Flanking Hovering Void Obelisk Shields orbiting gently
+      const obeliskOrbitGroup = new THREE.Group();
+      obeliskOrbitGroup.position.set(0, 0.28, 0);
+      bodyRoot.add(obeliskOrbitGroup);
+
+      const obeliskBodyGeo = cachedGeo('vsovereign_obelisk_body', () =>
+        createLatheProfile(
+          [
+            [0.015, -0.56],
+            [0.14, -0.34],
+            [0.2, 0.0],
+            [0.18, 0.36],
+            [0.015, 0.62],
+          ],
+          4,
+          [0.85, 1.0, 0.45]
+        )
+      );
+      const obeliskSlitGeo = cachedGeo('vsovereign_obelisk_slit', () =>
+        new THREE.BoxGeometry(0.055, 0.66, 0.2)
+      );
+      const obeliskCollarGeo = cachedGeo('vsovereign_obelisk_collar', () =>
+        new THREE.BoxGeometry(0.32, 0.055, 0.16)
+      );
+
+      const obeliskShields: THREE.Group[] = [];
+      for (const side of [-1, 1] as const) {
+        const shield = new THREE.Group();
+        shield.position.set(side * 1.46, 0, 0.12);
+        shield.rotation.y = -side * 0.24;
+
+        shield.add(new THREE.Mesh(obeliskBodyGeo, obsidianMat));
+
+        const coreSlit = new THREE.Mesh(
+          obeliskSlitGeo,
+          side < 0 ? violetEmissiveMat : goldEmissiveMat
+        );
+        shield.add(coreSlit);
+
+        for (const cy of [-0.22, 0.22]) {
+          const band = new THREE.Mesh(obeliskCollarGeo, sovereignGoldMat);
+          band.position.y = cy;
+          shield.add(band);
+        }
+
+        const topCap = new THREE.Mesh(rNodeGeo, goldEmissiveMat);
+        topCap.scale.set(0.65, 1.35, 0.65);
+        topCap.position.y = 0.68;
+        shield.add(topCap);
+
+        obeliskOrbitGroup.add(shield);
+        obeliskShields.push(shield);
+      }
+
+      bodyRoot.scale.setScalar(cfg.visualScale);
+      hpBarY = 10.6;
+      hpBarWidth = 5.8;
+      hpBarHeight = 0.38;
+
+      animators.push((time, _dt, moveSpeed) => {
+        // Towering majestic celestial levitation (~2.8m hover height)
+        bodyRoot.position.y = 2.8 + Math.sin(time * 1.65) * 0.26;
+        bodyRoot.rotation.z = Math.sin(time * 0.85) * 0.03;
+        bodyRoot.rotation.x = Math.min(0.08, moveSpeed * 0.015);
+
+        // Pulsing crimson-violet singularity core
+        const corePulse = 1 + Math.sin(time * 3.8) * 0.075;
+        singularitySphere.scale.setScalar(corePulse);
+        coreGoldBezel.rotation.z = time * 0.8;
+
+        // 3 counter-rotating tilted Void Eclipse Rings
+        eclipseRing1.rotation.y = time * 1.55;
+        eclipseRing1.rotation.z = 0.22 + Math.sin(time * 1.1) * 0.12;
+
+        eclipseRing2.rotation.y = -time * 1.1;
+        eclipseRing2.rotation.x = -0.52 + Math.cos(time * 0.9) * 0.14;
+
+        eclipseRing3.rotation.y = time * 0.68;
+        eclipseRing3.rotation.z = -0.44 + Math.sin(time * 0.72) * 0.1;
+
+        // Levitating spiked crown & apex diamond
+        crownPivot.position.y = 1.38 + Math.sin(time * 2.4) * 0.06;
+        crownApexCrystal.rotation.y = time * 2.5;
+        crownApexCrystal.position.y = 0.34 + Math.sin(time * 3.2) * 0.05;
+
+        // Twin flanking Void Obelisk shields gently orbiting & hovering
+        obeliskOrbitGroup.rotation.y = Math.sin(time * 0.65) * 0.55;
+        obeliskShields[0].position.y = Math.sin(time * 2.2) * 0.14;
+        obeliskShields[0].rotation.z = 0.06 + Math.sin(time * 1.6) * 0.05;
+        obeliskShields[1].position.y = Math.sin(time * 2.2 + Math.PI) * 0.14;
+        obeliskShields[1].rotation.z = -0.06 - Math.sin(time * 1.6) * 0.05;
       });
       break;
     }

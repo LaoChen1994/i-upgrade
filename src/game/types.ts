@@ -12,6 +12,7 @@ import type {
   FieldLogEntry,
   GearConfig,
   GearId,
+  GearSetId,
   GearSlot,
   MechId,
   MetaUpgradeId,
@@ -65,6 +66,7 @@ export interface SaveProfile {
   selectedMechId: MechId;
   ownedEquipmentIds: GearId[];
   equippedGear: Partial<Record<GearSlot, GearId>>;
+  equipmentRanks: Partial<Record<GearId, number>>;
 }
 
 // ----------------------------------------------------------------------------
@@ -130,6 +132,12 @@ export interface ComputedStats {
 
 export interface ActiveSynergyStatus {
   id: SynergyId;
+  count: number;
+  activeTier: 0 | 2 | 4;
+}
+
+export interface ActiveGearSetStatus {
+  id: GearSetId;
   count: number;
   activeTier: 0 | 2 | 4;
 }
@@ -273,6 +281,8 @@ export interface GameStateSnapshot {
   evolutionTier: 0 | 1 | 2 | 3;
   activeGearDropToast: GearConfig | null;
   isArmoryPreviewing: boolean;
+  armoryPreviewEvoTier: 0 | 1 | 2 | 3;
+  activeGearSets: ActiveGearSetStatus[];
 
   // Dyson Power Grid, Megastructure, Relays & Weather (V4)
   powerProducedMw: number;

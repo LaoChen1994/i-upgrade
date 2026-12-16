@@ -26,7 +26,11 @@ export interface SurvivorRig {
   ): void;
   setShieldRatio(ratio: number): void;
   setHitFlash(v: number): void;
-  setLoadout(mechId: MechId, equippedGear: Partial<Record<GearSlot, GearId>>): void;
+  setLoadout(
+    mechId: MechId,
+    equippedGear: Partial<Record<GearSlot, GearId>>,
+    equipmentRanks?: Partial<Record<GearId, number>>
+  ): void;
   setEvolutionTier(tier: 0 | 1 | 2 | 3): void;
 }
 
