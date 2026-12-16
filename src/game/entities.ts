@@ -14,13 +14,19 @@ import type {
   TowerTargetPriority,
   WeaponModeId,
   WorldRelayConfig,
+  WorldVaultConfig,
 } from '../data';
 import type {
   EnemyVisualRig,
   ResourceNodeRig,
   TowerVisualRig,
 } from '../art';
-import type { AutonomousDroneRig, WorldRelayRig } from '../art/dysonTypes';
+import type {
+  AutonomousDroneRig,
+  WorldRelayRig,
+  WorldVaultRig,
+  WorldVaultState,
+} from '../art/dysonTypes';
 import type { GameStateSnapshot } from './types';
 
 export interface TowerEntity {
@@ -106,6 +112,8 @@ export interface EnemyEntity {
   // Elite variant state (V7)
   eliteAffix?: EliteAffixId;
   eliteHaloMesh?: THREE.Mesh;
+  // Ancient Star-Vault Warden tag (V8)
+  vaultId?: string;
   // Boss state
   phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
@@ -230,6 +238,14 @@ export interface WorldRelayEntity {
   rig: WorldRelayRig;
 }
 
+export interface WorldVaultEntity {
+  config: WorldVaultConfig;
+  rig: WorldVaultRig;
+  state: WorldVaultState;
+  activationProgress: number;
+  wardenUids: number[];
+}
+
 export interface AutonomousDroneEntity {
   uid: number;
   role: 'builder' | 'interceptor';
@@ -290,6 +306,7 @@ export interface GameDebugHook {
   triggerVictoryTest?(): void;
   chargeSuperweapon?(): void;
   spawnElite?(affix?: EliteAffixId): void;
+  awakenVault?(vaultId?: string): boolean;
 }
 
 declare global {

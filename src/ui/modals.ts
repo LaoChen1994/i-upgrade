@@ -16,12 +16,16 @@ import {
   MECHS,
   MECH_LIST,
   META_UPGRADE_LIST,
+  MUTATOR_LIST,
   RARITY_LABELS,
   SYNERGY_BONUSES,
   SYNERGY_LIST,
+  TACTICAL_MUTATORS,
   TOWERS,
   UPGRADES,
   clampGearRank,
+  computeMutatorChronoMult,
+  getDailyTrialConfig,
   getGearRankMultiplier,
   getNextGearForgeCost,
   type AchievementConfig,
@@ -335,6 +339,7 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
         <div class="ctrl-item"><kbd>R</kbd><span>天基裁决超级武器（蓄能 100% 后释放，选中炮塔时为维修）</span></div>
         <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
+        <div class="ctrl-item"><kbd>B</kbd><span>一键蓝图快建（围绕信标自动部署经典防御塔阵型）</span></div>
         <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
         <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
@@ -435,7 +440,19 @@ export function renderSettingsControls(profile: SaveProfile): string {
   `;
 }
 
-export function renderTitleSettingsModalContent(profile: SaveProfile): string {
+export interface SaveCodeUiState {
+  value?: string;
+  feedback?: { text: string; tone: 'success' | 'error' } | null;
+}
+
+export function renderTitleSettingsModalContent(
+  profile: SaveProfile,
+  saveCodeState?: SaveCodeUiState
+): string {
+  const codeVal = saveCodeState?.value ?? '';
+  const fb = saveCodeState?.feedback ?? null;
+  const fbClass = fb ? (fb.tone === 'success' ? 'is-success' : 'is-error') : '';
+
   return `
     <div class="modal-header">
       <div>
@@ -446,6 +463,47 @@ export function renderTitleSettingsModalContent(profile: SaveProfile): string {
     </div>
     <div class="modal-body">
       ${renderSettingsControls(profile)}
+
+      <div class="settings-section save-backup-card">
+        <div class="settings-section-head">
+          <div>
+            <span class="settings-section-title">存档码备份与迁移 SAVE BACKUP</span>
+            <div class="save-backup-sub">导出本地进度为紧凑加密存档码，或粘贴存档码跨设备恢复机库与装备进度</div>
+          </div>
+          <div class="save-backup-actions">
+            <button
+              type="button"
+              class="btn btn-cyan btn-sm"
+              data-action="export-save"
+              data-testid="btn-export-save"
+            >
+              导出存档码
+            </button>
+            <button
+              type="button"
+              class="btn btn-amber-outline btn-sm"
+              data-action="import-save"
+              data-testid="btn-import-save"
+            >
+              导入恢复
+            </button>
+          </div>
+        </div>
+        <textarea
+          id="input-save-code"
+          class="save-code-input mono interactive"
+          data-testid="input-save-code"
+          rows="2"
+          spellcheck="false"
+          placeholder="点击「导出存档码」生成 LB8:... 备份码，或粘贴已有存档码导入"
+        >${escapeHtml(codeVal)}</textarea>
+        <div
+          id="save-code-feedback"
+          class="save-code-feedback mono ${fbClass}"
+          data-testid="save-code-feedback"
+          aria-live="polite"
+        >${fb ? escapeHtml(fb.text) : ''}</div>
+      </div>
     </div>
   `;
 }
@@ -786,6 +844,52 @@ export function renderArmoryModalContent(
     `;
   }).join('');
 
+  // 1a. 3-Slot Quick Loadout Presets Bar (V8)
+  const presets = profile.loadoutPresets ?? [null, null, null];
+  const presetsBarHtml = ([0, 1, 2] as const)
+    .map((slotIdx) => {
+      const preset = presets[slotIdx] ?? null;
+      const presetMech = preset && preset.mechId in MECHS ? MECHS[preset.mechId] : null;
+      const presetGearCount = preset
+        ? Object.values(preset.equippedGear ?? {}).filter(Boolean).length
+        : 0;
+      const label = preset
+        ? preset.name || `预设 ${slotIdx + 1} · ${presetMech?.callsign ?? preset.mechId.toUpperCase()}`
+        : `空槽位 ${slotIdx + 1}`;
+      const tooltip = preset
+        ? `${label} (${presetMech?.name ?? preset.mechId} · 已装 ${presetGearCount}/4 件装备)`
+        : `空槽位 ${slotIdx + 1} · 点击「保存」记录当前机甲与装备配置`;
+
+      return `
+        <div
+          class="armory-preset-slot ${preset ? 'is-filled' : 'is-empty'}"
+          ${presetMech ? `style="--preset-accent: ${presetMech.accentColor}"` : ''}
+          data-testid="armory-preset-slot-${slotIdx}"
+          title="${escapeHtml(tooltip)}"
+        >
+          <span class="armory-preset-label mono">${escapeHtml(label)}</span>
+          <div class="armory-preset-actions">
+            <button
+              type="button"
+              class="armory-preset-btn is-apply"
+              data-action="apply-preset"
+              data-slot="${slotIdx}"
+              data-testid="apply-preset-${slotIdx}"
+              ${!preset ? 'disabled' : ''}
+            >载入</button>
+            <button
+              type="button"
+              class="armory-preset-btn is-save"
+              data-action="save-preset"
+              data-slot="${slotIdx}"
+              data-testid="save-preset-${slotIdx}"
+            >保存</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
   // 1b. Active Equipment Set Resonance Strip + Chrono Shard Balance
   const sortedSets = [...GEAR_SET_LIST].sort((a, b) => {
     const ca = gearSetCountMap.get(a.id)?.count ?? 0;
@@ -1069,6 +1173,10 @@ export function renderArmoryModalContent(
       ${mechTabsHtml}
     </div>
 
+    <div class="armory-presets-bar" data-testid="armory-presets-bar" aria-label="快捷配装预设">
+      ${presetsBarHtml}
+    </div>
+
     <div class="armory-resonance-strip" data-testid="armory-set-strip">
       <div class="armory-resonance-top">
         <div class="armory-set-list">${setPillsHtml}</div>
@@ -1270,5 +1378,152 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
         ${leaderboardHtml}
       </div>
     </section>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 9. Endgame Trials Modal: Daily Seeded Protocol & Stackable Mutators (V8)
+// ----------------------------------------------------------------------------
+
+export function renderTrialsModal(snapshot: GameStateSnapshot): string {
+  const profile = snapshot.profile;
+  const selectedMutators = profile.selectedMutators ?? [];
+  const selectedSet = new Set(selectedMutators);
+  const totalMult = computeMutatorChronoMult(selectedMutators);
+  const daily = getDailyTrialConfig();
+  const isDailyDone = (profile.completedDailyDates ?? []).includes(daily.dateKey);
+
+  const dailyTagsHtml = daily.mutators
+    .map((id) => {
+      const cfg = TACTICAL_MUTATORS[id];
+      return `
+        <span
+          class="daily-mutator-tag"
+          style="--mut-accent: ${cfg.accentColor}"
+          title="${escapeHtml(`风险：${cfg.riskDesc} | 收益：${cfg.perkDesc}`)}"
+        >
+          <span class="daily-mut-dot"></span>
+          <span>${escapeHtml(cfg.name)}</span>
+          <span class="daily-mut-pct mono">+${cfg.chronoBonusPct}%</span>
+        </span>
+      `;
+    })
+    .join('');
+
+  const dailyRewardPillHtml = isDailyDone
+    ? `<span class="daily-reward-pill is-done mono" data-testid="daily-reward-status">✓ 今日已完成</span>`
+    : `<span class="daily-reward-pill is-pending mono" data-testid="daily-reward-status"><span class="inline-icon">${UI_ICONS.chrono}</span><span>+${daily.bonusChronoShards} 时空碎片</span></span>`;
+
+  const mutatorCardsHtml = MUTATOR_LIST.map((m) => {
+    const active = selectedSet.has(m.id);
+    return `
+      <button
+        type="button"
+        class="mutator-card ${active ? 'is-active' : ''}"
+        style="--mut-accent: ${m.accentColor}"
+        data-action="toggle-mutator"
+        data-mutator-id="${m.id}"
+        data-testid="mutator-${m.id}"
+        aria-pressed="${active}"
+      >
+        <div class="mutator-card-head">
+          <div class="mutator-title-group">
+            <span class="mutator-name">${escapeHtml(m.name)}</span>
+            <span class="mutator-callsign mono">${escapeHtml(m.callsign)}</span>
+          </div>
+          <span class="mutator-bonus-pill mono">+${m.chronoBonusPct}% 碎片</span>
+        </div>
+        <div class="mutator-lines">
+          <div class="mutator-line is-risk">
+            <span class="mut-line-tag">风险</span>
+            <span class="mut-line-text">${escapeHtml(m.riskDesc)}</span>
+          </div>
+          <div class="mutator-line is-perk">
+            <span class="mut-line-tag">收益</span>
+            <span class="mut-line-text">${escapeHtml(m.perkDesc)}</span>
+          </div>
+        </div>
+        <div class="mutator-card-foot mono">
+          <span class="mutator-state">${active ? '✦ 契约已激活' : '点击启用契约'}</span>
+        </div>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="modal-header trials-header">
+      <div>
+        <div class="modal-kicker mono">ENDGAME TRIALS // STAR-VAULT PROTOCOL</div>
+        <h2 class="modal-title">星穹试炼 · 战术契约与每日协议</h2>
+      </div>
+      <div class="modal-header-right">
+        <div class="chrono-pill" title="当前可用时空碎片">
+          <span class="inline-icon chrono-icon">${UI_ICONS.chrono}</span>
+          <span class="chrono-val mono">${formatNum(profile.chronoShards)}</span>
+          <span class="chrono-label">时空碎片</span>
+        </div>
+        <button type="button" class="icon-close-btn" data-action="close-title-modal" data-testid="btn-close-modal" aria-label="关闭">✕</button>
+      </div>
+    </div>
+
+    <div class="modal-body trials-body">
+      <!-- Top Daily Seeded Protocol Card -->
+      <section class="daily-trial-card" data-testid="daily-trial-card">
+        <div class="daily-trial-info">
+          <div class="daily-trial-kicker-row">
+            <span class="daily-trial-kicker mono">${escapeHtml(daily.subtitle)}</span>
+            ${dailyRewardPillHtml}
+          </div>
+          <h3 class="daily-trial-title">今日星穹试炼 · ${escapeHtml(daily.title)}</h3>
+          <div class="daily-mutator-tags">
+            <span class="daily-lock-label mono">锁定双契约</span>
+            ${dailyTagsHtml}
+          </div>
+        </div>
+        <div class="daily-trial-cta">
+          <button
+            type="button"
+            class="btn btn-amber btn-daily-start"
+            data-action="start-daily-trial"
+            data-testid="btn-start-daily"
+          >
+            <span>出征今日试炼</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 6 Stackable Tactical Mutators Grid (2x3) -->
+      <section class="mutators-section">
+        <div class="mutators-section-head">
+          <span class="mutators-section-title">战术契约矩阵 · STACKABLE MUTATORS</span>
+          <span class="mutators-section-sub">任意叠加高危契约，常规出征即时生效并按总倍率放大时空碎片与积分结算</span>
+        </div>
+        <div class="mutators-grid" data-testid="mutators-grid">
+          ${mutatorCardsHtml}
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-footer trials-footer">
+      <div class="trials-footer-summary mono" data-testid="trials-mult-summary">
+        <span>当前契约倍率</span>
+        <strong class="trials-mult-val ${selectedMutators.length > 0 ? 'is-boosted' : ''}">×${totalMult.toFixed(2)}</strong>
+        <span class="trials-count-note">（已启用 ${selectedMutators.length}/${MUTATOR_LIST.length} 项）</span>
+      </div>
+      <div class="trials-footer-actions">
+        <button
+          type="button"
+          class="btn btn-danger-outline btn-sm"
+          data-action="clear-mutators"
+          data-testid="btn-clear-mutators"
+          ${selectedMutators.length === 0 ? 'disabled' : ''}
+        >
+          清空契约
+        </button>
+        <button type="button" class="btn btn-primary btn-sm" data-action="close-title-modal">
+          完成配置
+        </button>
+      </div>
+    </div>
   `;
 }

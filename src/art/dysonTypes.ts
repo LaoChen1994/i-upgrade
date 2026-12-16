@@ -27,6 +27,14 @@ export interface WorldRelayRig {
   triggerFireRecoil?(): void;
 }
 
+export type WorldVaultState = 'sealed' | 'awakened' | 'opened';
+
+export interface WorldVaultRig {
+  group: THREE.Group;
+  update(time: number, dt: number, state: WorldVaultState, activationProgress: number): void;
+  dispose(): void;
+}
+
 export interface AutonomousDroneRig {
   group: THREE.Group;
   update(time: number, dt: number, working: boolean): void;

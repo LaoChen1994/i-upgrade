@@ -13,15 +13,18 @@ import {
   MECH_LIST,
   RARITY_LABELS,
   SYNERGY_BONUSES,
+  TACTICAL_MUTATORS,
   TOWERS,
   TOWER_LIST,
   UPGRADES,
   WEAPON_MODE_LIST,
+  computeMutatorChronoMult,
   type DifficultyId,
   type GearId,
   type GearSlot,
   type MechId,
   type MetaUpgradeId,
+  type MutatorId,
   type TowerConfig,
   type TowerId,
   type TowerTargetPriority,
@@ -68,9 +71,10 @@ import {
   renderSummaryModalContent,
   renderTelemetryDrawerBody,
   renderTitleSettingsModalContent,
+  renderTrialsModal,
 } from './modals';
 
-type TitleDrawer = 'armory' | 'hangar' | 'codex' | 'settings' | null;
+type TitleDrawer = 'armory' | 'trials' | 'hangar' | 'codex' | 'settings' | null;
 
 interface TowerSlotRefs {
   button: HTMLButtonElement;
@@ -105,7 +109,10 @@ export class UIController {
   private lastHudMechKey = '';
   private lastSynergyKey = '';
   private lastGearSetKey = '';
+  private lastTrialBadgesKey = '';
   private lastDraftKey = '';
+  private saveCodeValue = '';
+  private saveCodeFeedback: { text: string; tone: 'success' | 'error' } | null = null;
   private lastPauseBuildKey = '';
   private lastPauseSettingsKey = '';
   private lastSummaryKey = '';
@@ -137,6 +144,8 @@ export class UIController {
   // Title refs
   private titleChronoVal!: HTMLElement;
   private titleArmoryCountVal!: HTMLElement;
+  private titleTrialsBtn!: HTMLButtonElement;
+  private titleTrialsMultVal!: HTMLElement;
   private titleRecordVal!: HTMLElement;
   private titlePreviewCallsignEl!: HTMLElement;
   private titlePreviewNameEl!: HTMLElement;
@@ -163,6 +172,9 @@ export class UIController {
   private biomeHazardEl!: HTMLElement;
   private hudSynergiesEl!: HTMLElement;
   private hudGearSetsEl!: HTMLElement;
+  private hudTrialBadgesEl!: HTMLElement;
+  private hudMutatorPillEl!: HTMLElement;
+  private hudVaultEventPillEl!: HTMLElement;
 
   // HUD Top-Center refs
   private waveNumberEl!: HTMLElement;
@@ -462,11 +474,20 @@ export class UIController {
               <span class="btn-deploy-sub mono">DEPLOY TO OUTPOST DAWN</span>
             </button>
 
-            <div class="title-secondary-row">
+            <div class="title-secondary-row title-action-row">
               <button type="button" class="btn btn-panel btn-armory-cta interactive" data-action="open-drawer" data-drawer="armory" data-testid="btn-armory">
                 <span class="inline-icon text-cyan">${UI_ICONS.armory}</span>
                 <span>机甲装备库</span>
                 <span class="btn-badge btn-badge-cyan mono" id="title-armory-count">0/4</span>
+              </button>
+              <button type="button" class="btn btn-panel btn-trials-cta interactive" id="btn-title-trials" data-action="open-drawer" data-drawer="trials" data-testid="btn-trials">
+                <span class="inline-icon text-amber">
+                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="10,2 12.6,7.2 18.2,8 14.1,12 15.1,17.6 10,14.9 4.9,17.6 5.9,12 1.8,8 7.4,7.2"/>
+                  </svg>
+                </span>
+                <span>星穹试炼</span>
+                <span class="btn-badge btn-badge-trials hidden mono" id="title-trials-mult">×1.00</span>
               </button>
               <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="hangar" data-testid="btn-hangar">
                 <span class="inline-icon text-amber">${UI_ICONS.wrench}</span>
@@ -553,6 +574,10 @@ export class UIController {
 
           <div class="hud-synergies" id="hud-synergies"></div>
           <div class="hud-gear-sets hidden" id="hud-gear-sets" data-testid="hud-gear-sets"></div>
+          <div class="hud-trial-badges hidden" id="hud-trial-badges">
+            <div class="hud-mutator-pill hidden interactive mono" id="hud-mutator-pill" data-testid="hud-mutator-pill"></div>
+            <div class="hud-vault-event-pill hidden interactive mono" id="hud-vault-event-pill" data-testid="hud-vault-event-pill"></div>
+          </div>
 
           <!-- A.R.I.A. Comms Toast (Flow-stacked below synergies so it never overlaps) -->
           <aside class="comms-toast hidden interactive" id="comms-toast" data-action="dismiss-transmission" data-testid="btn-dismiss-transmission" aria-live="polite">
@@ -717,7 +742,20 @@ export class UIController {
                   </span>
                   <span class="mono ark-pct-val" id="hud-ark-pct">0%</span>
                 </div>
-                <div class="drone-count-pill mono" id="hud-drones-count" title="当前巡弋协防的自动化无人机数量">无人机 0</div>
+                <div class="ark-telemetry-right">
+                  <div class="drone-count-pill mono" id="hud-drones-count" title="当前巡弋协防的自动化无人机数量">无人机 0</div>
+                  <button
+                    type="button"
+                    class="btn-quick-blueprint"
+                    id="btn-quick-blueprint"
+                    data-action="deploy-blueprint"
+                    data-testid="btn-quick-blueprint"
+                    title="一键蓝图快建 (B)：自动围绕信标部署预设防线阵型"
+                  >
+                    <span>蓝图</span>
+                    <kbd>B</kbd>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1114,6 +1152,8 @@ export class UIController {
 
     this.titleChronoVal = q('#title-chrono-val');
     this.titleArmoryCountVal = q('#title-armory-count');
+    this.titleTrialsBtn = q('#btn-title-trials');
+    this.titleTrialsMultVal = q('#title-trials-mult');
     this.titleRecordVal = q('#title-record-val');
     this.titlePreviewCallsignEl = q('#title-preview-callsign');
     this.titlePreviewNameEl = q('#title-preview-name');
@@ -1146,6 +1186,9 @@ export class UIController {
     this.biomeHazardEl = q('#hud-biome-hazard');
     this.hudSynergiesEl = q('#hud-synergies');
     this.hudGearSetsEl = q('#hud-gear-sets');
+    this.hudTrialBadgesEl = q('#hud-trial-badges');
+    this.hudMutatorPillEl = q('#hud-mutator-pill');
+    this.hudVaultEventPillEl = q('#hud-vault-event-pill');
 
     // Top-Center
     this.waveNumberEl = q('#hud-wave-number');
@@ -1444,6 +1487,8 @@ export class UIController {
     if (target === this.titleDrawerBackdrop && this.titleDrawer !== null && this.titleDrawer !== 'armory') {
       e.stopPropagation();
       this.titleDrawer = null;
+      this.saveCodeFeedback = null;
+      this.saveCodeValue = '';
       this.syncTitleDrawer();
       return;
     }
@@ -1485,6 +1530,10 @@ export class UIController {
 
       case 'open-drawer': {
         const drawer = actionEl.dataset.drawer as TitleDrawer | undefined;
+        if (drawer !== this.titleDrawer) {
+          this.saveCodeFeedback = null;
+          this.saveCodeValue = '';
+        }
         this.titleDrawer = drawer ?? null;
         this.syncTitleDrawer();
         break;
@@ -1492,7 +1541,93 @@ export class UIController {
 
       case 'close-title-modal':
         this.titleDrawer = null;
+        this.saveCodeFeedback = null;
+        this.saveCodeValue = '';
         this.syncTitleDrawer();
+        break;
+
+      case 'toggle-mutator': {
+        const mutId = actionEl.dataset.mutatorId as MutatorId | undefined;
+        if (mutId) {
+          this.controller.toggleMutator(mutId);
+        }
+        break;
+      }
+
+      case 'clear-mutators':
+        this.controller.clearMutators();
+        break;
+
+      case 'start-daily-trial':
+        this.titleDrawer = null;
+        this.saveCodeFeedback = null;
+        this.saveCodeValue = '';
+        this.syncTitleDrawer();
+        this.controller.startDailyTrial();
+        break;
+
+      case 'apply-preset': {
+        const slot = Number(actionEl.dataset.slot);
+        if (slot === 0 || slot === 1 || slot === 2) {
+          this.controller.applyLoadoutPreset(slot);
+        }
+        break;
+      }
+
+      case 'save-preset': {
+        const slot = Number(actionEl.dataset.slot);
+        if (slot === 0 || slot === 1 || slot === 2) {
+          this.controller.saveLoadoutPreset(slot);
+        }
+        break;
+      }
+
+      case 'export-save': {
+        const code = this.controller.exportSaveCode();
+        this.saveCodeValue = code;
+        this.saveCodeFeedback = { text: '✓ 存档码已生成并准备就绪', tone: 'success' };
+        const inputEl = this.root.querySelector<HTMLTextAreaElement>('#input-save-code');
+        if (inputEl) {
+          inputEl.value = code;
+          inputEl.focus();
+          inputEl.select();
+        }
+        const fbEl = this.root.querySelector<HTMLElement>('#save-code-feedback');
+        if (fbEl) {
+          fbEl.textContent = this.saveCodeFeedback.text;
+          fbEl.className = 'save-code-feedback mono is-success';
+        }
+        try {
+          void navigator.clipboard?.writeText(code)?.catch(() => {});
+        } catch {
+          // Clipboard API unavailable in headless / non-HTTPS context
+        }
+        break;
+      }
+
+      case 'import-save': {
+        const inputEl = this.root.querySelector<HTMLTextAreaElement>('#input-save-code');
+        const val = (inputEl ? inputEl.value : this.saveCodeValue).trim();
+        this.saveCodeValue = val;
+        const result = this.controller.importSaveCode(val);
+        if (result.ok) {
+          this.saveCodeFeedback = { text: '✓ 存档恢复成功！', tone: 'success' };
+        } else {
+          this.saveCodeFeedback = {
+            text: `✕ ${result.reason ?? '存档码无效或已损坏'}`,
+            tone: 'error',
+          };
+        }
+        const fbEl = this.root.querySelector<HTMLElement>('#save-code-feedback');
+        if (fbEl) {
+          fbEl.textContent = this.saveCodeFeedback.text;
+          fbEl.className = `save-code-feedback mono ${this.saveCodeFeedback.tone === 'success' ? 'is-success' : 'is-error'}`;
+        }
+        break;
+      }
+
+      case 'deploy-blueprint':
+        this.controller.deployQuickBlueprint();
         break;
 
       case 'select-mech': {
@@ -1753,8 +1888,14 @@ export class UIController {
   }
 
   private handleRootInput(e: Event): void {
-    const target = e.target as HTMLInputElement | null;
-    if (!target || target.type !== 'range') return;
+    const rawTarget = e.target as HTMLElement | null;
+    if (!rawTarget) return;
+    if (rawTarget instanceof HTMLTextAreaElement && rawTarget.id === 'input-save-code') {
+      this.saveCodeValue = rawTarget.value;
+      return;
+    }
+    const target = rawTarget as HTMLInputElement;
+    if (target.type !== 'range') return;
     const key = target.dataset.audioSlider as
       | 'masterVolume'
       | 'sfxVolume'
@@ -1789,6 +1930,8 @@ export class UIController {
       e.preventDefault();
       e.stopPropagation();
       this.titleDrawer = null;
+      this.saveCodeFeedback = null;
+      this.saveCodeValue = '';
       this.syncTitleDrawer();
       return;
     }
@@ -1945,6 +2088,16 @@ export class UIController {
 
     this.titleChronoVal.textContent = formatNum(p.chronoShards);
     this.titleArmoryCountVal.textContent = `${equippedCount}/4`;
+
+    const selectedMutators = p.selectedMutators ?? [];
+    const hasMutators = selectedMutators.length > 0;
+    this.titleTrialsBtn.classList.toggle('has-mutators', hasMutators);
+    this.titleTrialsMultVal.classList.toggle('hidden', !hasMutators);
+    if (hasMutators) {
+      const mult = computeMutatorChronoMult(selectedMutators);
+      this.titleTrialsMultVal.textContent = `×${mult.toFixed(2)}`;
+    }
+
     this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/${FIELD_LOGS.length} · 勋章 ${medalCount}/${ACHIEVEMENT_LIST.length}`;
 
     this.titlePreviewCallsignEl.textContent = activeMech.callsign;
@@ -2003,12 +2156,14 @@ export class UIController {
     const p = snap.profile;
     const key =
       this.titleDrawer === 'armory'
-        ? `armory|${p.selectedMechId}|${p.chronoShards}|${snap.armoryPreviewEvoTier}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}`
-        : this.titleDrawer === 'hangar'
-          ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
-          : this.titleDrawer === 'codex'
-            ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${(p.unlockedAchievementIds ?? []).join(',')}|${p.highScores.length}|${p.runsPlayed}`
-            : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
+        ? `armory|${p.selectedMechId}|${p.chronoShards}|${snap.armoryPreviewEvoTier}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}|${JSON.stringify(p.loadoutPresets ?? [])}`
+        : this.titleDrawer === 'trials'
+          ? `trials|${(p.selectedMutators ?? []).join(',')}|${(p.completedDailyDates ?? []).join(',')}|${p.chronoShards}`
+          : this.titleDrawer === 'hangar'
+            ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
+            : this.titleDrawer === 'codex'
+              ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${(p.unlockedAchievementIds ?? []).join(',')}|${p.highScores.length}|${p.runsPlayed}`
+              : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
 
     if (key === this.lastTitleDrawerKey) return;
     // Don't rebuild settings DOM while the user is actively dragging a range slider
@@ -2030,12 +2185,17 @@ export class UIController {
         previewEvolutionTier: snap.armoryPreviewEvoTier,
         activeGearSets: snap.activeGearSets,
       });
+    } else if (this.titleDrawer === 'trials') {
+      this.titleDrawerPanel.innerHTML = renderTrialsModal(snap);
     } else if (this.titleDrawer === 'hangar') {
       this.titleDrawerPanel.innerHTML = renderHangarModalContent(p);
     } else if (this.titleDrawer === 'codex') {
       this.titleDrawerPanel.innerHTML = renderCodexModalContent(p, this.codexTab);
     } else if (this.titleDrawer === 'settings') {
-      this.titleDrawerPanel.innerHTML = renderTitleSettingsModalContent(p);
+      this.titleDrawerPanel.innerHTML = renderTitleSettingsModalContent(p, {
+        value: this.saveCodeValue,
+        feedback: this.saveCodeFeedback,
+      });
     }
 
     if (sameDrawerType && prevScrollTop > 0) {
@@ -2058,7 +2218,7 @@ export class UIController {
     }
 
     const p = snap.profile;
-    const key = `inrun|${p.selectedMechId}|${p.chronoShards}|${snap.evolutionTier}|${snap.level}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}`;
+    const key = `inrun|${p.selectedMechId}|${p.chronoShards}|${snap.evolutionTier}|${snap.level}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}|${JSON.stringify(p.equipmentRanks ?? {})}|${JSON.stringify(p.loadoutPresets ?? [])}`;
     if (key === this.lastInRunArmoryKey) return;
 
     const prevScrollTop =
@@ -2223,6 +2383,34 @@ export class UIController {
           `;
         })
         .join('');
+    }
+
+    // Active Mutator Multiplier & Ancient Vault Event Badges (HUD Top-Left, diffed)
+    const activeMutators = snapshot.activeMutators ?? [];
+    const vaultEvent = snapshot.activeVaultEvent ?? null;
+    const mutMult = snapshot.mutatorChronoMult ?? 1;
+    const trialBadgesKey = `${activeMutators.join(',')}|${mutMult.toFixed(2)}|${snapshot.isDailyTrial ? 1 : 0}|${vaultEvent ? `${vaultEvent.id}:${vaultEvent.wardensRemaining}` : ''}`;
+    if (trialBadgesKey !== this.lastTrialBadgesKey) {
+      this.lastTrialBadgesKey = trialBadgesKey;
+      const showMutator = activeMutators.length > 0;
+      const showVault = vaultEvent !== null;
+      this.hudTrialBadgesEl.classList.toggle('hidden', !showMutator && !showVault);
+
+      this.hudMutatorPillEl.classList.toggle('hidden', !showMutator);
+      if (showMutator) {
+        const mutNames = activeMutators
+          .map((id) => TACTICAL_MUTATORS[id]?.name ?? id)
+          .join(' · ');
+        this.hudMutatorPillEl.classList.toggle('is-daily', Boolean(snapshot.isDailyTrial));
+        this.hudMutatorPillEl.textContent = `契约 ×${mutMult.toFixed(2)}`;
+        this.hudMutatorPillEl.title = `${snapshot.isDailyTrial ? '今日星穹试炼 · ' : '激活战术契约：'}${mutNames}（时空碎片与积分 ×${mutMult.toFixed(2)}）`;
+      }
+
+      this.hudVaultEventPillEl.classList.toggle('hidden', !showVault);
+      if (vaultEvent) {
+        this.hudVaultEventPillEl.textContent = `秘境守卫剩余 ${vaultEvent.wardensRemaining}`;
+        this.hudVaultEventPillEl.title = `${vaultEvent.name}：击溃全部秘境守卫开启密室宝藏`;
+      }
     }
 
     // 2. Top-Center: Wave & Phase Banner

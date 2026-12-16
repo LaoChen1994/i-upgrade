@@ -11,6 +11,7 @@ import {
   MECHS,
   META_UPGRADES,
   STARTER_GEAR_IDS,
+  TACTICAL_MUTATORS,
   clampGearRank,
   getNextGearForgeCost,
   type AchievementId,
@@ -19,11 +20,13 @@ import {
   type GearSlot,
   type MechId,
   type MetaUpgradeId,
+  type MutatorId,
 } from '../data';
 import type {
   AudioSettings,
   GraphicsQuality,
   HighScoreEntry,
+  LoadoutPreset,
   SaveProfile,
 } from './types';
 
@@ -74,6 +77,9 @@ function createDefaultProfile(): SaveProfile {
     ownedEquipmentIds: [...STARTER_GEAR_IDS],
     equippedGear: {},
     equipmentRanks: {},
+    loadoutPresets: [null, null, null],
+    selectedMutators: [],
+    completedDailyDates: [],
   };
 }
 
@@ -103,6 +109,22 @@ function isGearId(value: unknown): value is GearId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(EQUIPMENT, value);
 }
 
+function isMutatorId(value: unknown): value is MutatorId {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(TACTICAL_MUTATORS, value)
+  );
+}
+
+function clonePreset(preset: LoadoutPreset | null): LoadoutPreset | null {
+  if (!preset) return null;
+  return {
+    name: preset.name,
+    mechId: preset.mechId,
+    equippedGear: { ...preset.equippedGear },
+  };
+}
+
 function cloneProfile(profile: SaveProfile): SaveProfile {
   return {
     version: profile.version,
@@ -122,6 +144,9 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     ownedEquipmentIds: [...profile.ownedEquipmentIds],
     equippedGear: { ...profile.equippedGear },
     equipmentRanks: { ...profile.equipmentRanks },
+    loadoutPresets: profile.loadoutPresets.map(clonePreset),
+    selectedMutators: [...profile.selectedMutators],
+    completedDailyDates: [...profile.completedDailyDates],
   };
 }
 
@@ -236,6 +261,56 @@ function sanitizeProfile(raw: unknown): SaveProfile {
       const rank = clampGearRank(Number(rawRanks[gearId]));
       if (rank > 0) {
         base.equipmentRanks[gearId] = rank;
+      }
+    }
+  }
+
+  if (Array.isArray(obj.loadoutPresets)) {
+    for (let i = 0; i < 3; i++) {
+      const item = obj.loadoutPresets[i];
+      if (!item || typeof item !== 'object') {
+        base.loadoutPresets[i] = null;
+        continue;
+      }
+      const rec = item as Record<string, unknown>;
+      const mechId: MechId = isMechId(rec.mechId) ? rec.mechId : 'echo7';
+      const eq: Partial<Record<GearSlot, GearId>> = {};
+      if (rec.equippedGear && typeof rec.equippedGear === 'object') {
+        const rawEq = rec.equippedGear as Record<string, unknown>;
+        for (const slot of GEAR_SLOTS) {
+          const cand = rawEq[slot];
+          if (isGearId(cand) && ownedGearSet.has(cand) && EQUIPMENT[cand].slot === slot) {
+            eq[slot] = cand;
+          }
+        }
+      }
+      base.loadoutPresets[i] = {
+        name:
+          typeof rec.name === 'string' && rec.name.trim().length > 0
+            ? rec.name.trim().slice(0, 20)
+            : `预设 ${i + 1}`,
+        mechId,
+        equippedGear: eq,
+      };
+    }
+  }
+
+  if (Array.isArray(obj.selectedMutators)) {
+    const seenMut = new Set<MutatorId>();
+    for (const m of obj.selectedMutators) {
+      if (isMutatorId(m) && !seenMut.has(m)) {
+        seenMut.add(m);
+        base.selectedMutators.push(m);
+      }
+    }
+  }
+
+  if (Array.isArray(obj.completedDailyDates)) {
+    const seenDates = new Set<string>();
+    for (const d of obj.completedDailyDates) {
+      if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !seenDates.has(d)) {
+        seenDates.add(d);
+        base.completedDailyDates.push(d);
       }
     }
   }
@@ -484,6 +559,94 @@ export class MetaStore {
     this.profile.equipmentRanks[id] = nextRank;
     this.save();
     return { ok: true, newRank: nextRank };
+  }
+
+  public toggleMutator(id: MutatorId): void {
+    if (!isMutatorId(id)) return;
+    const idx = this.profile.selectedMutators.indexOf(id);
+    if (idx >= 0) {
+      this.profile.selectedMutators.splice(idx, 1);
+    } else {
+      this.profile.selectedMutators.push(id);
+    }
+    this.save();
+  }
+
+  public clearMutators(): void {
+    if (this.profile.selectedMutators.length === 0) return;
+    this.profile.selectedMutators = [];
+    this.save();
+  }
+
+  public markDailyCompleted(dateKey: string, bonusShards: number): boolean {
+    if (this.profile.completedDailyDates.includes(dateKey)) return false;
+    this.profile.completedDailyDates.push(dateKey);
+    if (bonusShards > 0) {
+      this.profile.chronoShards += bonusShards;
+      this.profile.totalChronoEarned += bonusShards;
+    }
+    this.save();
+    return true;
+  }
+
+  public saveLoadoutPreset(slot: 0 | 1 | 2): void {
+    const mechName = MECHS[this.profile.selectedMechId]?.callsign ?? 'MECH';
+    this.profile.loadoutPresets[slot] = {
+      name: `预设 ${slot + 1} · ${mechName}`,
+      mechId: this.profile.selectedMechId,
+      equippedGear: { ...this.profile.equippedGear },
+    };
+    this.save();
+  }
+
+  public applyLoadoutPreset(slot: 0 | 1 | 2): boolean {
+    const preset = this.profile.loadoutPresets[slot];
+    if (!preset) return false;
+    this.profile.selectedMechId = isMechId(preset.mechId) ? preset.mechId : 'echo7';
+    const nextEquipped: Partial<Record<GearSlot, GearId>> = {};
+    for (const slotKey of GEAR_SLOTS) {
+      const gid = preset.equippedGear[slotKey];
+      if (gid && this.profile.ownedEquipmentIds.includes(gid) && EQUIPMENT[gid]?.slot === slotKey) {
+        nextEquipped[slotKey] = gid;
+      }
+    }
+    this.profile.equippedGear = nextEquipped;
+    this.save();
+    return true;
+  }
+
+  public exportSaveCode(): string {
+    const json = JSON.stringify(this.profile);
+    const bytes = new TextEncoder().encode(json);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return `LB8:${btoa(binary)}`;
+  }
+
+  public importSaveCode(code: string): { ok: boolean; reason?: string } {
+    const trimmed = (code ?? '').trim();
+    if (!trimmed.startsWith('LB8:')) {
+      return { ok: false, reason: '无效的存档码格式（应以 LB8: 开头）。' };
+    }
+    try {
+      const binary = atob(trimmed.slice(4));
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const json = new TextDecoder().decode(bytes);
+      const parsed: unknown = JSON.parse(json);
+      if (!parsed || typeof parsed !== 'object') {
+        return { ok: false, reason: '存档数据解析失败。' };
+      }
+      this.profile = sanitizeProfile(parsed);
+      this.save();
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: '存档码已损坏或格式不正确。' };
+    }
   }
 
   public resetProfile(): void {

@@ -21,7 +21,10 @@ export type AchievementId =
   | 'ach_sovereign_bane'
   | 'ach_ark_superlaser'
   | 'ach_bastion_commander'
-  | 'ach_elite_hunter';
+  | 'ach_elite_hunter'
+  | 'ach_vault_breaker'
+  | 'ach_contract_master'
+  | 'ach_daily_champion';
 
 export interface AchievementConfig {
   id: AchievementId;
@@ -214,6 +217,36 @@ export const ACHIEVEMENTS: Record<AchievementId, AchievementConfig> = {
     rewardChronoShards: 55,
     iconGlyph: '❖',
     accentColor: '#e879f9',
+  },
+  ach_vault_breaker: {
+    id: 'ach_vault_breaker',
+    name: '秘境破壁者',
+    callsign: 'VAULT BREAKER',
+    category: 'exploration',
+    description: '唤醒废土古遗迹星核密室并击溃全部精英守卫夺取秘宝。',
+    rewardChronoShards: 80,
+    iconGlyph: '❖',
+    accentColor: '#c084fc',
+  },
+  ach_contract_master: {
+    id: 'ach_contract_master',
+    name: '契约征服者',
+    callsign: 'CONTRACT LORD',
+    category: 'mastery',
+    description: '同时激活至少 2 条星穹试炼契约并成功守过任意入侵波次。',
+    rewardChronoShards: 75,
+    iconGlyph: '⚔',
+    accentColor: '#f97316',
+  },
+  ach_daily_champion: {
+    id: 'ach_daily_champion',
+    name: '星穹试炼官',
+    callsign: 'DAILY CHAMPION',
+    category: 'mastery',
+    description: '出征「今日星穹试炼」种子协议并在实战中取得波次胜利。',
+    rewardChronoShards: 90,
+    iconGlyph: '★',
+    accentColor: '#fde047',
   },
 };
 
