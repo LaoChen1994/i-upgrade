@@ -5,7 +5,7 @@
 
 import type { UpgradeEffect } from './types';
 
-export type MechId = 'echo7' | 'titan_x' | 'valkyrie_9';
+export type MechId = 'echo7' | 'titan_x' | 'valkyrie_9' | 'solaris_0';
 
 export interface MechEvolutionStage {
   tier: 0 | 1 | 2 | 3;
@@ -284,10 +284,88 @@ export const MECHS: Record<MechId, MechConfig> = {
       },
     ],
   },
+
+  solaris_0: {
+    id: 'solaris_0',
+    name: '曜阳零号 · 星穹指挥官',
+    callsign: 'SOLARIS-0',
+    roleTag: 'ARCHITECT',
+    description:
+      '搭载戴森恒星聚能核心的零号轨道指挥机甲，兼具全局电网增容、轨道光矛贯穿清场与聚变塔防超载强化。',
+    accentColor: '#facc15',
+    secondaryColor: '#38bdf8',
+    qSkillName: '星穹轨道光矛',
+    qSkillDesc:
+      '召唤一道贯通战场的炽金轨道恒星光矛，穿透并引燃沿途全部敌军。Lv.4 进化：升级为三棱恒星交叉光矛，横扫三向敌群。',
+    eSkillName: '戴森聚变矩阵',
+    eSkillDesc:
+      '在原地展开 10 秒金色 3D 星穹谐振塔：额外提供 +40 MW 电网供能、周边炮塔射速 +35% 并周期脉冲灼烧敌军。Lv.7 进化：额外降下轨道耀斑新星。',
+    passiveName: '戴森星穹协议',
+    passiveDesc: '永久为前哨电网 +20 MW 发电功率，全炮塔射程 +12%，经验获取 +12%，护盾 +25。',
+    baseStatsEffects: [
+      { stat: 'tower_range', mode: 'multiply', value: 0.12 },
+      { stat: 'xp_gain', mode: 'multiply', value: 0.12 },
+      { stat: 'player_shield', mode: 'flat', value: 25 },
+      { stat: 'special_flag', mode: 'flat', value: 20, flagId: 'solaris_grid_mw_bonus' },
+    ],
+    evolutions: [
+      {
+        tier: 0,
+        minLevel: 1,
+        title: '恒星指挥型 · MK-I',
+        visualNote: '珍珠白与拉丝曜金涂装，肩后悬浮双联恒星聚光镜翼。',
+        skillEvolutionNote: '初始构型：星穹轨道光矛与戴森聚变谐振塔。',
+        bonusEffects: [],
+      },
+      {
+        tier: 1,
+        minLevel: 4,
+        title: '三棱曜阳型 · MK-II',
+        visualNote: '肩甲展开双金星穹棱镜徽章，光矛核心能量显著增幅。',
+        skillEvolutionNote: 'Q 进化为「三棱恒星交叉光矛」，三道金蓝光束交叉切割战场。',
+        bonusEffects: [
+          { stat: 'player_damage', mode: 'multiply', value: 0.12 },
+          { stat: 'orbital_damage', mode: 'multiply', value: 0.22 },
+          { stat: 'tower_damage', mode: 'multiply', value: 0.1 },
+          { stat: 'special_flag', mode: 'flag', value: 1, flagId: 'solaris_q_tri_prism' },
+        ],
+      },
+      {
+        tier: 2,
+        minLevel: 7,
+        title: '星穹统御型 · MK-III',
+        visualNote: '背后绽放璀璨金蓝聚变光翼，持续向周边炮塔传导星穹能流。',
+        skillEvolutionNote: 'E 聚变矩阵部署与脉冲期间额外降下 2 道轨道耀斑新星轰击高危目标。',
+        bonusEffects: [
+          { stat: 'tower_fire_rate', mode: 'multiply', value: 0.14 },
+          { stat: 'player_shield', mode: 'flat', value: 35 },
+          { stat: 'burn_dps', mode: 'flat', value: 24 },
+          { stat: 'special_flag', mode: 'flag', value: 1, flagId: 'solaris_e_solar_nova' },
+        ],
+      },
+      {
+        tier: 3,
+        minLevel: 10,
+        title: '戴森主宰体 · APEX',
+        visualNote: '四枚悬浮恒星金棱碎片环绕周身，足下绽放戴森神圣星轨光环。',
+        skillEvolutionNote: '巅峰共鸣：全炮塔伤害 +18%、Q/E 冷却 -18%、电网额外 +25 MW，成为活体恒星要塞。',
+        bonusEffects: [
+          { stat: 'player_damage', mode: 'multiply', value: 0.18 },
+          { stat: 'tower_damage', mode: 'multiply', value: 0.18 },
+          { stat: 'orbital_cooldown', mode: 'multiply', value: -0.18 },
+          { stat: 'overclock_cooldown', mode: 'multiply', value: -0.18 },
+          { stat: 'player_pierce', mode: 'flat', value: 1 },
+          { stat: 'special_flag', mode: 'flat', value: 25, flagId: 'solaris_grid_mw_bonus' },
+          { stat: 'special_flag', mode: 'flag', value: 1, flagId: 'solaris_apex_sovereign' },
+        ],
+      },
+    ],
+  },
 };
 
 export const MECH_LIST: readonly MechConfig[] = [
   MECHS.echo7,
   MECHS.titan_x,
   MECHS.valkyrie_9,
+  MECHS.solaris_0,
 ];

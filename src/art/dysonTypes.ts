@@ -23,6 +23,8 @@ export interface WorldRelayRig {
   group: THREE.Group;
   update(time: number, dt: number, captureProgress: number, captured: boolean): void;
   getBeamAnchor(): THREE.Vector3;
+  aimTurret?(yaw: number): void;
+  triggerFireRecoil?(): void;
 }
 
 export interface AutonomousDroneRig {

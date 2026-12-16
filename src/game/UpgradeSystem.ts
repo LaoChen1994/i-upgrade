@@ -6,6 +6,8 @@
 import {
   EQUIPMENT,
   GAME_CONSTANTS,
+  GEAR_SETS,
+  GEAR_SET_LIST,
   MECHS,
   META_UPGRADES,
   SYNERGY_BONUSES,
@@ -13,7 +15,9 @@ import {
   UPGRADES,
   UPGRADE_LIST,
   getEvolutionTierForLevel,
+  getGearRankMultiplier,
   type GearId,
+  type GearSetId,
   type GearSlot,
   type MechId,
   type MetaUpgradeId,
@@ -25,7 +29,12 @@ import {
   type UpgradeRarity,
   type UpgradeStatTarget,
 } from '../data';
-import type { ActiveSynergyStatus, ComputedStats, DraftState } from './types';
+import type {
+  ActiveGearSetStatus,
+  ActiveSynergyStatus,
+  ComputedStats,
+  DraftState,
+} from './types';
 
 export type DraftSource = DraftState['source'];
 
@@ -211,29 +220,34 @@ export class UpgradeSystem {
   private metaLevels: Partial<Record<MetaUpgradeId, number>> = {};
   private mechId: MechId = 'echo7';
   private equippedGear: Partial<Record<GearSlot, GearId>> = {};
+  private equipmentRanks: Partial<Record<GearId, number>> = {};
   private playerLevel = 1;
   private owned = new Map<UpgradeId, number>();
   private synergyStatuses: ActiveSynergyStatus[] = [];
+  private gearSetStatuses: ActiveGearSetStatus[] = [];
   private cachedStats!: ComputedStats;
 
   constructor(
     metaLevels: Partial<Record<MetaUpgradeId, number>> = {},
     mechId: MechId = 'echo7',
     equippedGear: Partial<Record<GearSlot, GearId>> = {},
-    level = 1
+    level = 1,
+    equipmentRanks: Partial<Record<GearId, number>> = {}
   ) {
-    this.reset(metaLevels, mechId, equippedGear, level);
+    this.reset(metaLevels, mechId, equippedGear, level, equipmentRanks);
   }
 
   public reset(
     metaLevels: Partial<Record<MetaUpgradeId, number>> = {},
     mechId: MechId = 'echo7',
     equippedGear: Partial<Record<GearSlot, GearId>> = {},
-    level = 1
+    level = 1,
+    equipmentRanks: Partial<Record<GearId, number>> = {}
   ): void {
     this.metaLevels = { ...metaLevels };
     this.mechId = MECHS[mechId] ? mechId : 'echo7';
     this.equippedGear = { ...equippedGear };
+    this.equipmentRanks = { ...equipmentRanks };
     this.playerLevel = Math.max(1, Math.floor(level));
     this.owned.clear();
     this.recompute();
@@ -248,11 +262,17 @@ export class UpgradeSystem {
 
   public setLoadout(
     mechId: MechId,
-    equippedGear: Partial<Record<GearSlot, GearId>>
+    equippedGear: Partial<Record<GearSlot, GearId>>,
+    equipmentRanks: Partial<Record<GearId, number>> = this.equipmentRanks
   ): void {
     this.mechId = MECHS[mechId] ? mechId : 'echo7';
     this.equippedGear = { ...equippedGear };
+    this.equipmentRanks = { ...equipmentRanks };
     this.recompute();
+  }
+
+  public getGearSetStatuses(): ActiveGearSetStatus[] {
+    return this.gearSetStatuses.map((s) => ({ ...s }));
   }
 
   public getMechId(): MechId {
@@ -477,8 +497,15 @@ export class UpgradeSystem {
       }
     }
 
-    // 3. Apply all equipped Gear pieces
+    // 3. Apply all equipped Gear pieces (scaled by Forging Rank +0..+3) & tally 4 Set Resonances
     const appliedGear = new Set<GearId>();
+    const gearSetCounts: Record<GearSetId, number> = {
+      dyson_sovereign: 0,
+      void_cataclysm: 0,
+      cryo_storm: 0,
+      titan_bastion: 0,
+    };
+
     for (const [slot, gearId] of Object.entries(this.equippedGear) as Array<
       [GearSlot, GearId | undefined]
     >) {
@@ -486,10 +513,50 @@ export class UpgradeSystem {
       const gearCfg = EQUIPMENT[gearId];
       if (!gearCfg || gearCfg.slot !== slot) continue;
       appliedGear.add(gearId);
+      gearSetCounts[gearCfg.setId] += 1;
+
+      const rankMult = getGearRankMultiplier(this.equipmentRanks[gearId]);
       for (const effect of gearCfg.effects) {
-        applyEffectToAccumulator(acc, effect, 1);
+        if (effect.stat === 'special_flag' || effect.mode === 'flag') {
+          // Scale numeric MW bonus flags slightly; keep boolean/reroll flags at 1x
+          const isScaledFlag = effect.flagId === 'gear_dyson_plate_mw';
+          applyEffectToAccumulator(acc, effect, isScaledFlag ? rankMult : 1);
+        } else {
+          // Keep integer pierce/multishot clean by preserving base or scaling gently
+          const isDiscrete =
+            effect.stat === 'player_pierce' ||
+            effect.stat === 'player_multishot' ||
+            effect.stat === 'tower_chain_count';
+          applyEffectToAccumulator(acc, effect, isDiscrete ? 1 : rankMult);
+        }
       }
     }
+
+    // 3b. Evaluate & apply 2-piece and 4-piece Equipment Set Resonances
+    const nextGearSets: ActiveGearSetStatus[] = [];
+    for (const setCfg of GEAR_SET_LIST) {
+      const count = gearSetCounts[setCfg.id];
+      let activeTier: 0 | 2 | 4 = 0;
+      const [tier2, tier4] = GEAR_SETS[setCfg.id].tiers;
+      if (count >= tier2.requiredCount) {
+        activeTier = 2;
+        for (const effect of tier2.effects) {
+          applyEffectToAccumulator(acc, effect, 1);
+        }
+      }
+      if (count >= tier4.requiredCount) {
+        activeTier = 4;
+        for (const effect of tier4.effects) {
+          applyEffectToAccumulator(acc, effect, 1);
+        }
+      }
+      nextGearSets.push({
+        id: setCfg.id,
+        count,
+        activeTier,
+      });
+    }
+    this.gearSetStatuses = nextGearSets;
 
     // 4. Apply owned Roguelike upgrades & tally synergy counts (total stacks per synergySet)
     const synergyCounts: Record<SynergyId, number> = {

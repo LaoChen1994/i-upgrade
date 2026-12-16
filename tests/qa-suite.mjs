@@ -1234,8 +1234,8 @@ async function main() {
       const medalCount = await page.locator('.medal-card').count();
       const unlockedMedalCount = await page.locator('.medal-card.unlocked').count();
       assert(
-        medalCount === 12 && unlockedMedalCount >= 1,
-        'Codex Medals tab renders all 12 achievements with unlocked medal highlighted',
+        medalCount === 18 && unlockedMedalCount >= 1,
+        'Codex Medals tab renders all 18 achievements with unlocked medal highlighted',
         `total=${medalCount}, unlocked=${unlockedMedalCount}`
       );
       await saveShot(page, '13-v3-codex-medals.png');
@@ -1404,12 +1404,12 @@ async function main() {
       await page.waitForSelector('[data-testid="title-mech-strip"]', { state: 'visible' });
       await waitForFrames(page, 6);
 
-      // 1. Verify Title 3-Mech Selector & Armory Button
+      // 1. Verify Title 4-Mech Selector & Armory Button
       const titleMechCount = await page.locator('[data-testid^="mech-card-"]').count();
-      assert(titleMechCount === 3, 'Title screen displays all 3 playable Mech cards', `count=${titleMechCount}`);
+      assert(titleMechCount === 4, 'Title screen displays all 4 playable Mech cards', `count=${titleMechCount}`);
       await saveShot(page, '17-v5-title-mech-selector.png');
 
-      // 2. Open Live-3D Equipment Armory -> grant all 16 gear -> equip Legendary Loadout on Titan-X!
+      // 2. Open Live-3D Equipment Armory -> grant all 20 gear -> equip Legendary Loadout on Titan-X!
       await page.locator('[data-testid="btn-armory"]').click();
       await page.waitForSelector('[data-testid="armory-mech-titan_x"]', { state: 'visible' });
       await page.evaluate(() => window.__GAME_DEBUG__.grantAllGear?.());
@@ -1422,9 +1422,9 @@ async function main() {
         `preview=${snapArmory.isArmoryPreviewing}`
       );
       assert(
-        snapArmory.profile.ownedEquipmentIds.length === 16,
-        'All 16 equipment pieces across 4 slots exist and unlock cleanly',
-        `owned=${snapArmory.profile.ownedEquipmentIds.length}/16`
+        snapArmory.profile.ownedEquipmentIds.length === 20,
+        'All 20 equipment pieces across 4 slots exist and unlock cleanly',
+        `owned=${snapArmory.profile.ownedEquipmentIds.length}/20`
       );
 
       // Switch to Titan-X & equip Legendary Solar Gold + Dyson Halo + Void Cannon + Oracle Chip
@@ -1570,6 +1570,254 @@ async function main() {
         'Clicking Continue Endless transitions seamlessly into Wave 11 Endless Protocol',
         `wave=${endlessSnap.waveNumber}, endless=${endlessSnap.isEndless}`
       );
+    }
+
+    // ========================================================================
+    // TEST 13: V6 SOLARIS-0, GEAR FORGING +3, 4-SET RESONANCE, 3D EVO PREVIEW & VOID SOVEREIGN BOSS
+    // ========================================================================
+    console.log('\n--- Test 13: V6 Solaris-0, Gear Forging +3, Set Resonance, 3D Evo Preview & Void Sovereign ---');
+    {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="mech-card-solaris_0"]', { state: 'visible' });
+      await waitForFrames(page, 6);
+
+      // Verify Title screen with 4 Mechs has zero overflow
+      const title4Overflow = await page.evaluate(() => ({
+        sw: document.documentElement.scrollWidth,
+        sh: document.documentElement.scrollHeight,
+        iw: window.innerWidth,
+        ih: window.innerHeight,
+      }));
+      assert(
+        title4Overflow.sw <= title4Overflow.iw && title4Overflow.sh <= title4Overflow.ih,
+        'V6 Title screen with 4 playable Mechs fits cleanly in 1440x900 with zero scrollbars',
+        `${title4Overflow.sw}x${title4Overflow.sh} <= ${title4Overflow.iw}x${title4Overflow.ih}`
+      );
+      await saveShot(page, '23-v6-title-4mechs.png');
+
+      // Open Armory -> select SOLARIS-0 -> grant Chrono Shards -> equip full 4pc Dyson Sovereign Set
+      await page.locator('[data-testid="btn-armory"]').click();
+      await page.waitForSelector('[data-testid="armory-mech-solaris_0"]', { state: 'visible' });
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantAllGear?.();
+        window.__GAME_DEBUG__.grantChronoShards?.(600);
+      });
+      await waitForFrames(page, 3);
+      await page.locator('[data-testid="armory-mech-solaris_0"]').click();
+      await waitForFrames(page, 3);
+
+      for (const gid of [
+        'gear_w_solar_prism',
+        'gear_c_dyson_plate',
+        'gear_b_dyson_halo',
+        'gear_t_singularity_ai',
+      ]) {
+        const btn = page.locator(`[data-testid="equip-gear-${gid}"]`);
+        if ((await btn.isVisible().catch(() => false)) && (await btn.isEnabled().catch(() => false))) {
+          await btn.click();
+          await waitForFrames(page, 2);
+        }
+      }
+
+      // Forge Solar Prism Cannon +0 -> +1 -> +2 -> +3!
+      const shardsBeforeForge = (await getSnap(page)).profile.chronoShards;
+      for (let step = 0; step < 3; step++) {
+        const forgeBtn = page.locator('[data-testid="forge-gear-gear_w_solar_prism"]');
+        await forgeBtn.click();
+        await waitForFrames(page, 2);
+      }
+      const afterForgeSnap = await getSnap(page);
+      const dysonSet = afterForgeSnap.activeGearSets?.find((s) => s.id === 'dyson_sovereign');
+      const netSpent = shardsBeforeForge - afterForgeSnap.profile.chronoShards;
+      assert(
+        afterForgeSnap.profile.equipmentRanks?.gear_w_solar_prism === 3 &&
+          (netSpent === 290 || netSpent === 205),
+        'Gear Forging upgrades Solar Prism Cannon +0 -> +3 (290 cost minus +85 ach_apex_forger medal reward = 205 net)',
+        `rank=${afterForgeSnap.profile.equipmentRanks?.gear_w_solar_prism}, netSpent=${netSpent}`
+      );
+      assert(
+        afterForgeSnap.profile.unlockedAchievementIds.includes('ach_apex_forger'),
+        'Forging any gear to +3 unlocks permanent Medal "ach_apex_forger"',
+        `medals=${afterForgeSnap.profile.unlockedAchievementIds.length}`
+      );
+      assert(
+        dysonSet && dysonSet.count === 4 && dysonSet.activeTier === 4,
+        'Equipping 4 Dyson Sovereign pieces activates full 4/4 Set Resonance',
+        `dysonSet=${JSON.stringify(dysonSet)}`
+      );
+
+      // Test Interactive 3D Armory Evolution Preview (APEX) & 360° Rotate
+      await page.locator('[data-testid="armory-evo-3"]').click();
+      await waitForFrames(page, 2);
+      await page.locator('[data-testid="armory-rotate-right"]').click();
+      await page.waitForTimeout(450);
+      const previewSnap = await getSnap(page);
+      assert(
+        previewSnap.armoryPreviewEvoTier === 3,
+        'Live-3D Armory Evolution Preview toggles smoothly to Tier 3 APEX wings & shards',
+        `previewEvo=${previewSnap.armoryPreviewEvoTier}`
+      );
+      await saveShot(page, '24-v6-armory-solaris-apex-forged3.png');
+
+      // Exit Armory & Deploy as SOLARIS-0!
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 3);
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 5);
+
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.setPlayerLevel?.(7);
+        window.__GAME_DEBUG__.movePlayerTo(0, -10);
+      });
+      await waitForFrames(page, 4);
+      const solarisBeforeE = await getSnap(page);
+      await page.keyboard.press('KeyE'); // Deploy 3D Dyson Resonator Pylon (+40 MW)!
+      await page.keyboard.press('KeyQ'); // Fire Tri-Prism Golden Orbital Solar Lance!
+      await waitForFrames(page, 5);
+      const solarisAfterQE = await getSnap(page);
+      assert(
+        solarisAfterQE.selectedMechId === 'solaris_0' &&
+          solarisAfterQE.powerProducedMw >= solarisBeforeE.powerProducedMw + 35 &&
+          solarisAfterQE.orbitalCooldownRemaining > 0 &&
+          solarisAfterQE.overclockCooldownRemaining > 0,
+        'SOLARIS-0 Evo II casts Tri-Prism Solar Lance (Q) & 3D Dyson Matrix Pylon (+40 MW) (E)',
+        `mw ${solarisBeforeE.powerProducedMw}->${solarisAfterQE.powerProducedMw}, qCd=${solarisAfterQE.orbitalCooldownRemaining.toFixed(1)}s, eCd=${solarisAfterQE.overclockCooldownRemaining.toFixed(1)}s`
+      );
+      await saveShot(page, '25-v6-solaris-dyson-matrix-lance.png');
+
+      // Spawn Colossal 3rd Boss: VOID SOVEREIGN (虚空君主·星蚀级)!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.spawnBoss('void_sovereign');
+        window.__GAME_DEBUG__.movePlayerTo(0, -16);
+      });
+      await waitForFrames(page, 6);
+      const sovSnap = await getSnap(page);
+      assert(
+        sovSnap.activeBoss !== null && sovSnap.activeBoss.enemyId === 'void_sovereign',
+        'Colossal 3rd Boss "VOID SOVEREIGN" spawns with live Boss Health Bar',
+        `${sovSnap.activeBoss?.name} HP=${Math.round(sovSnap.activeBoss?.hp ?? 0)}/${sovSnap.activeBoss?.maxHp}`
+      );
+      await saveShot(page, '26-v6-boss-void-sovereign.png');
+
+      // Defeat Void Sovereign & verify ach_sovereign_bane medal!
+      await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
+      await waitForFrames(page, 5);
+      const afterSovKill = await getSnap(page);
+      assert(
+        afterSovKill.profile.unlockedAchievementIds.includes('ach_sovereign_bane'),
+        'Defeating Void Sovereign unlocks permanent Medal "ach_sovereign_bane"',
+        `medals=${afterSovKill.profile.unlockedAchievementIds.join(',')}`
+      );
+    }
+
+    // ========================================================================
+    // TEST 14: V7 ORBITAL ARK SUPERWEAPON (R), DEFENSE BASTIONS, ELITES, TELEMETRY (T) & CINEMA (H)
+    // ========================================================================
+    console.log('\n--- Test 14: V7 Orbital Ark Superweapon, Defense Bastions, Elites, Live Telemetry & Cinema Mode ---');
+    {
+      // 1. Place a couple of towers + Spawn Elites + Charge & Fire Ark Superlaser (R)!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1200, 400);
+        window.__GAME_DEBUG__.placeTowerAt('railgun_spire', -8, -8);
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', 8, -8);
+        window.__GAME_DEBUG__.spawnElite?.('overcharged');
+        window.__GAME_DEBUG__.spawnElite?.('frost_carapace');
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.chargeSuperweapon?.();
+        window.__GAME_DEBUG__.movePlayerTo(0, -14);
+      });
+      await waitForFrames(page, 5);
+
+      const preSuperSnap = await getSnap(page);
+      assert(
+        preSuperSnap.superweaponReady === true && preSuperSnap.superweaponCharge >= 100,
+        'Orbital Ark Superweapon capacitor charges to 100% READY',
+        `charge=${preSuperSnap.superweaponCharge}%`
+      );
+
+      // Fire Ark Superlaser via HUD button [data-testid="btn-superweapon"]
+      await page.locator('[data-testid="btn-superweapon"]').click();
+      await waitForFrames(page, 6);
+      const postSuperSnap = await getSnap(page);
+      assert(
+        postSuperSnap.superweaponActive === true &&
+          postSuperSnap.profile.unlockedAchievementIds.includes('ach_ark_superlaser'),
+        'Firing Orbital Ark Superlaser activates 44m sky-beam strike & unlocks Medal "ach_ark_superlaser"',
+        `active=${postSuperSnap.superweaponActive}, charge=${postSuperSnap.superweaponCharge}%`
+      );
+      await saveShot(page, '27-v7-ark-superlaser-strike.png');
+
+      // 2. Capture Ancient Defense Bastion (Ashen Bastion) & verify autonomous turret online + Medal!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.captureRelay('relay_ashen_bastion');
+        window.__GAME_DEBUG__.movePlayerTo(-31, -43);
+      });
+      await waitForFrames(page, 6);
+      const bastionSnap = await getSnap(page);
+      assert(
+        bastionSnap.capturedBastionCount >= 1 &&
+          bastionSnap.profile.unlockedAchievementIds.includes('ach_bastion_commander'),
+        'Capturing Ancient Defense Bastion brings autonomous cannon online & unlocks Medal "ach_bastion_commander"',
+        `bastions=${bastionSnap.capturedBastionCount}, mw=${bastionSnap.powerProducedMw}`
+      );
+      await saveShot(page, '28-v7-defense-bastion-online.png');
+
+      // 3. Kill 5 Elites -> verify Elite Hunter Medal & Live Telemetry DPS Drawer (KeyT)!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(0, -10);
+        for (let i = 0; i < 5; i++) {
+          window.__GAME_DEBUG__.spawnElite?.();
+        }
+      });
+      await waitForFrames(page, 4);
+      await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
+      await waitForFrames(page, 4);
+
+      const eliteSnap = await getSnap(page);
+      assert(
+        eliteSnap.telemetry.elitesKilled >= 5 &&
+          eliteSnap.profile.unlockedAchievementIds.includes('ach_elite_hunter'),
+        'Slaying 5 Elite Mutated Enemies tracks telemetry & unlocks Medal "ach_elite_hunter"',
+        `elitesKilled=${eliteSnap.telemetry.elitesKilled}`
+      );
+
+      // Open Live Tactical Telemetry / DPS Drawer via HUD button [data-testid="btn-hud-telemetry"]
+      await page.locator('[data-testid="btn-hud-telemetry"]').click();
+      await page.waitForSelector('[data-testid="hud-telemetry-drawer"]', { state: 'visible' });
+      await waitForFrames(page, 4);
+      const telemetryText = await page.locator('[data-testid="hud-telemetry-drawer"]').innerText();
+      assert(
+        telemetryText.includes('DPS') && telemetryText.includes('电磁轨道炮'),
+        'Live Tactical Telemetry Drawer renders real-time DPS breakdown & Top Performing Towers',
+        `len=${telemetryText.length}`
+      );
+      await saveShot(page, '29-v7-telemetry-dps-drawer.png');
+
+      // Close Telemetry via KeyT
+      await page.keyboard.press('KeyT');
+      await waitForFrames(page, 3);
+
+      // 4. Test Photo / Cinema HUD Hide Toggle (KeyH)
+      await page.keyboard.press('KeyH');
+      await waitForFrames(page, 4);
+      const cinemaVisible = await page.locator('[data-testid="cinema-hint"]').isVisible();
+      assert(
+        cinemaVisible === true,
+        'Pressing KeyH toggles clean Cinema / Photo Mode with restore pill',
+        `cinemaHintVisible=${cinemaVisible}`
+      );
+      await saveShot(page, '30-v7-cinema-mode-clean.png');
+
+      // Restore HUD via KeyH
+      await page.keyboard.press('KeyH');
+      await waitForFrames(page, 3);
     }
 
     // ========================================================================

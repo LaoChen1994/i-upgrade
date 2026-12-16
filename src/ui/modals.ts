@@ -9,21 +9,30 @@ import {
   EQUIPMENT,
   EQUIPMENT_LIST,
   FIELD_LOGS,
+  GEAR_SETS,
+  GEAR_SET_LIST,
   INTRO_BRIEFING,
+  MAX_GEAR_RANK,
   MECHS,
   MECH_LIST,
   META_UPGRADE_LIST,
   RARITY_LABELS,
   SYNERGY_BONUSES,
   SYNERGY_LIST,
+  TOWERS,
   UPGRADES,
+  clampGearRank,
+  getGearRankMultiplier,
+  getNextGearForgeCost,
   type AchievementConfig,
   type GearConfig,
+  type GearSetId,
   type GearSlot,
   type UpgradeId,
   type UpgradeRarity,
 } from '../data';
 import type {
+  ActiveGearSetStatus,
   ActiveSynergyStatus,
   DraftState,
   GameStateSnapshot,
@@ -36,6 +45,7 @@ import {
   ARMORY_SLOT_ORDER,
   DIFFICULTY_BADGES,
   EVOLUTION_STAGE_LABELS,
+  GEAR_SET_SHORT_NAMES,
   GEAR_SLOT_ICONS,
   MECH_ICONS,
   MECH_ROLE_LABELS,
@@ -55,7 +65,9 @@ export interface ArmoryRenderOptions {
   mode: 'title' | 'inrun';
   activeFilter: ArmoryFilter;
   currentEvolutionTier?: 0 | 1 | 2 | 3;
+  previewEvolutionTier?: 0 | 1 | 2 | 3;
   currentLevel?: number;
+  activeGearSets?: ActiveGearSetStatus[];
 }
 
 const RARITY_RANK: Record<UpgradeRarity, number> = {
@@ -321,11 +333,12 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         <div class="ctrl-item"><kbd>Space</kbd><span>相位冲刺（短暂无敌并穿越敌群）</span></div>
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
+        <div class="ctrl-item"><kbd>R</kbd><span>天基裁决超级武器（蓄能 100% 后释放，选中炮塔时为维修）</span></div>
         <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
         <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
         <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
-        <div class="ctrl-item"><kbd>I</kbd><span>随时开启机甲装备库，即刻换装已掉落的高阶战利品</span></div>
+        <div class="ctrl-item"><kbd>I / T / H</kbd><span>机甲装备库 (I) · 实时战术战报 (T) · 电影纯净视野 (H)</span></div>
         <div class="ctrl-item"><kbd>Tab</kbd><span>切换自动索敌射击辅助</span></div>
         <div class="ctrl-item"><kbd>滚轮 / ±</kbd><span>缩放俯视角战术视野距离</span></div>
       </div>
@@ -686,7 +699,7 @@ export function getSynergyTooltip(id: (typeof SYNERGY_LIST)[number]['id'], count
 }
 
 // ----------------------------------------------------------------------------
-// 7. Commercial-Grade Mech Armory & Equipment Loadout Modal / Side-Panel (V5)
+// 7. Commercial-Grade Mech Armory & Equipment Loadout Modal / Side-Panel (V6)
 // ----------------------------------------------------------------------------
 
 export function countEquippedGear(profile: SaveProfile): number {
@@ -697,6 +710,34 @@ export function countEquippedGear(profile: SaveProfile): number {
   return count;
 }
 
+export function computeEquippedGearSets(profile: SaveProfile): ActiveGearSetStatus[] {
+  const counts: Record<GearSetId, number> = {
+    dyson_sovereign: 0,
+    void_cataclysm: 0,
+    cryo_storm: 0,
+    titan_bastion: 0,
+  };
+  for (const slot of ARMORY_SLOT_ORDER) {
+    const gearId = profile.equippedGear?.[slot];
+    const gear = gearId ? EQUIPMENT[gearId] : undefined;
+    if (gear) {
+      counts[gear.setId] += 1;
+    }
+  }
+  return GEAR_SET_LIST.map((set) => {
+    const count = counts[set.id];
+    const activeTier: 0 | 2 | 4 = count >= 4 ? 4 : count >= 2 ? 2 : 0;
+    return { id: set.id, count, activeTier };
+  });
+}
+
+export function getGearSetTooltip(setId: GearSetId, count: number): string {
+  const cfg = GEAR_SETS[setId];
+  const t2 = cfg.tiers[0];
+  const t4 = cfg.tiers[1];
+  return `${cfg.name} (${count}/4)\n[${count >= 2 ? '已激活' : '未激活'}] 2件套：${t2.summary}\n[${count >= 4 ? '已激活' : '未激活'}] 4件套：${t4.summary}`;
+}
+
 export function renderArmoryModalContent(
   profile: SaveProfile,
   options: ArmoryRenderOptions
@@ -705,12 +746,24 @@ export function renderArmoryModalContent(
   const mech = MECHS[selectedMechId];
   const ownedSet = new Set<string>(profile.ownedEquipmentIds ?? []);
   const equippedGear = profile.equippedGear ?? {};
+  const equipmentRanks = profile.equipmentRanks ?? {};
   const equippedCount = countEquippedGear(profile);
   const ownedCount = EQUIPMENT_LIST.filter((g) => ownedSet.has(g.id)).length;
   const isTitle = options.mode === 'title';
-  const curTier = options.currentEvolutionTier ?? 0;
+  const activeEvoTier = isTitle
+    ? (options.previewEvolutionTier ?? 0)
+    : (options.currentEvolutionTier ?? 0);
 
-  // 1. Mech Selector Tabs
+  const gearSets =
+    options.activeGearSets && options.activeGearSets.length > 0
+      ? options.activeGearSets
+      : computeEquippedGearSets(profile);
+  const gearSetCountMap = new Map<GearSetId, ActiveGearSetStatus>();
+  for (const s of gearSets) {
+    gearSetCountMap.set(s.id, s);
+  }
+
+  // 1. Mech Selector Tabs (4 Mechs)
   const mechTabsHtml = MECH_LIST.map((m) => {
     const active = m.id === selectedMechId;
     return `
@@ -733,11 +786,59 @@ export function renderArmoryModalContent(
     `;
   }).join('');
 
+  // 1b. Active Equipment Set Resonance Strip + Chrono Shard Balance
+  const sortedSets = [...GEAR_SET_LIST].sort((a, b) => {
+    const ca = gearSetCountMap.get(a.id)?.count ?? 0;
+    const cb = gearSetCountMap.get(b.id)?.count ?? 0;
+    return cb - ca;
+  });
+
+  const setPillsHtml = sortedSets
+    .map((setCfg) => {
+      const status = gearSetCountMap.get(setCfg.id) ?? { id: setCfg.id, count: 0, activeTier: 0 as const };
+      const tierClass =
+        status.activeTier === 4
+          ? 'is-tier-4'
+          : status.activeTier === 2
+            ? 'is-tier-2'
+            : status.count > 0
+              ? 'is-partial'
+              : 'is-inactive';
+      return `
+        <span
+          class="armory-set-pill ${tierClass}"
+          style="--set-accent: ${setCfg.accentColor}"
+          data-testid="armory-set-${setCfg.id}"
+          title="${escapeHtml(getGearSetTooltip(setCfg.id, status.count))}"
+        >
+          <span class="armory-set-dot"></span>
+          <span class="armory-set-name">${escapeHtml(setCfg.name)}</span>
+          <span class="armory-set-count mono">${status.count}/4</span>
+        </span>
+      `;
+    })
+    .join('');
+
+  const activeSetSummaries = sortedSets
+    .map((setCfg) => {
+      const status = gearSetCountMap.get(setCfg.id);
+      if (!status || status.activeTier < 2) return '';
+      const tierInfo = status.activeTier === 4 ? setCfg.tiers[1] : setCfg.tiers[0];
+      return `
+        <div class="armory-set-active-note" style="--set-accent: ${setCfg.accentColor}">
+          <span class="armory-set-active-tag mono">✦ ${escapeHtml(setCfg.name)} ${status.activeTier}/4</span>
+          <span class="armory-set-active-text">${escapeHtml(tierInfo.summary)}</span>
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join('');
+
   // 2. 4-Stage Evolution Strip
   const evoStripHtml = mech.evolutions
     .map((stage) => {
-      const reached = !isTitle && stage.tier <= curTier;
-      const isCurrent = !isTitle && stage.tier === curTier;
+      const reached = stage.tier <= activeEvoTier;
+      const isCurrent = stage.tier === activeEvoTier;
       const tooltip = `${stage.title} (Lv.${stage.minLevel})\n外观进化：${stage.visualNote}\n技能进化：${stage.skillEvolutionNote}`;
       return `
         <div
@@ -746,7 +847,7 @@ export function renderArmoryModalContent(
         >
           <div class="armory-evo-step-head">
             <span class="armory-evo-lv mono">${EVOLUTION_STAGE_LABELS[stage.tier]}</span>
-            ${isCurrent ? `<span class="armory-evo-now mono">当前</span>` : ''}
+            ${isCurrent ? `<span class="armory-evo-now mono">${isTitle ? '预览' : '当前'}</span>` : ''}
           </div>
           <div class="armory-evo-title">${escapeHtml(stage.title)}</div>
           <div class="armory-evo-note">${escapeHtml(stage.skillEvolutionNote)}</div>
@@ -761,6 +862,10 @@ export function renderArmoryModalContent(
     const gear: GearConfig | undefined = gearId ? EQUIPMENT[gearId] : undefined;
 
     if (gear) {
+      const setCfg = GEAR_SETS[gear.setId];
+      const rank = clampGearRank(equipmentRanks[gear.id]);
+      const mult = getGearRankMultiplier(rank);
+      const stars = rank > 0 ? '★'.repeat(rank) : '';
       return `
         <div
           class="armory-slot-card is-filled rarity-${gear.rarity}"
@@ -773,6 +878,7 @@ export function renderArmoryModalContent(
               <span>${ARMORY_SLOT_LABELS[slot]}</span>
             </span>
             <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
+            <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}">${escapeHtml(GEAR_SET_SHORT_NAMES[gear.setId])}</span>
             <button
               type="button"
               class="btn-slot-unequip"
@@ -784,7 +890,14 @@ export function renderArmoryModalContent(
               卸下
             </button>
           </div>
-          <div class="armory-slot-name">${escapeHtml(gear.name)}</div>
+          <div class="armory-slot-title-row">
+            <span class="armory-slot-name">${escapeHtml(gear.name)}</span>
+            ${
+              rank > 0
+                ? `<span class="gear-rank-badge rank-${rank} mono" title="精炼倍率 ×${mult.toFixed(2)}">${stars} +${rank}</span>`
+                : ''
+            }
+          </div>
           <div class="armory-slot-desc">${escapeHtml(gear.description)}</div>
         </div>
       `;
@@ -854,22 +967,38 @@ export function renderArmoryModalContent(
     .map((gear) => {
       const owned = ownedSet.has(gear.id);
       const isEquipped = equippedGear[gear.slot] === gear.id;
+      const setCfg = GEAR_SETS[gear.setId];
+      const setShortName = GEAR_SET_SHORT_NAMES[gear.setId];
 
       if (owned) {
+        const rank = clampGearRank(equipmentRanks[gear.id]);
+        const mult = getGearRankMultiplier(rank);
+        const forgeCost = getNextGearForgeCost(rank);
+        const isMaxRank = rank >= MAX_GEAR_RANK || forgeCost === null;
+        const canAffordForge = !isMaxRank && profile.chronoShards >= forgeCost;
+        const stars = rank > 0 ? '★'.repeat(rank) : '';
+
         return `
           <article
-            class="armory-gear-card is-owned rarity-${gear.rarity} ${isEquipped ? 'is-equipped' : ''}"
+            class="armory-gear-card is-owned rarity-${gear.rarity} ${isEquipped ? 'is-equipped' : ''} ${rank > 0 ? `is-forged rank-${rank}` : ''}"
             style="--gear-accent: ${gear.accentColor}"
           >
             <div class="gear-card-top">
               <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
+              <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}" title="${escapeHtml(setCfg.name)}">${escapeHtml(setShortName)}</span>
               <span class="gear-slot-tag">
                 <span class="gear-slot-mini-icon">${GEAR_SLOT_ICONS[gear.slot]}</span>
                 <span>${ARMORY_SLOT_LABELS[gear.slot]}</span>
               </span>
-              <span class="gear-callsign mono">${escapeHtml(gear.callsign)}</span>
             </div>
-            <div class="gear-card-name">${escapeHtml(gear.name)}</div>
+            <div class="gear-card-title-row">
+              <div class="gear-card-name">${escapeHtml(gear.name)}</div>
+              ${
+                rank > 0
+                  ? `<span class="gear-rank-badge rank-${rank} mono" title="星级精炼属性倍率 ×${mult.toFixed(2)}">${stars} +${rank} <em class="gear-rank-mult">×${mult.toFixed(2)}</em></span>`
+                  : `<span class="gear-callsign mono">${escapeHtml(gear.callsign)}</span>`
+              }
+            </div>
             <p class="gear-card-desc">${escapeHtml(gear.description)}</p>
             ${
               gear.specialAbilityNote
@@ -887,6 +1016,17 @@ export function renderArmoryModalContent(
               >
                 ${isEquipped ? '✓ 已装备' : '装备'}
               </button>
+              <button
+                type="button"
+                class="btn btn-sm gear-forge-btn mono ${isMaxRank ? 'is-maxed' : canAffordForge ? 'btn-amber-outline' : 'btn-muted'}"
+                data-action="forge-gear"
+                data-gear-id="${gear.id}"
+                data-testid="forge-gear-${gear.id}"
+                title="${isMaxRank ? '该装备已精炼至最高星阶 +3 (×1.75)' : `消耗 ${forgeCost} 时空碎片精炼至 +${rank + 1} 阶`}"
+                ${isMaxRank || !canAffordForge ? 'disabled' : ''}
+              >
+                ${isMaxRank ? '★ 已满阶 +3' : `精炼 +${rank + 1} (${forgeCost}碎片)`}
+              </button>
             </div>
           </article>
         `;
@@ -896,14 +1036,11 @@ export function renderArmoryModalContent(
         <article class="armory-gear-card is-locked rarity-${gear.rarity}">
           <div class="gear-card-top">
             <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
-            <span class="gear-slot-tag">
-              <span class="gear-slot-mini-icon">${GEAR_SLOT_ICONS[gear.slot]}</span>
-              <span>${ARMORY_SLOT_LABELS[gear.slot]}</span>
-            </span>
+            <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}" title="${escapeHtml(setCfg.name)}">${escapeHtml(setShortName)}</span>
             <span class="gear-lock-badge mono">LOCKED</span>
           </div>
           <div class="gear-card-name muted">${escapeHtml(gear.name)}</div>
-          <div class="gear-locked-hint">波次/领主掉落解锁</div>
+          <div class="gear-locked-hint">${ARMORY_SLOT_LABELS[gear.slot]} · 波次/领主掉落解锁</div>
         </article>
       `;
     })
@@ -930,6 +1067,17 @@ export function renderArmoryModalContent(
 
     <div class="armory-mech-tabs" role="tablist" aria-label="选择出战机甲">
       ${mechTabsHtml}
+    </div>
+
+    <div class="armory-resonance-strip" data-testid="armory-set-strip">
+      <div class="armory-resonance-top">
+        <div class="armory-set-list">${setPillsHtml}</div>
+        <div class="armory-chrono-badge mono" data-testid="armory-chrono-count" title="用于军械升星精炼与时空机库升级">
+          <span class="inline-icon chrono-icon">${UI_ICONS.chrono}</span>
+          <span>时空碎片: ${formatNum(profile.chronoShards)}</span>
+        </div>
+      </div>
+      ${activeSetSummaries ? `<div class="armory-set-active-list">${activeSetSummaries}</div>` : ''}
     </div>
 
     <div class="modal-body armory-body">
@@ -982,7 +1130,7 @@ export function renderArmoryModalContent(
       <!-- Inventory Filter Tabs + Gear Grid -->
       <section class="armory-section">
         <div class="armory-inv-head">
-          <span class="armory-section-title">军械库存</span>
+          <span class="armory-section-title">军械库存 · 星级精炼</span>
           <div class="armory-filter-tabs" role="tablist" aria-label="按槽位筛选装备">
             ${filterTabsHtml}
           </div>
@@ -990,5 +1138,137 @@ export function renderArmoryModalContent(
         <div class="armory-gear-grid">${gearCardsHtml}</div>
       </section>
     </div>
+  `;
+}
+
+// ----------------------------------------------------------------------------
+// 8. Live Tactical Telemetry / DPS Analytics Drawer Body (V7)
+// ----------------------------------------------------------------------------
+
+export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
+  const tel = snapshot.telemetry ?? {
+    playerDps: 0,
+    towerDps: 0,
+    totalDps: 0,
+    topTowers: [],
+    playerAttack: 0,
+    playerFireRate: 0,
+    playerCritChance: 0,
+    playerMoveSpeed: 0,
+    elitesKilled: 0,
+  };
+
+  const totalDps = Math.max(0, tel.totalDps);
+  const playerDps = Math.max(0, tel.playerDps);
+  const towerDps = Math.max(0, tel.towerDps);
+  const sumDps = playerDps + towerDps;
+  const playerPct = sumDps > 0.01 ? Math.round((playerDps / sumDps) * 100) : 50;
+  const towerPct = sumDps > 0.01 ? 100 - playerPct : 50;
+  const hasDps = sumDps > 0.01;
+
+  const critPct =
+    tel.playerCritChance <= 1
+      ? Math.round(tel.playerCritChance * 100)
+      : Math.round(tel.playerCritChance);
+  const bastions = Math.max(0, Math.min(2, Math.round(snapshot.capturedBastionCount ?? 0)));
+
+  const topTowers = (tel.topTowers ?? []).slice(0, 5);
+  const maxTowerDmg = Math.max(1, ...topTowers.map((t) => t.totalDamage));
+
+  const leaderboardHtml =
+    topTowers.length === 0
+      ? `<div class="telemetry-empty">尚未部署炮塔</div>`
+      : topTowers
+          .map((t, idx) => {
+            const cfg = TOWERS[t.towerId];
+            const name = cfg?.name ?? t.towerId;
+            const accent = cfg?.accentColor ?? '#38bdf8';
+            const barPct = Math.max(4, Math.min(100, Math.round((t.totalDamage / maxTowerDmg) * 100)));
+            return `
+              <div class="telemetry-tower-row" style="--tower-accent: ${accent}">
+                <div class="telemetry-tower-top">
+                  <span class="telemetry-tower-rank mono">#${idx + 1}</span>
+                  <span class="telemetry-tower-name">${escapeHtml(name)}</span>
+                  <span class="telemetry-tower-lv mono">Lv.${t.level}</span>
+                  <span class="telemetry-tower-kills mono">${formatNum(t.kills)}杀</span>
+                  <span class="telemetry-tower-dmg mono">${formatNum(t.totalDamage)}</span>
+                </div>
+                <div class="telemetry-tower-track">
+                  <div class="telemetry-tower-fill" style="width: ${barPct}%"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+  return `
+    <!-- Real-Time DPS Section -->
+    <section class="telemetry-section telemetry-dps-section">
+      <div class="telemetry-dps-head">
+        <span class="telemetry-label mono">TOTAL DPS // 实时秒伤</span>
+        <div class="telemetry-dps-total mono" data-testid="telemetry-total-dps">
+          ${formatNum(Math.round(totalDps))}<span>DPS</span>
+        </div>
+      </div>
+
+      <div class="telemetry-split-bar ${hasDps ? '' : 'is-idle'}" aria-label="机甲与防线炮塔输出占比">
+        <div class="telemetry-split-player" style="width: ${hasDps ? playerPct : 50}%"></div>
+        <div class="telemetry-split-tower" style="width: ${hasDps ? towerPct : 50}%"></div>
+      </div>
+
+      <div class="telemetry-split-legend">
+        <span class="telemetry-legend-item is-player">
+          <i class="legend-dot"></i>
+          <span>机甲输出</span>
+          <strong class="mono">${formatNum(Math.round(playerDps))}</strong>
+          <em class="mono">(${hasDps ? playerPct : 0}%)</em>
+        </span>
+        <span class="telemetry-legend-item is-tower">
+          <i class="legend-dot"></i>
+          <span>防线炮塔</span>
+          <strong class="mono">${formatNum(Math.round(towerDps))}</strong>
+          <em class="mono">(${hasDps ? towerPct : 0}%)</em>
+        </span>
+      </div>
+    </section>
+
+    <!-- Live Mech Specs 2x3 Grid -->
+    <section class="telemetry-section">
+      <div class="telemetry-section-title mono">MECH SPECS // 机甲实时面板</div>
+      <div class="telemetry-specs-grid">
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">攻击力</span>
+          <span class="spec-val mono text-amber">${formatNum(Math.round(tel.playerAttack))}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">射速</span>
+          <span class="spec-val mono text-cyan">${tel.playerFireRate.toFixed(1)}/s</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">暴击率</span>
+          <span class="spec-val mono text-violet">${critPct}%</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">移速</span>
+          <span class="spec-val mono text-emerald">${tel.playerMoveSpeed.toFixed(1)}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">精英猎杀</span>
+          <span class="spec-val mono text-crimson">${formatNum(tel.elitesKilled)}</span>
+        </div>
+        <div class="telemetry-spec-pill">
+          <span class="spec-label">废土炮堡</span>
+          <span class="spec-val mono text-amber">${bastions}/2</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Top Performing Towers Leaderboard -->
+    <section class="telemetry-section">
+      <div class="telemetry-section-title mono">TOP TURRETS // 炮塔伤害排行</div>
+      <div class="telemetry-towers-list">
+        ${leaderboardHtml}
+      </div>
+    </section>
   `;
 }

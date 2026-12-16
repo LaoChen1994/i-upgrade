@@ -7,9 +7,12 @@ import {
   ACHIEVEMENTS,
   DIFFICULTIES,
   EQUIPMENT,
+  MAX_GEAR_RANK,
   MECHS,
   META_UPGRADES,
   STARTER_GEAR_IDS,
+  clampGearRank,
+  getNextGearForgeCost,
   type AchievementId,
   type DifficultyId,
   type GearId,
@@ -70,6 +73,7 @@ function createDefaultProfile(): SaveProfile {
     selectedMechId: 'echo7',
     ownedEquipmentIds: [...STARTER_GEAR_IDS],
     equippedGear: {},
+    equipmentRanks: {},
   };
 }
 
@@ -117,6 +121,7 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     selectedMechId: profile.selectedMechId,
     ownedEquipmentIds: [...profile.ownedEquipmentIds],
     equippedGear: { ...profile.equippedGear },
+    equipmentRanks: { ...profile.equipmentRanks },
   };
 }
 
@@ -221,6 +226,16 @@ function sanitizeProfile(raw: unknown): SaveProfile {
       const candidate = rawEquipped[slot];
       if (isGearId(candidate) && ownedGearSet.has(candidate) && EQUIPMENT[candidate].slot === slot) {
         base.equippedGear[slot] = candidate;
+      }
+    }
+  }
+
+  if (obj.equipmentRanks && typeof obj.equipmentRanks === 'object') {
+    const rawRanks = obj.equipmentRanks as Record<string, unknown>;
+    for (const gearId of base.ownedEquipmentIds) {
+      const rank = clampGearRank(Number(rawRanks[gearId]));
+      if (rank > 0) {
+        base.equipmentRanks[gearId] = rank;
       }
     }
   }
@@ -440,6 +455,35 @@ export class MetaStore {
     if (this.profile.equippedGear[slot] === undefined) return;
     delete this.profile.equippedGear[slot];
     this.save();
+  }
+
+  public getEquipmentRank(id: GearId): number {
+    return clampGearRank(this.profile.equipmentRanks[id]);
+  }
+
+  public upgradeEquipment(
+    id: GearId
+  ): { ok: boolean; newRank: number; reason?: string } {
+    if (!isGearId(id) || !this.profile.ownedEquipmentIds.includes(id)) {
+      return { ok: false, newRank: 0, reason: '尚未持有该装备，无法精炼。' };
+    }
+    const currentRank = this.getEquipmentRank(id);
+    const cost = getNextGearForgeCost(currentRank);
+    if (cost === null || currentRank >= MAX_GEAR_RANK) {
+      return { ok: false, newRank: currentRank, reason: '该装备已精炼至满阶 +3。' };
+    }
+    if (this.profile.chronoShards < cost) {
+      return {
+        ok: false,
+        newRank: currentRank,
+        reason: `时空碎片不足（需要 ${cost}，当前 ${this.profile.chronoShards}）。`,
+      };
+    }
+    this.profile.chronoShards -= cost;
+    const nextRank = currentRank + 1;
+    this.profile.equipmentRanks[id] = nextRank;
+    this.save();
+    return { ok: true, newRank: nextRank };
   }
 
   public resetProfile(): void {

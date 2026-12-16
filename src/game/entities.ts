@@ -6,6 +6,7 @@
 import type * as THREE from 'three';
 import type {
   BossSpecialAttack,
+  EliteAffixId,
   EnemyId,
   FieldLogEntry,
   SpawnDirection,
@@ -44,6 +45,7 @@ export interface TowerEntity {
   combatIncomeTimer: number;
   kills: number;
   totalDamage: number;
+  pulseCount: number;
   targetPriority: TowerTargetPriority;
   isPowered: boolean;
   rig: TowerVisualRig;
@@ -101,6 +103,9 @@ export interface EnemyEntity {
   guardianHomeX?: number;
   guardianHomeZ?: number;
   guardianAggro?: boolean;
+  // Elite variant state (V7)
+  eliteAffix?: EliteAffixId;
+  eliteHaloMesh?: THREE.Mesh;
   // Boss state
   phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
@@ -221,6 +226,7 @@ export interface WorldRelayEntity {
   z: number;
   captureProgress: number;
   captured: boolean;
+  fireCooldown: number;
   rig: WorldRelayRig;
 }
 
@@ -271,7 +277,8 @@ export interface GameDebugHook {
   placeTowerAt(towerId: TowerId, x: number, z: number): boolean;
   launchWaveNow(): void;
   killAllEnemies(): void;
-  spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan'): void;
+  spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan' | 'void_sovereign'): void;
+  grantChronoShards?(amount: number): void;
   damageBeacon(amount: number): void;
   movePlayerTo(x: number, z: number): void;
   captureRelay(relayId: string): boolean;
@@ -281,6 +288,8 @@ export interface GameDebugHook {
   setPlayerLevel?(level: number): void;
   triggerGearDrop?(waveNumber: number): void;
   triggerVictoryTest?(): void;
+  chargeSuperweapon?(): void;
+  spawnElite?(affix?: EliteAffixId): void;
 }
 
 declare global {

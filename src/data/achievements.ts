@@ -15,7 +15,13 @@ export type AchievementId =
   | 'ach_relic_hunter'
   | 'ach_vanguard_rush'
   | 'ach_orbital_wipe'
-  | 'ach_endless_sentinel';
+  | 'ach_endless_sentinel'
+  | 'ach_solaris_ascendant'
+  | 'ach_apex_forger'
+  | 'ach_sovereign_bane'
+  | 'ach_ark_superlaser'
+  | 'ach_bastion_commander'
+  | 'ach_elite_hunter';
 
 export interface AchievementConfig {
   id: AchievementId;
@@ -148,6 +154,66 @@ export const ACHIEVEMENTS: Record<AchievementId, AchievementConfig> = {
     rewardChronoShards: 100,
     iconGlyph: '∞',
     accentColor: '#a855f7',
+  },
+  ach_solaris_ascendant: {
+    id: 'ach_solaris_ascendant',
+    name: '曜阳降临',
+    callsign: 'SOLARIS ASCEND',
+    category: 'mastery',
+    description: '驾驶星穹指挥机甲「曜阳零号」释放戴森聚变矩阵并完成一次波次守卫。',
+    rewardChronoShards: 65,
+    iconGlyph: '☼',
+    accentColor: '#facc15',
+  },
+  ach_apex_forger: {
+    id: 'ach_apex_forger',
+    name: '星穹铸匠',
+    callsign: 'APEX FORGER',
+    category: 'engineering',
+    description: '在机甲装备库中将任意一件实体装备精炼升星至满阶 +3。',
+    rewardChronoShards: 85,
+    iconGlyph: '✧',
+    accentColor: '#fbbf24',
+  },
+  ach_sovereign_bane: {
+    id: 'ach_sovereign_bane',
+    name: '星蚀弑君者',
+    callsign: 'SOVEREIGN BANE',
+    category: 'combat',
+    description: '击溃无尽终极领主「虚空君主·星蚀级」，夺回深空轨道主权。',
+    rewardChronoShards: 180,
+    iconGlyph: '♛',
+    accentColor: '#f59e0b',
+  },
+  ach_ark_superlaser: {
+    id: 'ach_ark_superlaser',
+    name: '天基裁决',
+    callsign: 'ARK SUPERLASER',
+    category: 'combat',
+    description: '充满轨道方舟超级电容并首次释放终极超武「天基恒星裂解炮 (R)」。',
+    rewardChronoShards: 75,
+    iconGlyph: '✵',
+    accentColor: '#fde047',
+  },
+  ach_bastion_commander: {
+    id: 'ach_bastion_commander',
+    name: '前哨统帅',
+    callsign: 'BASTION LORD',
+    category: 'exploration',
+    description: '深入荒废外围扇区并成功重启任意一座战前防卫炮堡并网作战。',
+    rewardChronoShards: 60,
+    iconGlyph: '♜',
+    accentColor: '#fb923c',
+  },
+  ach_elite_hunter: {
+    id: 'ach_elite_hunter',
+    name: '精英猎手',
+    callsign: 'ELITE HUNTER',
+    category: 'combat',
+    description: '单局累计猎杀 5 名带有变异词缀的精英异星单位。',
+    rewardChronoShards: 55,
+    iconGlyph: '❖',
+    accentColor: '#e879f9',
   },
 };
 

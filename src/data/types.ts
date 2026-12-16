@@ -21,7 +21,8 @@ export type EnemyId =
   | 'void_carrier'
   | 'mini_drone'
   | 'rift_behemoth'
-  | 'overlord_leviathan';
+  | 'overlord_leviathan'
+  | 'void_sovereign';
 
 export type TargetPriority = 'beacon' | 'tower' | 'player' | 'nearest';
 
@@ -220,6 +221,26 @@ export interface WorldRelayConfig {
   waveCrystalBonus: number;
   accentColor: string;
   description: string;
+  /** V7: Capturable Ancient Defense Bastion with autonomous long-range cannon */
+  isDefenseBastion?: boolean;
+  turretRange?: number;
+  turretDamage?: number;
+  turretFireRate?: number;
+}
+
+export type EliteAffixId = 'overcharged' | 'frost_carapace' | 'swift_hunter';
+
+export interface EliteAffixConfig {
+  id: EliteAffixId;
+  label: string;
+  accentColor: string;
+  hpMult: number;
+  speedMult: number;
+  damageMult: number;
+  armorBonus: number;
+  bonusCrystal: number;
+  bonusXp: number;
+  bonusChrono: number;
 }
 
 // ----------------------------------------------------------------------------
