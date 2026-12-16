@@ -1334,8 +1334,8 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       if (entry) entry.baseEmissiveIntensity = targetIntensity;
     }
     if (activeVisorMat) {
-      const targetIntensity = 2.35 + boost * 0.65;
-      activeVisorMat.emissiveIntensity = targetIntensity + currentHitFlash * 1.85;
+      const targetIntensity = 1.45 + boost * 0.35;
+      activeVisorMat.emissiveIntensity = targetIntensity + currentHitFlash * 1.45;
       const entry = baseFlashables.find((e) => e.mat === activeVisorMat);
       if (entry) entry.baseEmissiveIntensity = targetIntensity;
     }

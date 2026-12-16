@@ -122,9 +122,9 @@ export const MECH_ROLE_LABELS: Record<MechId, string> = {
 
 export const GEAR_SET_SHORT_NAMES: Record<GearSetId, string> = {
   dyson_sovereign: '戴森星穹',
-  void_cataclysm: '虚空裂变',
-  cryo_storm: '寒霜雷暴',
-  titan_bastion: '泰坦壁垒',
+  void_cataclysm: '虚空爆炸',
+  cryo_storm: '冰雷连锁',
+  titan_bastion: '重甲守城',
 };
 
 export const EVOLUTION_TIER_BADGES: Record<0 | 1 | 2 | 3, string> = {
