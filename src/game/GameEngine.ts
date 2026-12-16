@@ -976,24 +976,24 @@ export class GameEngine implements IGameController {
     if (activeMechId === 'titan_x') {
       this.narrative.triggerCustom(
         'A.R.I.A.',
-        '曙光前哨战术人工智能',
-        '重装休眠舱解除锁定。欢迎出击，泰坦十号！方舟信标核心已点火——请依托你的磁暴重锤与铁壁穹顶构筑前哨防线，按 [I] 可随时调整机甲配装。',
+        '前哨战术助手',
+        '泰坦十号出击！按 1-8 或按 B 一键造塔，开打时用 Q「震地大锤」晕怪、E「护盾大罩子」回盾修塔，按 I 可随时换装备。',
         7.5,
         'normal'
       );
     } else if (activeMechId === 'valkyrie_9') {
       this.narrative.triggerCustom(
         'A.R.I.A.',
-        '曙光前哨战术人工智能',
-        '量子隐形舱解除锁定。欢迎归来，女武神九号！方舟信标核心已点火——请利用高机动掠翼清扫废土能源站，升级解锁光子刃风暴与量子幻影。',
+        '前哨战术助手',
+        '女武神九号出击！白天靠高移速跑图捡晶核、占电站；开打用 Q「追踪飞刀雨」和 E「极速狂飙」收割，按 I 随时换装备。',
         7.5,
         'normal'
       );
     } else if (activeMechId === 'solaris_0') {
       this.narrative.triggerCustom(
         'A.R.I.A.',
-        '曙光前哨战术人工智能',
-        '星穹休眠舱解除锁定。欢迎执掌全局，曜阳零号！你的恒星核心已并入前哨电网 +20 MW——随时以星穹轨道光矛与戴森聚变矩阵粉碎异星潮汐！',
+        '前哨战术助手',
+        '曜阳零号出击！自带 +20 电力让炮塔更猛——用 Q「穿透大激光」扫怪、E「金色增幅塔」给炮塔狂加速，按 B 可一键布阵！',
         7.5,
         'normal'
       );
