@@ -39,7 +39,6 @@ import type {
 } from '../game/types';
 import { MinimapRenderer } from './MinimapRenderer';
 import {
-  ARMORY_SLOT_LABELS,
   BIOME_HAZARD_TEXT,
   DIRECTION_LABELS,
   EVOLUTION_TIER_BADGES,
@@ -59,9 +58,11 @@ import {
 import {
   type ArmoryFilter,
   type CodexTab,
+  PLAIN_SLOT_LABELS,
   countEquippedGear,
   getGearSetTooltip,
   getSynergyTooltip,
+  highlightCopyNumbers,
   renderArmoryModalContent,
   renderBuildSummaryHtml,
   renderCodexModalContent,
@@ -73,6 +74,12 @@ import {
   renderTitleSettingsModalContent,
   renderTrialsModal,
 } from './modals';
+
+const PLAIN_DIFFICULTY_DESCRIPTIONS: Record<DifficultyId, string> = {
+  normal: '标准模式：正常难度，轻松体验完整 10 波',
+  veteran: '老兵模式：怪血多 35%、准备少 5 秒，但多赚 40% 碎片',
+  endless_rush: '爽快狂潮：开局白送一次三选一，节奏更爽，多赚 60% 碎片',
+};
 
 type TitleDrawer = 'armory' | 'trials' | 'hangar' | 'codex' | 'settings' | null;
 
@@ -389,7 +396,7 @@ export class UIController {
               <button type="button" class="armory-rotate-btn" data-action="armory-rotate" data-dir="1" data-testid="armory-rotate-right" title="向右旋转机甲 360°" aria-label="向右旋转">⟳</button>
             </div>
           </div>
-          <div class="armory-stage-hint mono">拖拽3D画面可360°旋转 · 切换形态实时预览外观 · 按 [ESC] 返回</div>
+          <div class="armory-stage-hint mono">拖动3D画面 360° 看机甲 · 点按钮预览进化外观 · 按 [ESC] 返回</div>
         </div>
 
         <div class="title-shell">
@@ -397,11 +404,11 @@ export class UIController {
             <div class="title-kicker mono">OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</div>
             <h1 class="title-logo">最后信标：地球余烬</h1>
             <div class="title-subtitle mono">LAST BEACON: ASHES OF TERRA</div>
-            <p class="title-tagline">白昼深入焦土搜寻遗物与晶核，黑夜依托钢铁防线迎战虚空虫潮——守住人类最后的曙光。</p>
+            <p class="title-tagline">白天跑图捡资源、造炮塔；晚上扛住怪潮守住基地——爽快割草塔防！</p>
           </header>
 
           <div class="title-mech-section" data-testid="title-mech-strip">
-            <div class="section-micro-label mono">DEPLOY MECH UNIT // 选择出战机甲</div>
+            <div class="section-micro-label mono">选择出战机甲 // MECH UNIT</div>
             <div class="mech-strip-grid" id="title-mech-grid">
               ${MECH_LIST.map((m) => `
                 <button
@@ -432,16 +439,16 @@ export class UIController {
           </div>
 
           <div class="title-difficulty-section">
-            <div class="section-micro-label mono">SELECT DEPLOYMENT PROTOCOL // 选择作战难度</div>
+            <div class="section-micro-label mono">选择难度 // DIFFICULTY</div>
             <div class="difficulty-grid" id="difficulty-grid">
               ${DIFFICULTY_LIST.map((d) => {
                 const modChips = [
-                  `敌军血量 ${Math.round(d.enemyHpMult * 100)}%`,
+                  `怪血 ${Math.round(d.enemyHpMult * 100)}%`,
                   d.prepTimeOffsetSec !== 0
-                    ? `整备 ${d.prepTimeOffsetSec}s`
-                    : '标准整备',
-                  d.freeStartingDraft ? '开局三选一' : null,
-                  `时空碎片 ×${d.chronoShardMult.toFixed(1)}`,
+                    ? `准备 ${d.prepTimeOffsetSec}秒`
+                    : '标准准备',
+                  d.freeStartingDraft ? '开局送三选一' : null,
+                  `碎片 ×${d.chronoShardMult.toFixed(1)}`,
                 ]
                   .filter(Boolean)
                   .map((txt) => `<span class="diff-mod mono">${txt}</span>`)
@@ -460,7 +467,7 @@ export class UIController {
                       <span class="diff-name">${escapeHtml(d.name)}</span>
                       <span class="diff-callsign mono">${escapeHtml(d.callsign)}</span>
                     </div>
-                    <p class="diff-desc">${escapeHtml(d.description)}</p>
+                    <p class="diff-desc">${highlightCopyNumbers(PLAIN_DIFFICULTY_DESCRIPTIONS[d.id] ?? d.description)}</p>
                     <div class="diff-mods">${modChips}</div>
                   </button>
                 `;
@@ -507,7 +514,7 @@ export class UIController {
 
           <footer class="title-footer mono">
             <span id="title-record-val">最高纪录：WAVE 0 · 0 胜</span>
-            <span>WASD 移动 · 左键射击/建造 · Z/C/V 切武器 · 1-8 炮塔 · Q/E 机甲技能 · I 装备库</span>
+            <span>WASD 移动 · 左键开火/造塔 · Z/C/V 切枪 · 1-8 造塔 · Q/E 技能 · I 装备库</span>
           </footer>
         </div>
       </section>
@@ -536,7 +543,7 @@ export class UIController {
 
             <div class="bar-group" id="hud-hp-row">
               <div class="bar-label-row">
-                <span class="bar-tag">生命 HP</span>
+                <span class="bar-tag">血量 HP</span>
                 <span class="bar-num mono" id="hud-hp-text">120 / 120</span>
               </div>
               <div class="bar-track bar-hp-track">
@@ -546,7 +553,7 @@ export class UIController {
 
             <div class="bar-group">
               <div class="bar-label-row">
-                <span class="bar-tag">护盾 SHD</span>
+                <span class="bar-tag">护盾</span>
                 <span class="bar-num mono" id="hud-shield-text">40 / 40</span>
               </div>
               <div class="bar-track bar-shield-track">
@@ -556,7 +563,7 @@ export class UIController {
 
             <div class="bar-group xp-group">
               <div class="bar-label-row">
-                <span class="bar-tag">神经经验 XP</span>
+                <span class="bar-tag">升级经验 XP</span>
                 <span class="bar-num mono" id="hud-xp-text">0 / 100</span>
               </div>
               <div class="bar-track bar-xp-track">
@@ -599,7 +606,7 @@ export class UIController {
             <div class="wave-top-row">
               <span class="wave-number mono" id="hud-wave-number">WAVE 1 / 10</span>
               <span class="wave-title" id="hud-wave-title">初临焦土</span>
-              <span class="phase-pill mono" id="hud-phase-tag">白昼整备</span>
+              <span class="phase-pill mono" id="hud-phase-tag">准备阶段</span>
             </div>
 
             <div class="wave-progress-track">
@@ -607,7 +614,7 @@ export class UIController {
             </div>
 
             <div class="wave-bottom-row">
-              <span class="wave-status mono" id="hud-wave-status">整备倒计时 25.0s</span>
+              <span class="wave-status mono" id="hud-wave-status">准备倒计时 25.0s</span>
               <span class="spawn-dir mono" id="hud-spawn-dir">来袭：北</span>
               <button
                 type="button"
@@ -616,7 +623,7 @@ export class UIController {
                 data-action="launch-wave"
                 data-testid="btn-launch-wave"
               >
-                <span>提前迎战</span>
+                <span>提前开怪</span>
                 <span class="mono" id="hud-launch-bonus">+25</span>
                 <kbd>G</kbd>
               </button>
@@ -1011,19 +1018,19 @@ export class UIController {
               <button type="button" class="icon-close-btn sm" data-action="dismiss-tutorial" data-testid="btn-dismiss-tutorial" aria-label="收起提示">✕</button>
             </div>
             <ul class="tutorial-list">
-              <li><kbd>WASD</kbd> 离开平台探索废土，占领能源中继站并磁吸晶核与日志</li>
-              <li><kbd>1-8</kbd> 选择炮塔蓝图并部署防线，点击已建炮塔可升级/调索敌</li>
-              <li><kbd>Z/C/V</kbd> 切换卡宾/散弹/采掘光束 · <kbd>Q/E/R</kbd> 机甲技与天基裁决 · <kbd>I</kbd> 装备库</li>
-              <li><kbd>G</kbd> 提前开启夜战 · <kbd>F</kbd> 全体抢修 · <kbd>T</kbd> 实时战报 · <kbd>H</kbd> 电影模式</li>
+              <li><kbd>WASD</kbd> 移动跑图，靠近掉落资源自动吸取</li>
+              <li><kbd>1-8</kbd> 造炮塔，点击已造炮塔可升级/修理/拆掉</li>
+              <li><kbd>Z/C/V</kbd> 切枪 · <kbd>Q/E</kbd> 机甲技能 · <kbd>R</kbd> 满能放终极大招 · <kbd>I</kbd> 换装备</li>
+              <li><kbd>G</kbd> 提前开怪多拿钱 · <kbd>F</kbd> 全图修塔 · <kbd>B</kbd> 一键布阵 · <kbd>T</kbd> 看秒伤</li>
             </ul>
           </div>
         </div>
 
         <!-- V7 LIVE TACTICAL TELEMETRY / DPS ANALYTICS DRAWER (Docked Right, Non-Pausing) -->
-        <aside class="tac-panel hud-telemetry-drawer hidden interactive" id="hud-telemetry-drawer" data-testid="hud-telemetry-drawer" aria-label="实时战术战报">
+        <aside class="tac-panel hud-telemetry-drawer hidden interactive" id="hud-telemetry-drawer" data-testid="hud-telemetry-drawer" aria-label="实时战报">
           <div class="telemetry-head">
             <div class="telemetry-title-group">
-              <span class="telemetry-kicker mono">TACTICAL TELEMETRY // 实时战报</span>
+              <span class="telemetry-kicker mono">实时战报 · DPS 统计</span>
             </div>
             <button type="button" class="icon-close-btn sm" data-action="close-telemetry" data-testid="btn-close-telemetry" aria-label="关闭实时战报">✕</button>
           </div>
@@ -1077,32 +1084,32 @@ export class UIController {
       </div>
 
       <!-- 4. ROGUELIKE 3-CARD DRAFT MODAL -->
-      <div class="modal-backdrop hidden interactive" id="modal-draft" role="dialog" aria-modal="true" aria-label="战术强化三选一">
+      <div class="modal-backdrop hidden interactive" id="modal-draft" role="dialog" aria-modal="true" aria-label="升级强化三选一">
         <div class="draft-shell">
           <div class="draft-header">
-            <div class="draft-kicker mono" id="draft-kicker">TACTICAL AUGMENTATION</div>
-            <h2 class="draft-title" id="draft-title">神经矩阵升级</h2>
-            <p class="draft-sub" id="draft-sub">选择 1 项战术强化模组 · 凑齐同系 2 / 4 件激活羁绊进化</p>
+            <div class="draft-kicker mono" id="draft-kicker">升级强化 // LEVEL UP</div>
+            <h2 class="draft-title" id="draft-title">升级强化 · 三选一</h2>
+            <p class="draft-sub" id="draft-sub">选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！</p>
           </div>
           <div class="draft-cards-grid" id="draft-cards-grid"></div>
           <div class="draft-footer">
             <button type="button" class="btn btn-amber-outline" id="btn-reroll" data-action="reroll-draft" data-testid="btn-reroll">
-              <span>战术重抽 REROLL</span>
+              <span>换一批卡</span>
               <span class="mono reroll-count" id="draft-reroll-count">(1)</span>
               <kbd>R</kbd>
             </button>
-            <span class="draft-key-hint mono">快捷键 [1] [2] [3] 快速装配强化</span>
+            <span class="draft-key-hint mono">按键盘 [1] [2] [3] 快速选卡</span>
           </div>
         </div>
       </div>
 
       <!-- 5. PAUSE & SETTINGS MODAL -->
-      <div class="modal-backdrop hidden interactive" id="modal-pause" role="dialog" aria-modal="true" aria-label="战术暂停">
+      <div class="modal-backdrop hidden interactive" id="modal-pause" role="dialog" aria-modal="true" aria-label="暂停与设置">
         <div class="modal-shell modal-md">
           <div class="modal-header">
             <div>
-              <div class="modal-kicker mono">TACTICAL PAUSE // OUTPOST STANDBY</div>
-              <h2 class="modal-title">战术暂停与系统设置</h2>
+              <div class="modal-kicker mono">PAUSED // 游戏已暂停</div>
+              <h2 class="modal-title">暂停与设置</h2>
             </div>
             <button type="button" class="icon-close-btn" data-action="resume-game" aria-label="继续游戏">✕</button>
           </div>
@@ -2420,7 +2427,7 @@ export class UIController {
     this.waveTitleEl.textContent = snapshot.waveTitle;
 
     const isNight = snapshot.phase === 'night';
-    this.phaseTagEl.textContent = isNight ? '夜袭来袭 NIGHT' : '白昼整备 DAY';
+    this.phaseTagEl.textContent = isNight ? '怪潮来袭' : '准备阶段';
     this.phaseTagEl.classList.toggle('is-night', isNight);
     this.phaseTagEl.classList.toggle('is-day', !isNight);
 
@@ -2428,14 +2435,14 @@ export class UIController {
       const pct = snapshot.prepTimeTotal > 0 ? Math.max(0, Math.min(100, (snapshot.prepTimeRemaining / snapshot.prepTimeTotal) * 100)) : 0;
       this.waveProgressBar.style.width = `${pct.toFixed(1)}%`;
       this.waveProgressBar.classList.remove('is-night');
-      this.waveStatusText.textContent = `整备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
+      this.waveStatusText.textContent = `准备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
       this.launchWaveBtn.classList.remove('hidden');
       this.launchWaveBonusEl.textContent = `+${Math.round(snapshot.earlyLaunchScrapBonus)}废料`;
     } else {
       const pct = snapshot.enemiesTotalInWave > 0 ? Math.max(0, Math.min(100, (snapshot.enemiesRemaining / snapshot.enemiesTotalInWave) * 100)) : 0;
       this.waveProgressBar.style.width = `${pct.toFixed(1)}%`;
       this.waveProgressBar.classList.add('is-night');
-      this.waveStatusText.textContent = `剩余敌军 ${snapshot.enemiesRemaining} / ${snapshot.enemiesTotalInWave}`;
+      this.waveStatusText.textContent = `剩余怪物 ${snapshot.enemiesRemaining} / ${snapshot.enemiesTotalInWave}`;
       this.launchWaveBtn.classList.add('hidden');
     }
 
@@ -2722,9 +2729,9 @@ export class UIController {
         ${powerBadgeHtml}
         <span class="tt-cost mono">${cost.scrap}废料${cost.crystal > 0 ? ` + ${cost.crystal}晶核` : ''}</span>
       </div>
-      <div class="tt-desc">${escapeHtml(cfg.description)}</div>
+      <div class="tt-desc">${highlightCopyNumbers(cfg.description)}</div>
       <div class="tt-stats mono">${statBits.join(' · ')}</div>
-      <div class="tt-note">${escapeHtml(lv1.tierNote)}</div>
+      <div class="tt-note">${highlightCopyNumbers(lv1.tierNote)}</div>
     `;
     this.towerTooltipEl.classList.remove('hidden');
   }
@@ -2763,12 +2770,12 @@ export class UIController {
         deltas.push(`耐久 ${curLv.maxHp}→${nextLv.maxHp}`);
         this.inspNextNoteEl.innerHTML = `
           <div class="insp-next-head mono">下级强化 LV.${selected.level + 1} · ${deltas.join(' · ')}</div>
-          <div class="insp-next-desc">${escapeHtml(nextLv.tierNote)}</div>
+          <div class="insp-next-desc">${highlightCopyNumbers(nextLv.tierNote)}</div>
         `;
       } else {
         this.inspNextNoteEl.innerHTML = `
           <div class="insp-next-head mono text-amber">已达满级 MAX TIER</div>
-          <div class="insp-next-desc">${escapeHtml(cfg.levels[2].tierNote)}</div>
+          <div class="insp-next-desc">${highlightCopyNumbers(cfg.levels[2].tierNote)}</div>
         `;
       }
     }
@@ -2900,11 +2907,11 @@ export class UIController {
       this.gearDropToastEl.classList.add(`rarity-${drop.rarity}`);
       this.gearDropToastEl.style.setProperty('--gear-accent', drop.accentColor);
       this.gearDropIconEl.innerHTML = GEAR_SLOT_ICONS[drop.slot];
-      this.gearDropKickerEl.textContent = `空投装备获取 · ${ARMORY_SLOT_LABELS[drop.slot]}`;
+      this.gearDropKickerEl.textContent = `掉落新装备 · ${PLAIN_SLOT_LABELS[drop.slot]}`;
       this.gearDropRarityEl.className = `gear-rarity-pill rarity-${drop.rarity}`;
       this.gearDropRarityEl.textContent = RARITY_LABELS[drop.rarity];
       this.gearDropNameEl.textContent = drop.name;
-      this.gearDropDescEl.textContent = drop.description;
+      this.gearDropDescEl.innerHTML = highlightCopyNumbers(drop.description);
       this.gearDropToastEl.classList.remove('hidden');
     }
 
@@ -2978,14 +2985,20 @@ export class UIController {
     this.lastDraftKey = draftKey;
 
     const kickerMap = {
-      level_up: 'LEVEL UP // NEURAL AUGMENTATION',
-      relic: 'RELIC DECODED // HIGH RARITY DROP',
-      starting_bonus: 'ORBITAL DROP // INITIAL LOADOUT',
+      level_up: '升级奖励 // LEVEL UP',
+      relic: '遗物宝箱 // 高稀有度三选一',
+      starting_bonus: '开局福利 // 免费三选一',
+    } as const;
+
+    const titleMap = {
+      level_up: '升级强化 · 三选一',
+      relic: '遗物强化 · 三选一',
+      starting_bonus: '开局强化 · 三选一',
     } as const;
 
     this.draftKickerEl.textContent = kickerMap[draft.source];
-    this.draftTitleEl.textContent = draft.title;
-    this.draftSubEl.textContent = draft.subtitle;
+    this.draftTitleEl.textContent = titleMap[draft.source] ?? '升级强化 · 三选一';
+    this.draftSubEl.textContent = '选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！';
     this.draftCardsEl.innerHTML = renderDraftCardsHtml(draft, snapshot.ownedUpgrades, snapshot.synergies);
     this.rerollCountEl.textContent = `(${draft.rerollsRemaining})`;
     this.rerollBtn.disabled = draft.rerollsRemaining <= 0;

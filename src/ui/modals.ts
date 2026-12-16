@@ -44,8 +44,6 @@ import type {
   SaveProfile,
 } from '../game/types';
 import {
-  ARMORY_FILTER_LABELS,
-  ARMORY_SLOT_LABELS,
   ARMORY_SLOT_ORDER,
   DIFFICULTY_BADGES,
   EVOLUTION_STAGE_LABELS,
@@ -64,6 +62,29 @@ import {
 
 export type CodexTab = 'logs' | 'records' | 'controls' | 'medals';
 export type ArmoryFilter = 'all' | GearSlot;
+
+export const PLAIN_SLOT_LABELS: Record<GearSlot, string> = {
+  weapon_core: '主武器',
+  chassis_armor: '装甲',
+  back_unit: '背部挂件',
+  tactical_chip: '芯片',
+};
+
+const PLAIN_FILTER_LABELS: Record<ArmoryFilter, string> = {
+  all: '全部',
+  ...PLAIN_SLOT_LABELS,
+};
+
+const COPY_NUMBER_RE =
+  /[+-]?\d+(?:\.\d+)?%|×\d+(?:\.\d+)?|[+-]\d+(?:\.\d+)?\s*(?:MW|秒|发|个|米|m(?![a-zA-Z])|血|点|碎片|电力)?/g;
+
+/**
+ * Safely escape HTML first, then highlight key numeric buffs/stats so players
+ * can scan cards in under a second.
+ */
+export function highlightCopyNumbers(text: string): string {
+  return escapeHtml(text).replace(COPY_NUMBER_RE, '<strong class="copy-num">$&</strong>');
+}
 
 export interface ArmoryRenderOptions {
   mode: 'title' | 'inrun';
@@ -119,7 +140,7 @@ export function renderHangarModalContent(profile: SaveProfile): string {
 
     const catLabel = META_CATEGORY_LABELS[cfg.category];
     const btnLabel = isMax
-      ? '已达上限 MAX'
+      ? '已满级 MAX'
       : `升级 · ${nextCost} 碎片`;
 
     return `
@@ -131,8 +152,8 @@ export function renderHangarModalContent(profile: SaveProfile): string {
         <div class="meta-card-title">${escapeHtml(cfg.name)}</div>
         <div class="meta-card-callsign mono">${escapeHtml(cfg.callsign)}</div>
         <div class="meta-pips">${pipsHtml}</div>
-        <p class="meta-card-desc">${escapeHtml(cfg.description)}</p>
-        <div class="meta-card-effect">${escapeHtml(cfg.perLevelLabel)}</div>
+        <p class="meta-card-desc">${highlightCopyNumbers(cfg.description)}</p>
+        <div class="meta-card-effect">${highlightCopyNumbers(cfg.perLevelLabel)}</div>
         <button
           type="button"
           class="btn ${isMax ? 'btn-ghost' : canAfford ? 'btn-amber' : 'btn-muted'} meta-buy-btn"
@@ -151,8 +172,8 @@ export function renderHangarModalContent(profile: SaveProfile): string {
   return `
     <div class="modal-header">
       <div>
-        <div class="modal-kicker mono">CHRONO HANGAR // META-PROGRESSION</div>
-        <h2 class="modal-title">时空机库 · 永久科技树</h2>
+        <div class="modal-kicker mono">永久升级 // 局外成长</div>
+        <h2 class="modal-title">时空机库 · 永久升级</h2>
       </div>
       <div class="modal-header-right">
         <div class="chrono-pill" title="当前可用时空碎片">
@@ -165,7 +186,7 @@ export function renderHangarModalContent(profile: SaveProfile): string {
     </div>
     <div class="modal-body">
       <div class="hangar-subbar">
-        <div class="hangar-progress mono">已解锁模块进度：<strong>${totalRanks}</strong> / ${maxPossibleRanks} 级 · 累计投入 ${formatNum(totalSpent)} 碎片</div>
+        <div class="hangar-progress mono">已升 <strong>${totalRanks}</strong> / ${maxPossibleRanks} 级 · 已花 ${formatNum(totalSpent)} 碎片</div>
         <button
           type="button"
           class="btn btn-danger-outline btn-sm"
@@ -173,7 +194,7 @@ export function renderHangarModalContent(profile: SaveProfile): string {
           data-testid="btn-refund-meta"
           ${totalSpent <= 0 ? 'disabled' : ''}
         >
-          重置返还 100%${totalSpent > 0 ? ` (+${formatNum(totalSpent)})` : ''}
+          免费重置 100% 返还${totalSpent > 0 ? ` (+${formatNum(totalSpent)})` : ''}
         </button>
       </div>
       <div class="meta-grid">${cardsHtml}</div>
@@ -538,12 +559,17 @@ export function renderDraftCardsHtml(
       const synHighlight = activates2 || activates4;
 
       const synProgressText = activates4
-        ? `${curSyn}/4 → 4/4 传说进化!`
+        ? `${curSyn}/4 → 4/4 解锁大招!`
         : activates2
-          ? `${curSyn}/2 → 2/2 激活羁绊!`
+          ? `${curSyn}/2 → 2/2 触发套装!`
           : curSyn >= 4
-            ? `${curSyn}/4 已进化`
+            ? `${curSyn}/4 已满阶`
             : `${curSyn} → ${nextSyn}/${curSyn >= 2 ? 4 : 2}`;
+
+      const shortEffectText =
+        'shortEffect' in cfg && typeof (cfg as { shortEffect?: unknown }).shortEffect === 'string'
+          ? ((cfg as { shortEffect?: string }).shortEffect ?? '').trim()
+          : '';
 
       return `
         <button
@@ -564,11 +590,12 @@ export function renderDraftCardsHtml(
             <div class="draft-card-name">${escapeHtml(cfg.name)}</div>
             <div class="draft-card-meta mono">
               <span>${escapeHtml(cfg.callsign)}</span>
-              ${ownedStacks > 0 ? `<span class="stack-pill">已持有 ${ownedStacks}/${cfg.maxStacks}</span>` : `<span class="stack-pill muted">上限 ${cfg.maxStacks}</span>`}
+              ${ownedStacks > 0 ? `<span class="stack-pill">已有 ${ownedStacks}/${cfg.maxStacks}</span>` : `<span class="stack-pill muted">上限 ${cfg.maxStacks}</span>`}
             </div>
           </div>
 
-          <p class="draft-card-desc">${escapeHtml(cfg.description)}</p>
+          ${shortEffectText ? `<div class="draft-card-short">${highlightCopyNumbers(shortEffectText)}</div>` : ''}
+          <p class="draft-card-desc">${highlightCopyNumbers(cfg.description)}</p>
 
           <div class="draft-synergy-box ${synHighlight ? 'activates' : ''}" style="--syn-color: ${syn.accentColor}">
             <div class="draft-syn-head">
@@ -578,16 +605,16 @@ export function renderDraftCardsHtml(
             <div class="draft-syn-hint">
               ${
                 activates4
-                  ? escapeHtml(syn.tiers[1].tierName)
+                  ? highlightCopyNumbers(syn.tiers[1].tierName)
                   : activates2
-                    ? escapeHtml(syn.tiers[0].tierName)
-                    : escapeHtml(syn.summary)
+                    ? highlightCopyNumbers(syn.tiers[0].tierName)
+                    : highlightCopyNumbers(syn.summary)
               }
             </div>
           </div>
 
           <div class="draft-card-flavor">“${escapeHtml(cfg.flavorText)}”</div>
-          <div class="draft-card-cta mono">选择强化 [按 ${index + 1}]</div>
+          <div class="draft-card-cta mono">选这张 [按 ${index + 1}]</div>
         </button>
       `;
     })
@@ -637,11 +664,11 @@ export function renderBuildSummaryHtml(
 
   return `
     <div class="build-block">
-      <div class="build-block-label">战术羁绊 SYNERGIES</div>
+      <div class="build-block-label">已激活羁绊</div>
       <div class="summary-syn-row">${synHtml}</div>
     </div>
     <div class="build-block">
-      <div class="build-block-label">已装配强化 MODULES (${ownedUpgrades.reduce((acc, u) => acc + u.stacks, 0)})</div>
+      <div class="build-block-label">已选强化卡 (${ownedUpgrades.reduce((acc, u) => acc + u.stacks, 0)})</div>
       <div class="upgrade-chip-row">${upgHtml}</div>
     </div>
   `;
@@ -660,13 +687,13 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
 
   return `
     <div class="summary-banner ${isVictory ? 'is-victory' : 'is-defeat'}">
-      <div class="summary-kicker mono">${isVictory ? 'ORBITAL UPLINK COMPLETE // MISSION SUCCESS' : 'BEACON SIGNAL LOST // TIMELINE ARCHIVED'}</div>
-      <h2 class="summary-title">${isVictory ? '方舟信号已送达轨道' : '曙光前哨失守'}</h2>
+      <div class="summary-kicker mono">${isVictory ? 'MISSION SUCCESS // 守城胜利' : 'RUN ARCHIVED // 本局结算'}</div>
+      <h2 class="summary-title">${isVictory ? '守城胜利！方舟信号已升空' : '基地失守 · 下把更强'}</h2>
       <p class="summary-sub">
         ${
           isVictory
-            ? '轨道净空舰队已收到求救脉冲，黑曜裂隙已被压制——你可以选择留守挑战无尽波次，或返回机库升级永久科技。'
-            : '黑匣子已安全回收本次行动的时空碎片与废土数据。前往时空机库强化蓝图，在下一轮循环卷土重来！'
+            ? '已扛住全部 10 波虫潮！可以继续挑战无尽模式，或者回机库花碎片永久变强。'
+            : '本局赚到的时空碎片已全部保存，去时空机库永久强化后卷土重来！'
         }
       </p>
       <div class="summary-chrono-award">
@@ -931,7 +958,7 @@ export function renderArmoryModalContent(
       return `
         <div class="armory-set-active-note" style="--set-accent: ${setCfg.accentColor}">
           <span class="armory-set-active-tag mono">✦ ${escapeHtml(setCfg.name)} ${status.activeTier}/4</span>
-          <span class="armory-set-active-text">${escapeHtml(tierInfo.summary)}</span>
+          <span class="armory-set-active-text">${highlightCopyNumbers(tierInfo.summary)}</span>
         </div>
       `;
     })
@@ -954,7 +981,7 @@ export function renderArmoryModalContent(
             ${isCurrent ? `<span class="armory-evo-now mono">${isTitle ? '预览' : '当前'}</span>` : ''}
           </div>
           <div class="armory-evo-title">${escapeHtml(stage.title)}</div>
-          <div class="armory-evo-note">${escapeHtml(stage.skillEvolutionNote)}</div>
+          <div class="armory-evo-note">${highlightCopyNumbers(stage.skillEvolutionNote)}</div>
         </div>
       `;
     })
@@ -964,6 +991,7 @@ export function renderArmoryModalContent(
   const slotsHtml = ARMORY_SLOT_ORDER.map((slot) => {
     const gearId = equippedGear[slot];
     const gear: GearConfig | undefined = gearId ? EQUIPMENT[gearId] : undefined;
+    const slotLabel = PLAIN_SLOT_LABELS[slot];
 
     if (gear) {
       const setCfg = GEAR_SETS[gear.setId];
@@ -979,7 +1007,7 @@ export function renderArmoryModalContent(
           <div class="armory-slot-head">
             <span class="armory-slot-label">
               <span class="armory-slot-icon">${GEAR_SLOT_ICONS[slot]}</span>
-              <span>${ARMORY_SLOT_LABELS[slot]}</span>
+              <span>${slotLabel}</span>
             </span>
             <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
             <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}">${escapeHtml(GEAR_SET_SHORT_NAMES[gear.setId])}</span>
@@ -998,11 +1026,11 @@ export function renderArmoryModalContent(
             <span class="armory-slot-name">${escapeHtml(gear.name)}</span>
             ${
               rank > 0
-                ? `<span class="gear-rank-badge rank-${rank} mono" title="精炼倍率 ×${mult.toFixed(2)}">${stars} +${rank}</span>`
+                ? `<span class="gear-rank-badge rank-${rank} mono" title="升星倍率 ×${mult.toFixed(2)}">${stars} +${rank}</span>`
                 : ''
             }
           </div>
-          <div class="armory-slot-desc">${escapeHtml(gear.description)}</div>
+          <div class="armory-slot-desc">${highlightCopyNumbers(gear.description)}</div>
         </div>
       `;
     }
@@ -1012,19 +1040,19 @@ export function renderArmoryModalContent(
         <div class="armory-slot-head">
           <span class="armory-slot-label">
             <span class="armory-slot-icon">${GEAR_SLOT_ICONS[slot]}</span>
-            <span>${ARMORY_SLOT_LABELS[slot]}</span>
+            <span>${slotLabel}</span>
           </span>
           <button
             type="button"
             class="btn-slot-filter"
             data-action="armory-filter"
             data-filter="${slot}"
-            title="筛选${ARMORY_SLOT_LABELS[slot]}"
+            title="筛选${slotLabel}"
           >
             选配 →
           </button>
         </div>
-        <div class="armory-slot-empty-text">空槽位 · 点击下方军械库装备</div>
+        <div class="armory-slot-empty-text">空槽位 · 点下方背包穿戴装备</div>
       </div>
     `;
   }).join('');
@@ -1046,7 +1074,7 @@ export function renderArmoryModalContent(
           data-filter="${f}"
           data-testid="armory-filter-${f}"
         >
-          <span>${ARMORY_FILTER_LABELS[f]}</span>
+          <span>${PLAIN_FILTER_LABELS[f]}</span>
           <span class="armory-filter-count mono">${poolOwned}/${pool.length}</span>
         </button>
       `;
@@ -1092,21 +1120,21 @@ export function renderArmoryModalContent(
               <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}" title="${escapeHtml(setCfg.name)}">${escapeHtml(setShortName)}</span>
               <span class="gear-slot-tag">
                 <span class="gear-slot-mini-icon">${GEAR_SLOT_ICONS[gear.slot]}</span>
-                <span>${ARMORY_SLOT_LABELS[gear.slot]}</span>
+                <span>${PLAIN_SLOT_LABELS[gear.slot]}</span>
               </span>
             </div>
             <div class="gear-card-title-row">
               <div class="gear-card-name">${escapeHtml(gear.name)}</div>
               ${
                 rank > 0
-                  ? `<span class="gear-rank-badge rank-${rank} mono" title="星级精炼属性倍率 ×${mult.toFixed(2)}">${stars} +${rank} <em class="gear-rank-mult">×${mult.toFixed(2)}</em></span>`
+                  ? `<span class="gear-rank-badge rank-${rank} mono" title="升星属性倍率 ×${mult.toFixed(2)}">${stars} +${rank} <em class="gear-rank-mult">×${mult.toFixed(2)}</em></span>`
                   : `<span class="gear-callsign mono">${escapeHtml(gear.callsign)}</span>`
               }
             </div>
-            <p class="gear-card-desc">${escapeHtml(gear.description)}</p>
+            <p class="gear-card-desc">${highlightCopyNumbers(gear.description)}</p>
             ${
               gear.specialAbilityNote
-                ? `<div class="gear-special-note">${escapeHtml(gear.specialAbilityNote)}</div>`
+                ? `<div class="gear-special-note">${highlightCopyNumbers(gear.specialAbilityNote)}</div>`
                 : ''
             }
             <div class="gear-card-footer">
@@ -1126,10 +1154,10 @@ export function renderArmoryModalContent(
                 data-action="forge-gear"
                 data-gear-id="${gear.id}"
                 data-testid="forge-gear-${gear.id}"
-                title="${isMaxRank ? '该装备已精炼至最高星阶 +3 (×1.75)' : `消耗 ${forgeCost} 时空碎片精炼至 +${rank + 1} 阶`}"
+                title="${isMaxRank ? '已升满 +3 星 (属性 ×1.75)' : `花 ${forgeCost} 碎片升星强化到 +${rank + 1}`}"
                 ${isMaxRank || !canAffordForge ? 'disabled' : ''}
               >
-                ${isMaxRank ? '★ 已满阶 +3' : `精炼 +${rank + 1} (${forgeCost}碎片)`}
+                ${isMaxRank ? '★ 已满星 +3' : `升星强化 +${rank + 1} (${forgeCost}碎片)`}
               </button>
             </div>
           </article>
@@ -1141,10 +1169,10 @@ export function renderArmoryModalContent(
           <div class="gear-card-top">
             <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
             <span class="gear-set-pill" style="--set-accent: ${setCfg.accentColor}" title="${escapeHtml(setCfg.name)}">${escapeHtml(setShortName)}</span>
-            <span class="gear-lock-badge mono">LOCKED</span>
+            <span class="gear-lock-badge mono">未获得</span>
           </div>
           <div class="gear-card-name muted">${escapeHtml(gear.name)}</div>
-          <div class="gear-locked-hint">${ARMORY_SLOT_LABELS[gear.slot]} · 波次/领主掉落解锁</div>
+          <div class="gear-locked-hint">${PLAIN_SLOT_LABELS[gear.slot]} · 打波次/打 BOSS 掉落</div>
         </article>
       `;
     })
@@ -1156,11 +1184,11 @@ export function renderArmoryModalContent(
   return `
     <div class="modal-header armory-header">
       <div>
-        <div class="modal-kicker mono">${isTitle ? 'LIVE 3D MECH HANGAR // LOADOUT' : 'FIELD ARMORY // HOT-SWAP [I]'}</div>
+        <div class="modal-kicker mono">${isTitle ? '3D 实时换装 // 机甲配装' : '战中换装 // 按 [I] 开关'}</div>
         <h2 class="modal-title">机甲装备库</h2>
       </div>
       <div class="modal-header-right">
-        <div class="armory-counter-pill mono" title="已装配槽位与图鉴收藏">
+        <div class="armory-counter-pill mono" title="已穿戴槽位与装备收集数">
           <span class="text-cyan">已装 ${equippedCount}/4</span>
           <span class="armory-counter-sep">·</span>
           <span>收藏 ${ownedCount}/${EQUIPMENT_LIST.length}</span>
@@ -1179,8 +1207,11 @@ export function renderArmoryModalContent(
 
     <div class="armory-resonance-strip" data-testid="armory-set-strip">
       <div class="armory-resonance-top">
-        <div class="armory-set-list">${setPillsHtml}</div>
-        <div class="armory-chrono-badge mono" data-testid="armory-chrono-count" title="用于军械升星精炼与时空机库升级">
+        <div class="armory-set-list">
+          <span class="armory-set-strip-label">套装效果</span>
+          ${setPillsHtml}
+        </div>
+        <div class="armory-chrono-badge mono" data-testid="armory-chrono-count" title="用于装备升星强化与机库永久升级">
           <span class="inline-icon chrono-icon">${UI_ICONS.chrono}</span>
           <span>时空碎片: ${formatNum(profile.chronoShards)}</span>
         </div>
@@ -1206,22 +1237,22 @@ export function renderArmoryModalContent(
           <div class="armory-skill-row" title="${escapeHtml(mech.passiveDesc)}">
             <span class="armory-skill-key mono is-passive">被动</span>
             <span class="armory-skill-name">${escapeHtml(mech.passiveName)}</span>
-            <span class="armory-skill-desc">${escapeHtml(mech.passiveDesc)}</span>
+            <span class="armory-skill-desc">${highlightCopyNumbers(mech.passiveDesc)}</span>
           </div>
           <div class="armory-skill-row" title="${escapeHtml(mech.qSkillDesc)}">
             <span class="armory-skill-key mono is-q">Q</span>
             <span class="armory-skill-name">${escapeHtml(mech.qSkillName)}</span>
-            <span class="armory-skill-desc">${escapeHtml(mech.qSkillDesc)}</span>
+            <span class="armory-skill-desc">${highlightCopyNumbers(mech.qSkillDesc)}</span>
           </div>
           <div class="armory-skill-row" title="${escapeHtml(mech.eSkillDesc)}">
             <span class="armory-skill-key mono is-e">E</span>
             <span class="armory-skill-name">${escapeHtml(mech.eSkillName)}</span>
-            <span class="armory-skill-desc">${escapeHtml(mech.eSkillDesc)}</span>
+            <span class="armory-skill-desc">${highlightCopyNumbers(mech.eSkillDesc)}</span>
           </div>
         </div>
 
         <div class="armory-evo-section">
-          <div class="armory-evo-label mono">EVOLUTION PATH // 4阶进化形态与技能蜕变</div>
+          <div class="armory-evo-label mono">进化路线 · 升级解锁强力技能</div>
           <div class="armory-evo-strip">${evoStripHtml}</div>
         </div>
       </section>
@@ -1229,8 +1260,8 @@ export function renderArmoryModalContent(
       <!-- 4 Equipment Loadout Slots -->
       <section class="armory-section">
         <div class="armory-section-head">
-          <span class="armory-section-title">战术挂载槽位</span>
-          <span class="armory-section-sub mono">4-SLOT MODULAR LOADOUT</span>
+          <span class="armory-section-title">当前穿戴装备</span>
+          <span class="armory-section-sub mono">主武器 · 装甲 · 背部挂件 · 芯片</span>
         </div>
         <div class="armory-slots-grid">${slotsHtml}</div>
       </section>
@@ -1238,7 +1269,7 @@ export function renderArmoryModalContent(
       <!-- Inventory Filter Tabs + Gear Grid -->
       <section class="armory-section">
         <div class="armory-inv-head">
-          <span class="armory-section-title">军械库存 · 星级精炼</span>
+          <span class="armory-section-title">装备背包 · 升星强化</span>
           <div class="armory-filter-tabs" role="tablist" aria-label="按槽位筛选装备">
             ${filterTabsHtml}
           </div>
@@ -1285,7 +1316,7 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
 
   const leaderboardHtml =
     topTowers.length === 0
-      ? `<div class="telemetry-empty">尚未部署炮塔</div>`
+      ? `<div class="telemetry-empty">还没造炮塔</div>`
       : topTowers
           .map((t, idx) => {
             const cfg = TOWERS[t.towerId];
@@ -1313,13 +1344,13 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
     <!-- Real-Time DPS Section -->
     <section class="telemetry-section telemetry-dps-section">
       <div class="telemetry-dps-head">
-        <span class="telemetry-label mono">TOTAL DPS // 实时秒伤</span>
+        <span class="telemetry-label mono">实时总秒伤 (DPS)</span>
         <div class="telemetry-dps-total mono" data-testid="telemetry-total-dps">
           ${formatNum(Math.round(totalDps))}<span>DPS</span>
         </div>
       </div>
 
-      <div class="telemetry-split-bar ${hasDps ? '' : 'is-idle'}" aria-label="机甲与防线炮塔输出占比">
+      <div class="telemetry-split-bar ${hasDps ? '' : 'is-idle'}" aria-label="机甲输出与炮塔输出占比">
         <div class="telemetry-split-player" style="width: ${hasDps ? playerPct : 50}%"></div>
         <div class="telemetry-split-tower" style="width: ${hasDps ? towerPct : 50}%"></div>
       </div>
@@ -1333,7 +1364,7 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
         </span>
         <span class="telemetry-legend-item is-tower">
           <i class="legend-dot"></i>
-          <span>防线炮塔</span>
+          <span>炮塔输出</span>
           <strong class="mono">${formatNum(Math.round(towerDps))}</strong>
           <em class="mono">(${hasDps ? towerPct : 0}%)</em>
         </span>
@@ -1342,10 +1373,10 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
 
     <!-- Live Mech Specs 2x3 Grid -->
     <section class="telemetry-section">
-      <div class="telemetry-section-title mono">MECH SPECS // 机甲实时面板</div>
+      <div class="telemetry-section-title mono">机甲实时属性</div>
       <div class="telemetry-specs-grid">
         <div class="telemetry-spec-pill">
-          <span class="spec-label">攻击力</span>
+          <span class="spec-label">攻击</span>
           <span class="spec-val mono text-amber">${formatNum(Math.round(tel.playerAttack))}</span>
         </div>
         <div class="telemetry-spec-pill">
@@ -1353,7 +1384,7 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
           <span class="spec-val mono text-cyan">${tel.playerFireRate.toFixed(1)}/s</span>
         </div>
         <div class="telemetry-spec-pill">
-          <span class="spec-label">暴击率</span>
+          <span class="spec-label">暴击</span>
           <span class="spec-val mono text-violet">${critPct}%</span>
         </div>
         <div class="telemetry-spec-pill">
@@ -1361,11 +1392,11 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
           <span class="spec-val mono text-emerald">${tel.playerMoveSpeed.toFixed(1)}</span>
         </div>
         <div class="telemetry-spec-pill">
-          <span class="spec-label">精英猎杀</span>
+          <span class="spec-label">击杀精英</span>
           <span class="spec-val mono text-crimson">${formatNum(tel.elitesKilled)}</span>
         </div>
         <div class="telemetry-spec-pill">
-          <span class="spec-label">废土炮堡</span>
+          <span class="spec-label">占领炮堡</span>
           <span class="spec-val mono text-amber">${bastions}/2</span>
         </div>
       </div>
@@ -1373,7 +1404,7 @@ export function renderTelemetryDrawerBody(snapshot: GameStateSnapshot): string {
 
     <!-- Top Performing Towers Leaderboard -->
     <section class="telemetry-section">
-      <div class="telemetry-section-title mono">TOP TURRETS // 炮塔伤害排行</div>
+      <div class="telemetry-section-title mono">伤害最高炮塔</div>
       <div class="telemetry-towers-list">
         ${leaderboardHtml}
       </div>
@@ -1435,16 +1466,16 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
         </div>
         <div class="mutator-lines">
           <div class="mutator-line is-risk">
-            <span class="mut-line-tag">风险</span>
-            <span class="mut-line-text">${escapeHtml(m.riskDesc)}</span>
+            <span class="mut-line-tag">加难</span>
+            <span class="mut-line-text">${highlightCopyNumbers(m.riskDesc)}</span>
           </div>
           <div class="mutator-line is-perk">
             <span class="mut-line-tag">收益</span>
-            <span class="mut-line-text">${escapeHtml(m.perkDesc)}</span>
+            <span class="mut-line-text">${highlightCopyNumbers(m.perkDesc)}</span>
           </div>
         </div>
         <div class="mutator-card-foot mono">
-          <span class="mutator-state">${active ? '✦ 契约已激活' : '点击启用契约'}</span>
+          <span class="mutator-state">${active ? '✓ 已勾选生效' : '点击勾选加难'}</span>
         </div>
       </button>
     `;
@@ -1453,8 +1484,8 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
   return `
     <div class="modal-header trials-header">
       <div>
-        <div class="modal-kicker mono">ENDGAME TRIALS // STAR-VAULT PROTOCOL</div>
-        <h2 class="modal-title">星穹试炼 · 战术契约与每日协议</h2>
+        <div class="modal-kicker mono">高难挑战 // 多赚时空碎片</div>
+        <h2 class="modal-title">星穹试炼 · 自由加难度多赚碎片</h2>
       </div>
       <div class="modal-header-right">
         <div class="chrono-pill" title="当前可用时空碎片">
@@ -1474,9 +1505,9 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
             <span class="daily-trial-kicker mono">${escapeHtml(daily.subtitle)}</span>
             ${dailyRewardPillHtml}
           </div>
-          <h3 class="daily-trial-title">今日星穹试炼 · ${escapeHtml(daily.title)}</h3>
+          <h3 class="daily-trial-title">今日挑战 · ${escapeHtml(daily.title)}</h3>
           <div class="daily-mutator-tags">
-            <span class="daily-lock-label mono">锁定双契约</span>
+            <span class="daily-lock-label mono">固定词条</span>
             ${dailyTagsHtml}
           </div>
         </div>
@@ -1487,7 +1518,7 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
             data-action="start-daily-trial"
             data-testid="btn-start-daily"
           >
-            <span>出征今日试炼</span>
+            <span>出征今日挑战</span>
           </button>
         </div>
       </section>
@@ -1495,8 +1526,8 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
       <!-- 6 Stackable Tactical Mutators Grid (2x3) -->
       <section class="mutators-section">
         <div class="mutators-section-head">
-          <span class="mutators-section-title">战术契约矩阵 · STACKABLE MUTATORS</span>
-          <span class="mutators-section-sub">任意叠加高危契约，常规出征即时生效并按总倍率放大时空碎片与积分结算</span>
+          <span class="mutators-section-title">自由难度词条 · 可多选叠加</span>
+          <span class="mutators-section-sub">勾选越狠，结算给的碎片越多！</span>
         </div>
         <div class="mutators-grid" data-testid="mutators-grid">
           ${mutatorCardsHtml}
@@ -1506,9 +1537,9 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
 
     <div class="modal-footer trials-footer">
       <div class="trials-footer-summary mono" data-testid="trials-mult-summary">
-        <span>当前契约倍率</span>
+        <span>碎片结算倍率</span>
         <strong class="trials-mult-val ${selectedMutators.length > 0 ? 'is-boosted' : ''}">×${totalMult.toFixed(2)}</strong>
-        <span class="trials-count-note">（已启用 ${selectedMutators.length}/${MUTATOR_LIST.length} 项）</span>
+        <span class="trials-count-note">（已选 ${selectedMutators.length}/${MUTATOR_LIST.length} 项）</span>
       </div>
       <div class="trials-footer-actions">
         <button
@@ -1518,7 +1549,7 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
           data-testid="btn-clear-mutators"
           ${selectedMutators.length === 0 ? 'disabled' : ''}
         >
-          清空契约
+          清空勾选
         </button>
         <button type="button" class="btn btn-primary btn-sm" data-action="close-title-modal">
           完成配置
