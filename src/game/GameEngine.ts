@@ -2295,6 +2295,62 @@ export class GameEngine implements IGameController {
     return true;
   }
 
+  public autoEquipBestGear(): number {
+    const count = metaStore.autoEquipBestGear();
+    const profile = metaStore.getProfile();
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.survivorRig.setLoadout(
+      profile.selectedMechId,
+      profile.equippedGear,
+      profile.equipmentRanks
+    );
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    } else {
+      this.powerProducedMw = this.computeTitlePowerProducedMw();
+    }
+    audioEngine.playUpgrade();
+    this.broadcastSnapshot();
+    return count;
+  }
+
+  private computeWaveEnemyPreview(): string {
+    const labels: Record<string, string> = {
+      void_sovereign: '⚠ 星蚀BOSS虚空君主',
+      overlord_leviathan: '⚠ 终极BOSS虚空主宰',
+      rift_behemoth: '⚠ BOSS裂隙巨兽',
+      void_carrier: '飞行母巢',
+      phase_stalker: '闪现刺客',
+      carapace_brute: '重甲肉盾',
+      spore_spitter: '吐酸远程',
+      skitterling: '小虫群',
+    };
+    const seen = new Set<string>();
+    const bosses: string[] = [];
+    const normals: string[] = [];
+    for (const g of this.currentWaveConfig.groups) {
+      if (seen.has(g.enemyId)) continue;
+      seen.add(g.enemyId);
+      const txt = labels[g.enemyId];
+      if (!txt) continue;
+      if (txt.startsWith('⚠')) {
+        bosses.push(txt);
+      } else {
+        normals.push(txt);
+      }
+    }
+    const ordered = [...bosses, ...normals].slice(0, 4);
+    return ordered.length > 0 ? `下波预告：${ordered.join(' · ')}` : '下波预告：异星前锋';
+  }
+
   public deployQuickBlueprint(): number {
     if (this.screen !== 'playing') return 0;
 
@@ -9239,6 +9295,7 @@ export class GameEngine implements IGameController {
       mutatorChronoMult: this.getMutatorChronoMult(),
       openedVaultIds,
       activeVaultEvent,
+      waveEnemyPreview: this.computeWaveEnemyPreview(),
 
       buildModeTowerId: this.buildModeTowerId,
       selectedTower,

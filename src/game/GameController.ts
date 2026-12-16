@@ -80,6 +80,7 @@ export interface IGameController {
   startDailyTrial(): void;
   saveLoadoutPreset(slot: 0 | 1 | 2): void;
   applyLoadoutPreset(slot: 0 | 1 | 2): boolean;
+  autoEquipBestGear(): number;
   deployQuickBlueprint(): number;
   exportSaveCode(): string;
   importSaveCode(code: string): { ok: boolean; reason?: string };
