@@ -4,15 +4,24 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENT_LIST,
   BIOMES,
+  EQUIPMENT,
+  EQUIPMENT_LIST,
   FIELD_LOGS,
   INTRO_BRIEFING,
+  MECHS,
+  MECH_LIST,
   META_UPGRADE_LIST,
   RARITY_LABELS,
   SYNERGY_BONUSES,
   SYNERGY_LIST,
   UPGRADES,
+  type AchievementConfig,
+  type GearConfig,
+  type GearSlot,
   type UpgradeId,
+  type UpgradeRarity,
 } from '../data';
 import type {
   ActiveSynergyStatus,
@@ -22,7 +31,15 @@ import type {
   SaveProfile,
 } from '../game/types';
 import {
+  ARMORY_FILTER_LABELS,
+  ARMORY_SLOT_LABELS,
+  ARMORY_SLOT_ORDER,
   DIFFICULTY_BADGES,
+  EVOLUTION_STAGE_LABELS,
+  GEAR_SLOT_ICONS,
+  MECH_ICONS,
+  MECH_ROLE_LABELS,
+  MECH_SHORT_NAMES,
   META_CATEGORY_LABELS,
   TAG_LABELS,
   UI_ICONS,
@@ -31,7 +48,29 @@ import {
   formatTime,
 } from './icons';
 
-export type CodexTab = 'logs' | 'records' | 'controls';
+export type CodexTab = 'logs' | 'records' | 'controls' | 'medals';
+export type ArmoryFilter = 'all' | GearSlot;
+
+export interface ArmoryRenderOptions {
+  mode: 'title' | 'inrun';
+  activeFilter: ArmoryFilter;
+  currentEvolutionTier?: 0 | 1 | 2 | 3;
+  currentLevel?: number;
+}
+
+const RARITY_RANK: Record<UpgradeRarity, number> = {
+  common: 0,
+  rare: 1,
+  epic: 2,
+  legendary: 3,
+};
+
+const ACHIEVEMENT_CATEGORY_LABELS: Record<AchievementConfig['category'], string> = {
+  combat: '歼敌作战',
+  engineering: '工程筑防',
+  exploration: '废土勘探',
+  mastery: '终极精通',
+};
 
 // ----------------------------------------------------------------------------
 // 1. Meta-Progression Hangar
@@ -133,6 +172,12 @@ export function renderHangarModalContent(profile: SaveProfile): string {
 export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTab): string {
   const unlockedSet = new Set(profile.unlockedLogIds);
   const unlockedCount = FIELD_LOGS.filter((l) => unlockedSet.has(l.id)).length;
+  const unlockedAchSet = new Set(profile.unlockedAchievementIds ?? []);
+  const unlockedAchCount = ACHIEVEMENT_LIST.filter((a) => unlockedAchSet.has(a.id)).length;
+  const unlockedAchChrono = ACHIEVEMENT_LIST.reduce(
+    (sum, a) => sum + (unlockedAchSet.has(a.id) ? a.rewardChronoShards : 0),
+    0
+  );
 
   let bodyContent = '';
 
@@ -226,6 +271,41 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
       </div>
       ${rowsHtml}
     `;
+  } else if (activeTab === 'medals') {
+    const medalsHtml = ACHIEVEMENT_LIST.map((ach) => {
+      const unlocked = unlockedAchSet.has(ach.id);
+      const catLabel = ACHIEVEMENT_CATEGORY_LABELS[ach.category];
+      return `
+        <article
+          class="medal-card ${unlocked ? 'unlocked' : 'locked'}"
+          style="--medal-accent: ${ach.accentColor}"
+          data-testid="medal-card-${ach.id}"
+        >
+          <div class="medal-emblem" aria-hidden="true">${escapeHtml(ach.iconGlyph)}</div>
+          <div class="medal-info">
+            <div class="medal-head">
+              <span class="medal-cat">${catLabel}</span>
+              <span class="medal-callsign mono">${escapeHtml(ach.callsign)}</span>
+              <span class="medal-status mono ${unlocked ? 'is-unlocked' : 'is-locked'}">${unlocked ? '已解锁' : '未解锁'}</span>
+            </div>
+            <h3 class="medal-title">${escapeHtml(ach.name)}</h3>
+            <p class="medal-desc">${escapeHtml(ach.description)}</p>
+            <div class="medal-reward mono">
+              <span class="inline-icon">${UI_ICONS.chrono}</span>
+              <span>${unlocked ? `+${ach.rewardChronoShards} 时空碎片已入账` : `奖励 +${ach.rewardChronoShards} 时空碎片`}</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    bodyContent = `
+      <div class="codex-progress mono">
+        已解锁战地勋章：<strong>${unlockedAchCount}</strong> / ${ACHIEVEMENT_LIST.length}
+        · 累计勋章赏金 <strong class="text-amber">+${formatNum(unlockedAchChrono)}</strong> 时空碎片
+      </div>
+      <div class="medal-grid">${medalsHtml}</div>
+    `;
   } else {
     bodyContent = `
       <div class="briefing-box">
@@ -234,16 +314,20 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         ${INTRO_BRIEFING.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('')}
       </div>
       <div class="controls-grid">
-        <div class="ctrl-item"><kbd>WASD</kbd><span>移动回声七号探索废土与走位</span></div>
+        <div class="ctrl-item"><kbd>WASD</kbd><span>移动回声七号探索废土、占领能源中继站与走位</span></div>
         <div class="ctrl-item"><kbd>左键 / 瞄准</kbd><span>主武器射击 / 放置或选中防御塔</span></div>
+        <div class="ctrl-item"><kbd>Z / C / V</kbd><span>切换武器模式（脉冲卡宾 / 散射霰弹 / 采掘激光）</span></div>
         <div class="ctrl-item"><kbd>右键 / ESC</kbd><span>取消建造 / 取消选中 / 暂停游戏</span></div>
         <div class="ctrl-item"><kbd>Space</kbd><span>相位冲刺（短暂无敌并穿越敌群）</span></div>
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
-        <div class="ctrl-item"><kbd>1 - 6</kbd><span>快速选择 6 种战术防御塔蓝图</span></div>
+        <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
+        <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
+        <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
+        <div class="ctrl-item"><kbd>I</kbd><span>随时开启机甲装备库，即刻换装已掉落的高阶战利品</span></div>
         <div class="ctrl-item"><kbd>Tab</kbd><span>切换自动索敌射击辅助</span></div>
-        <div class="ctrl-item"><kbd>滚轮</kbd><span>缩放俯视角战术视野距离</span></div>
+        <div class="ctrl-item"><kbd>滚轮 / ±</kbd><span>缩放俯视角战术视野距离</span></div>
       </div>
     `;
   }
@@ -260,6 +344,7 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
       <button type="button" role="tab" aria-selected="${activeTab === 'logs'}" class="codex-tab ${activeTab === 'logs' ? 'active' : ''}" data-action="codex-tab" data-tab="logs" data-testid="codex-tab-logs">外勤档案 (${unlockedCount}/${FIELD_LOGS.length})</button>
       <button type="button" role="tab" aria-selected="${activeTab === 'records'}" class="codex-tab ${activeTab === 'records' ? 'active' : ''}" data-action="codex-tab" data-tab="records" data-testid="codex-tab-records">作战记录</button>
       <button type="button" role="tab" aria-selected="${activeTab === 'controls'}" class="codex-tab ${activeTab === 'controls' ? 'active' : ''}" data-action="codex-tab" data-tab="controls" data-testid="codex-tab-controls">背景与操作指南</button>
+      <button type="button" role="tab" aria-selected="${activeTab === 'medals'}" class="codex-tab ${activeTab === 'medals' ? 'active' : ''}" data-action="codex-tab" data-tab="medals" data-testid="codex-tab-medals">战地勋章 (${unlockedAchCount}/${ACHIEVEMENT_LIST.length})</button>
     </div>
     <div class="modal-body">${bodyContent}</div>
   `;
@@ -548,7 +633,7 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
       <div class="damage-split-card">
         <div class="damage-split-head">
           <span>输出占比分析</span>
-          <span class="mono">回声七号 ${formatNum(st.damageDealtPlayer)} (${playerPct}%) · 防御塔 ${formatNum(st.damageDealtTowers)} (${towerPct}%)</span>
+          <span class="mono">${escapeHtml(MECH_SHORT_NAMES[snapshot.selectedMechId] ?? '回声七号')} ${formatNum(st.damageDealtPlayer)} (${playerPct}%) · 防御塔 ${formatNum(st.damageDealtTowers)} (${towerPct}%)</span>
         </div>
         <div class="damage-split-bar">
           <div class="damage-split-player" style="width: ${playerPct}%"></div>
@@ -598,4 +683,312 @@ export function getSynergyTooltip(id: (typeof SYNERGY_LIST)[number]['id'], count
   const t1 = cfg.tiers[0];
   const t2 = cfg.tiers[1];
   return `${cfg.name} (${count}/4)\n[${count >= 2 ? '已激活' : '未激活'}] ${t1.tierName}: ${t1.description}\n[${count >= 4 ? '已激活' : '未激活'}] ${t2.tierName}: ${t2.description}`;
+}
+
+// ----------------------------------------------------------------------------
+// 7. Commercial-Grade Mech Armory & Equipment Loadout Modal / Side-Panel (V5)
+// ----------------------------------------------------------------------------
+
+export function countEquippedGear(profile: SaveProfile): number {
+  let count = 0;
+  for (const slot of ARMORY_SLOT_ORDER) {
+    if (profile.equippedGear?.[slot]) count += 1;
+  }
+  return count;
+}
+
+export function renderArmoryModalContent(
+  profile: SaveProfile,
+  options: ArmoryRenderOptions
+): string {
+  const selectedMechId = profile.selectedMechId in MECHS ? profile.selectedMechId : 'echo7';
+  const mech = MECHS[selectedMechId];
+  const ownedSet = new Set<string>(profile.ownedEquipmentIds ?? []);
+  const equippedGear = profile.equippedGear ?? {};
+  const equippedCount = countEquippedGear(profile);
+  const ownedCount = EQUIPMENT_LIST.filter((g) => ownedSet.has(g.id)).length;
+  const isTitle = options.mode === 'title';
+  const curTier = options.currentEvolutionTier ?? 0;
+
+  // 1. Mech Selector Tabs
+  const mechTabsHtml = MECH_LIST.map((m) => {
+    const active = m.id === selectedMechId;
+    return `
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${active}"
+        class="armory-mech-tab ${active ? 'active' : ''}"
+        style="--mech-accent: ${m.accentColor}; --mech-secondary: ${m.secondaryColor}"
+        data-action="select-mech"
+        data-mech-id="${m.id}"
+        data-testid="armory-mech-${m.id}"
+      >
+        <span class="armory-mech-tab-icon">${MECH_ICONS[m.id]}</span>
+        <span class="armory-mech-tab-text">
+          <span class="armory-mech-tab-name">${escapeHtml(MECH_SHORT_NAMES[m.id])}</span>
+          <span class="armory-mech-tab-role">${escapeHtml(MECH_ROLE_LABELS[m.id])}</span>
+        </span>
+      </button>
+    `;
+  }).join('');
+
+  // 2. 4-Stage Evolution Strip
+  const evoStripHtml = mech.evolutions
+    .map((stage) => {
+      const reached = !isTitle && stage.tier <= curTier;
+      const isCurrent = !isTitle && stage.tier === curTier;
+      const tooltip = `${stage.title} (Lv.${stage.minLevel})\n外观进化：${stage.visualNote}\n技能进化：${stage.skillEvolutionNote}`;
+      return `
+        <div
+          class="armory-evo-step ${reached ? 'is-reached' : ''} ${isCurrent ? 'is-current' : ''} tier-${stage.tier}"
+          title="${escapeHtml(tooltip)}"
+        >
+          <div class="armory-evo-step-head">
+            <span class="armory-evo-lv mono">${EVOLUTION_STAGE_LABELS[stage.tier]}</span>
+            ${isCurrent ? `<span class="armory-evo-now mono">当前</span>` : ''}
+          </div>
+          <div class="armory-evo-title">${escapeHtml(stage.title)}</div>
+          <div class="armory-evo-note">${escapeHtml(stage.skillEvolutionNote)}</div>
+        </div>
+      `;
+    })
+    .join('');
+
+  // 3. 4 Equipment Slots Grid
+  const slotsHtml = ARMORY_SLOT_ORDER.map((slot) => {
+    const gearId = equippedGear[slot];
+    const gear: GearConfig | undefined = gearId ? EQUIPMENT[gearId] : undefined;
+
+    if (gear) {
+      return `
+        <div
+          class="armory-slot-card is-filled rarity-${gear.rarity}"
+          style="--gear-accent: ${gear.accentColor}"
+          data-testid="armory-slot-${slot}"
+        >
+          <div class="armory-slot-head">
+            <span class="armory-slot-label">
+              <span class="armory-slot-icon">${GEAR_SLOT_ICONS[slot]}</span>
+              <span>${ARMORY_SLOT_LABELS[slot]}</span>
+            </span>
+            <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
+            <button
+              type="button"
+              class="btn-slot-unequip"
+              data-action="unequip-slot"
+              data-slot="${slot}"
+              data-testid="slot-unequip-${slot}"
+              title="卸下 ${escapeHtml(gear.name)}"
+            >
+              卸下
+            </button>
+          </div>
+          <div class="armory-slot-name">${escapeHtml(gear.name)}</div>
+          <div class="armory-slot-desc">${escapeHtml(gear.description)}</div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="armory-slot-card is-empty" data-testid="armory-slot-${slot}">
+        <div class="armory-slot-head">
+          <span class="armory-slot-label">
+            <span class="armory-slot-icon">${GEAR_SLOT_ICONS[slot]}</span>
+            <span>${ARMORY_SLOT_LABELS[slot]}</span>
+          </span>
+          <button
+            type="button"
+            class="btn-slot-filter"
+            data-action="armory-filter"
+            data-filter="${slot}"
+            title="筛选${ARMORY_SLOT_LABELS[slot]}"
+          >
+            选配 →
+          </button>
+        </div>
+        <div class="armory-slot-empty-text">空槽位 · 点击下方军械库装备</div>
+      </div>
+    `;
+  }).join('');
+
+  // 4. Inventory Filter Tabs
+  const filters: readonly ArmoryFilter[] = ['all', ...ARMORY_SLOT_ORDER];
+  const filterTabsHtml = filters
+    .map((f) => {
+      const pool = f === 'all' ? EQUIPMENT_LIST : EQUIPMENT_LIST.filter((g) => g.slot === f);
+      const poolOwned = pool.filter((g) => ownedSet.has(g.id)).length;
+      const active = f === options.activeFilter;
+      return `
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${active}"
+          class="armory-filter-btn ${active ? 'active' : ''}"
+          data-action="armory-filter"
+          data-filter="${f}"
+          data-testid="armory-filter-${f}"
+        >
+          <span>${ARMORY_FILTER_LABELS[f]}</span>
+          <span class="armory-filter-count mono">${poolOwned}/${pool.length}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  // 5. Filtered Equipment Cards (Owned first by rarity desc, then Locked by rarity asc)
+  const filteredGear = EQUIPMENT_LIST.filter(
+    (g) => options.activeFilter === 'all' || g.slot === options.activeFilter
+  );
+  const sortedGear = [...filteredGear].sort((a, b) => {
+    const aOwned = ownedSet.has(a.id) ? 1 : 0;
+    const bOwned = ownedSet.has(b.id) ? 1 : 0;
+    if (aOwned !== bOwned) return bOwned - aOwned;
+    if (aOwned === 1) {
+      return RARITY_RANK[b.rarity] - RARITY_RANK[a.rarity];
+    }
+    return RARITY_RANK[a.rarity] - RARITY_RANK[b.rarity];
+  });
+
+  const gearCardsHtml = sortedGear
+    .map((gear) => {
+      const owned = ownedSet.has(gear.id);
+      const isEquipped = equippedGear[gear.slot] === gear.id;
+
+      if (owned) {
+        return `
+          <article
+            class="armory-gear-card is-owned rarity-${gear.rarity} ${isEquipped ? 'is-equipped' : ''}"
+            style="--gear-accent: ${gear.accentColor}"
+          >
+            <div class="gear-card-top">
+              <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
+              <span class="gear-slot-tag">
+                <span class="gear-slot-mini-icon">${GEAR_SLOT_ICONS[gear.slot]}</span>
+                <span>${ARMORY_SLOT_LABELS[gear.slot]}</span>
+              </span>
+              <span class="gear-callsign mono">${escapeHtml(gear.callsign)}</span>
+            </div>
+            <div class="gear-card-name">${escapeHtml(gear.name)}</div>
+            <p class="gear-card-desc">${escapeHtml(gear.description)}</p>
+            ${
+              gear.specialAbilityNote
+                ? `<div class="gear-special-note">${escapeHtml(gear.specialAbilityNote)}</div>`
+                : ''
+            }
+            <div class="gear-card-footer">
+              <button
+                type="button"
+                class="btn btn-sm gear-equip-btn ${isEquipped ? 'btn-emerald-outline is-equipped' : 'btn-cyan'}"
+                data-action="equip-gear"
+                data-gear-id="${gear.id}"
+                data-testid="equip-gear-${gear.id}"
+                ${isEquipped ? 'disabled' : ''}
+              >
+                ${isEquipped ? '✓ 已装备' : '装备'}
+              </button>
+            </div>
+          </article>
+        `;
+      }
+
+      return `
+        <article class="armory-gear-card is-locked rarity-${gear.rarity}">
+          <div class="gear-card-top">
+            <span class="gear-rarity-pill rarity-${gear.rarity}">${RARITY_LABELS[gear.rarity]}</span>
+            <span class="gear-slot-tag">
+              <span class="gear-slot-mini-icon">${GEAR_SLOT_ICONS[gear.slot]}</span>
+              <span>${ARMORY_SLOT_LABELS[gear.slot]}</span>
+            </span>
+            <span class="gear-lock-badge mono">LOCKED</span>
+          </div>
+          <div class="gear-card-name muted">${escapeHtml(gear.name)}</div>
+          <div class="gear-locked-hint">波次/领主掉落解锁</div>
+        </article>
+      `;
+    })
+    .join('');
+
+  const closeAction = isTitle ? 'close-title-modal' : 'close-inrun-armory';
+  const closeTestId = isTitle ? 'btn-close-modal' : 'btn-close-armory';
+
+  return `
+    <div class="modal-header armory-header">
+      <div>
+        <div class="modal-kicker mono">${isTitle ? 'LIVE 3D MECH HANGAR // LOADOUT' : 'FIELD ARMORY // HOT-SWAP [I]'}</div>
+        <h2 class="modal-title">机甲装备库</h2>
+      </div>
+      <div class="modal-header-right">
+        <div class="armory-counter-pill mono" title="已装配槽位与图鉴收藏">
+          <span class="text-cyan">已装 ${equippedCount}/4</span>
+          <span class="armory-counter-sep">·</span>
+          <span>收藏 ${ownedCount}/${EQUIPMENT_LIST.length}</span>
+        </div>
+        <button type="button" class="icon-close-btn" data-action="${closeAction}" data-testid="${closeTestId}" aria-label="关闭装备库">✕</button>
+      </div>
+    </div>
+
+    <div class="armory-mech-tabs" role="tablist" aria-label="选择出战机甲">
+      ${mechTabsHtml}
+    </div>
+
+    <div class="modal-body armory-body">
+      <!-- Selected Mech Overview & Evolution Strip -->
+      <section class="armory-mech-dossier" style="--mech-accent: ${mech.accentColor}; --mech-secondary: ${mech.secondaryColor}">
+        <div class="armory-dossier-head">
+          <div class="armory-dossier-title-group">
+            <span class="armory-dossier-callsign mono">${escapeHtml(mech.callsign)}</span>
+            <h3 class="armory-dossier-name">${escapeHtml(mech.name)}</h3>
+          </div>
+          ${
+            !isTitle
+              ? `<span class="armory-dossier-lv mono">当前 LV.${options.currentLevel ?? 1}</span>`
+              : `<span class="armory-live-tag mono">● 3D 实时换装</span>`
+          }
+        </div>
+        <div class="armory-skill-grid">
+          <div class="armory-skill-row" title="${escapeHtml(mech.passiveDesc)}">
+            <span class="armory-skill-key mono is-passive">被动</span>
+            <span class="armory-skill-name">${escapeHtml(mech.passiveName)}</span>
+            <span class="armory-skill-desc">${escapeHtml(mech.passiveDesc)}</span>
+          </div>
+          <div class="armory-skill-row" title="${escapeHtml(mech.qSkillDesc)}">
+            <span class="armory-skill-key mono is-q">Q</span>
+            <span class="armory-skill-name">${escapeHtml(mech.qSkillName)}</span>
+            <span class="armory-skill-desc">${escapeHtml(mech.qSkillDesc)}</span>
+          </div>
+          <div class="armory-skill-row" title="${escapeHtml(mech.eSkillDesc)}">
+            <span class="armory-skill-key mono is-e">E</span>
+            <span class="armory-skill-name">${escapeHtml(mech.eSkillName)}</span>
+            <span class="armory-skill-desc">${escapeHtml(mech.eSkillDesc)}</span>
+          </div>
+        </div>
+
+        <div class="armory-evo-section">
+          <div class="armory-evo-label mono">EVOLUTION PATH // 4阶进化形态与技能蜕变</div>
+          <div class="armory-evo-strip">${evoStripHtml}</div>
+        </div>
+      </section>
+
+      <!-- 4 Equipment Loadout Slots -->
+      <section class="armory-section">
+        <div class="armory-section-head">
+          <span class="armory-section-title">战术挂载槽位</span>
+          <span class="armory-section-sub mono">4-SLOT MODULAR LOADOUT</span>
+        </div>
+        <div class="armory-slots-grid">${slotsHtml}</div>
+      </section>
+
+      <!-- Inventory Filter Tabs + Gear Grid -->
+      <section class="armory-section">
+        <div class="armory-inv-head">
+          <span class="armory-section-title">军械库存</span>
+          <div class="armory-filter-tabs" role="tablist" aria-label="按槽位筛选装备">
+            ${filterTabsHtml}
+          </div>
+        </div>
+        <div class="armory-gear-grid">${gearCardsHtml}</div>
+      </section>
+    </div>
+  `;
 }

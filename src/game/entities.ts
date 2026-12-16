@@ -10,12 +10,16 @@ import type {
   FieldLogEntry,
   SpawnDirection,
   TowerId,
+  TowerTargetPriority,
+  WeaponModeId,
+  WorldRelayConfig,
 } from '../data';
 import type {
   EnemyVisualRig,
   ResourceNodeRig,
   TowerVisualRig,
 } from '../art';
+import type { AutonomousDroneRig, WorldRelayRig } from '../art/dysonTypes';
 import type { GameStateSnapshot } from './types';
 
 export interface TowerEntity {
@@ -40,6 +44,8 @@ export interface TowerEntity {
   combatIncomeTimer: number;
   kills: number;
   totalDamage: number;
+  targetPriority: TowerTargetPriority;
+  isPowered: boolean;
   rig: TowerVisualRig;
 }
 
@@ -90,7 +96,13 @@ export interface EnemyEntity {
   blinkTimer: number;
   spawnTimer: number;
   spawnedCount: number;
+  // Guardian state (Living Wasteland)
+  isGuardian?: boolean;
+  guardianHomeX?: number;
+  guardianHomeZ?: number;
+  guardianAggro?: boolean;
   // Boss state
+  phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
   activeSkill: BossActiveSkill | null;
   rig: EnemyVisualRig;
@@ -122,6 +134,8 @@ export interface ProjectileEntity {
   applyBurnDps: number;
   applyBurnDuration: number;
   applyArmorShred: number;
+  armorIgnore?: number;
+  knockback?: number;
   triggerChainChance: number;
   triggerSkyBolt: boolean;
   age: number;
@@ -166,6 +180,17 @@ export interface PendingOrbitalStrike {
   timer: number;
   vortexPull: boolean;
   spawnClusters: boolean;
+  echoCluster?: boolean;
+  echoSingularity?: boolean;
+}
+
+export interface PendingTitanAftershock {
+  x: number;
+  z: number;
+  radius: number;
+  damage: number;
+  burnDps: number;
+  timer: number;
 }
 
 export interface NapalmZone {
@@ -175,6 +200,8 @@ export interface NapalmZone {
   dps: number;
   timer: number;
   tickAccum: number;
+  pullStrength?: number;
+  accentColor?: string;
   mesh: THREE.Mesh;
 }
 
@@ -186,6 +213,42 @@ export interface ActiveSpawnGroup {
   timer: number;
   direction: SpawnDirection;
   eliteScale: number;
+}
+
+export interface WorldRelayEntity {
+  config: WorldRelayConfig;
+  x: number;
+  z: number;
+  captureProgress: number;
+  captured: boolean;
+  rig: WorldRelayRig;
+}
+
+export interface AutonomousDroneEntity {
+  uid: number;
+  role: 'builder' | 'interceptor';
+  ownerTowerUid: number | null;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  orbitAngle: number;
+  fireCooldown: number;
+  weldTimer: number;
+  weldTargetX: number;
+  weldTargetY: number;
+  weldTargetZ: number;
+  weldBeamAccum: number;
+  working: boolean;
+  rig: AutonomousDroneRig;
+}
+
+export interface PendingRocketSalvo {
+  timer: number;
+  x: number;
+  y: number;
+  z: number;
+  color: string;
 }
 
 export interface GameDebugHook {
@@ -211,7 +274,13 @@ export interface GameDebugHook {
   spawnBoss(enemyId: 'rift_behemoth' | 'overlord_leviathan'): void;
   damageBeacon(amount: number): void;
   movePlayerTo(x: number, z: number): void;
+  captureRelay(relayId: string): boolean;
+  setWeaponMode(mode: WeaponModeId): void;
   projectToScreen?(x: number, y: number, z: number): { sx: number; sy: number; visible: boolean };
+  grantAllGear?(): void;
+  setPlayerLevel?(level: number): void;
+  triggerGearDrop?(waveNumber: number): void;
+  triggerVictoryTest?(): void;
 }
 
 declare global {

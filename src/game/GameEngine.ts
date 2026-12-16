@@ -5,33 +5,57 @@
 
 import * as THREE from 'three';
 import {
+  ACHIEVEMENTS,
   BIOME_LIST,
   DIFFICULTIES,
   ENEMIES,
+  EQUIPMENT_LIST,
   FIELD_LOGS,
   GAME_CONSTANTS,
+  MECHS,
+  POWER_CONSTANTS,
   SYNERGY_BONUSES,
   TOTAL_CAMPAIGN_WAVES,
   TOWERS,
   TOWER_LIST,
   TOWER_SELL_REFUND_COMBAT,
   TOWER_SELL_REFUND_PREP,
+  WEAPON_MODES,
+  WEAPON_MODE_LIST,
+  WORLD_RELAYS,
+  getEvolutionTierForLevel,
   getWaveConfig,
   getXpForNextLevel,
+  rollWaveGearDrop,
+  type AchievementConfig,
+  type AchievementId,
   type BiomeId,
   type DifficultyId,
   type EnemyId,
+  type GearConfig,
+  type GearId,
+  type GearSlot,
+  type MechId,
   type MetaUpgradeId,
   type SpawnDirection,
   type TowerId,
+  type TowerTargetPriority,
   type WaveConfig,
+  type WeaponModeId,
 } from '../data';
 import {
+  OrbitalRocketSystem,
   PostFXPipeline,
+  PowerGridVisuals,
   VFXSystem,
+  WastelandWeatherSystem,
   createArkBeaconMesh,
+  createAutonomousDroneMesh,
   createBuildPreview,
+  createCosmicSkyDome,
   createEnemyMesh,
+  createHoloShieldMaterial,
+  createOrbitalArkRing,
   createPickupMesh,
   createRangeRingMesh,
   createResourceNodeMesh,
@@ -39,12 +63,22 @@ import {
   createTowerMesh,
   createWastelandEnvironment,
   createWastelandEnvironmentMap,
+  createWorldRelayMesh,
   getGlowSpriteTexture,
   type ArkBeaconRig,
   type BuildPreviewRig,
   type SurvivorRig,
   type WastelandEnvironment,
 } from '../art';
+import type {
+  CosmicSkyDomeRig,
+  IOrbitalRocketSystem,
+  IPowerGridVisuals,
+  IWastelandWeatherSystem,
+  OrbitalArkRingRig,
+  PowerLinkEndpoint,
+  WeatherState,
+} from '../art/dysonTypes';
 import { audioEngine } from '../audio/AudioEngine';
 import type { IGameController, SnapshotListener } from './GameController';
 import { metaStore } from './MetaStore';
@@ -54,6 +88,7 @@ import type {
   ActiveSynergyStatus,
   AudioSettings,
   BossHudSnapshot,
+  ComputedStats,
   DraftState,
   FloatingTextEvent,
   GameScreen,
@@ -66,13 +101,17 @@ import type {
 } from './types';
 import type {
   ActiveSpawnGroup,
+  AutonomousDroneEntity,
   EnemyEntity,
   NapalmZone,
   PendingOrbitalStrike,
+  PendingRocketSalvo,
+  PendingTitanAftershock,
   PickupEntity,
   ProjectileEntity,
   ResourceNodeEntity,
   TowerEntity,
+  WorldRelayEntity,
 } from './entities';
 import {
   clamp,
@@ -94,6 +133,11 @@ const BEACON_BUILD_CLEARANCE = 5.2;
 const PLAYER_RADIUS = 0.65;
 const MAX_FLOATING_TEXTS = 40;
 const SNAPSHOT_BROADCAST_INTERVAL = 1 / 18; // ~18Hz smooth HUD updates
+const COMBO_DURATION = 4.0;
+const GUARDIAN_SAFE_RADIUS = 34;
+const GUARDIAN_AGGRO_RADIUS = 16;
+const GUARDIAN_LEASH_RADIUS = 38;
+const WAVE_WARNING_RADIUS = 25.5;
 
 const DAY_SKY = new THREE.Color('#3b2c25');
 const NIGHT_SKY = new THREE.Color('#131124');
@@ -146,11 +190,23 @@ export class GameEngine implements IGameController {
 
   // World Groups & Art Systems
   private readonly environment: WastelandEnvironment;
+  private readonly skyDome: CosmicSkyDomeRig;
+  private readonly orbitalArkRing: OrbitalArkRingRig;
+  private readonly powerGridVisuals: IPowerGridVisuals;
+  private readonly orbitalRocketSystem: IOrbitalRocketSystem;
+  private readonly weatherSystem: IWastelandWeatherSystem;
   private readonly beaconRig: ArkBeaconRig;
   private readonly survivorRig: SurvivorRig;
   private readonly vfx: VFXSystem;
   private readonly entitiesRoot: THREE.Group;
   private readonly dioramaGroup: THREE.Group;
+  private readonly waveWarningGroup: THREE.Group;
+  private waveWarningChevrons: Array<{
+    group: THREE.Group;
+    dirX: number;
+    dirZ: number;
+    materials: THREE.MeshBasicMaterial[];
+  }> = [];
   private readonly dustPoints: THREE.Points;
   private readonly dustBasePositions: Float32Array;
 
@@ -160,6 +216,7 @@ export class GameEngine implements IGameController {
   private readonly acidGlobGeo: THREE.DodecahedronGeometry;
   private readonly playerBulletMat: THREE.MeshBasicMaterial;
   private readonly playerCritBulletMat: THREE.MeshBasicMaterial;
+  private readonly shotgunPelletMat: THREE.MeshBasicMaterial;
   private readonly turretBulletMat: THREE.MeshBasicMaterial;
   private readonly mortarShellMat: THREE.MeshBasicMaterial;
   private readonly acidGlobMat: THREE.MeshBasicMaterial;
@@ -171,6 +228,7 @@ export class GameEngine implements IGameController {
   private buildPreviewTowerId: TowerId | null = null;
   private selectedRangeRing: THREE.Mesh | null = null;
   private readonly orbitalAimReticle: THREE.Mesh;
+  private readonly titanDomeMesh: THREE.Mesh;
 
   // Subsystems
   private readonly upgradeSystem: UpgradeSystem;
@@ -192,6 +250,8 @@ export class GameEngine implements IGameController {
   // Camera State
   private zoomHeight = 22.5;
   private readonly cameraTarget = new THREE.Vector3(0, 0, 8.5);
+  private readonly titleCamLookAt = new THREE.Vector3(0, 3.8, 0);
+  private armoryShowcaseYaw = 0.28;
   private cameraShake = 0;
 
   // Input State
@@ -260,6 +320,33 @@ export class GameEngine implements IGameController {
   private autoAimEnabled = true;
   private phoenixAvailable = false;
   private phoenixConsumedThisRun = false;
+  private weaponMode: WeaponModeId = 'carbine';
+  private beamRampTimer = 0;
+  private beamLastTargetUid: number | null = null;
+
+  // V5 Mechs, Visual Evolutions, Equipment Perks & Armory Showcase
+  private evolutionTier: 0 | 1 | 2 | 3 = 0;
+  private isArmoryPreviewing = false;
+  private activeGearDropToast: GearConfig | null = null;
+  private gearDropToastTimer = 0;
+  private equippedBackUnit: GearId | undefined = undefined;
+  private funnelBitsTimer = 0.6;
+  private missilePodTimer = 2.0;
+  private titanDomeTimer = 0;
+  private titanDomeThornsAccum = 0;
+  private valkyrieOverdriveTimer = 0;
+  private pendingTitanAftershocks: PendingTitanAftershock[] = [];
+
+  // Dyson Power Grid, Megastructure, Relays, Drones & Weather (V4)
+  private powerProducedMw: number = POWER_CONSTANTS.beaconBasePowerMw;
+  private powerConsumedMw = 0;
+  private powerEfficiency = 1.0;
+  private powerOverdrive = true;
+  private weatherState: WeatherState = 'clear';
+  private solarRocketTimer = 7.0;
+  private solarRocketCursor = 0;
+  private titleRocketTimer = 6.0;
+  private capturingRelay: { id: string; name: string; progress: number } | null = null;
 
   // Building, Selection & Draft
   private buildModeTowerId: TowerId | null = null;
@@ -274,13 +361,29 @@ export class GameEngine implements IGameController {
   private bannerAccent = '#38bdf8';
   private bannerTimer = 0;
 
+  // Combat Combo, Adrenaline & Micro-Hitstop (V3)
+  private comboCount = 0;
+  private comboTimer = 0;
+  private hitStopTimer = 0;
+  private isDebugKill = false;
+
+  // Permanent Achievement Medals & Toast Queue (V3)
+  private achievementToastQueue: AchievementConfig[] = [];
+  private activeAchievementToast: AchievementConfig | null = null;
+  private achievementToastTimer = 0;
+  private earlyLaunchScrapEarnedThisRun = 0;
+  private lastOrbitalStrikeKills = 0;
+
   // World Entities
   private towers: TowerEntity[] = [];
   private enemies: EnemyEntity[] = [];
   private projectiles: ProjectileEntity[] = [];
   private resourceNodes: ResourceNodeEntity[] = [];
   private pickups: PickupEntity[] = [];
+  private worldRelays: WorldRelayEntity[] = [];
+  private drones: AutonomousDroneEntity[] = [];
   private pendingOrbitalStrikes: PendingOrbitalStrike[] = [];
+  private pendingRocketSalvos: PendingRocketSalvo[] = [];
   private napalmZones: NapalmZone[] = [];
   private floatingTexts: FloatingTextEvent[] = [];
 
@@ -298,7 +401,20 @@ export class GameEngine implements IGameController {
     audioEngine.setMuted(profile.audio.muted);
     audioEngine.setGameIntensity('title');
 
-    this.upgradeSystem = new UpgradeSystem(profile.metaLevels);
+    this.upgradeSystem = new UpgradeSystem(
+      profile.metaLevels,
+      profile.selectedMechId,
+      profile.equippedGear,
+      1
+    );
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    const initStats = this.upgradeSystem.getStats();
+    this.playerMaxHp = initStats.playerMaxHp;
+    this.playerHp = initStats.playerMaxHp;
+    this.playerMaxShield = initStats.playerMaxShield;
+    this.playerShield = initStats.playerMaxShield;
+    this.beaconMaxHp = initStats.beaconMaxHp;
+    this.beaconHp = initStats.beaconMaxHp;
     this.narrative = new NarrativeManager();
 
     // Initialize Renderer
@@ -326,7 +442,7 @@ export class GameEngine implements IGameController {
     // Camera
     const width = this.container.clientWidth || window.innerWidth || 1280;
     const height = this.container.clientHeight || window.innerHeight || 720;
-    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 320);
+    this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 950);
     this.camera.position.set(0, 20, 25);
     this.camera.lookAt(0, 3.5, 0);
 
@@ -386,6 +502,10 @@ export class GameEngine implements IGameController {
       color: new THREE.Color('#fde047').multiplyScalar(2.1),
       toneMapped: false,
     });
+    this.shotgunPelletMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fb923c').multiplyScalar(2.0),
+      toneMapped: false,
+    });
     this.turretBulletMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color('#38bdf8').multiplyScalar(1.9),
       toneMapped: false,
@@ -397,16 +517,42 @@ export class GameEngine implements IGameController {
     this.acidGlobMat = new THREE.MeshBasicMaterial({ color: '#a3e635' });
     this.voidOrbMat = new THREE.MeshBasicMaterial({ color: '#ec4899' });
 
-    // Environment, Ark Beacon, Survivor, VFX
+    // Environment, Dyson Megastructures, SkyDome, Power Grid, Rockets, Weather, Ark Beacon, Survivor, VFX
+    this.skyDome = createCosmicSkyDome();
+    this.scene.add(this.skyDome.mesh);
+
+    this.orbitalArkRing = createOrbitalArkRing();
+    this.scene.add(this.orbitalArkRing.group);
+
     this.environment = createWastelandEnvironment();
     this.scene.add(this.environment.group);
+
+    this.powerGridVisuals = new PowerGridVisuals();
+    this.scene.add(this.powerGridVisuals.group);
+
+    this.orbitalRocketSystem = new OrbitalRocketSystem();
+    this.scene.add(this.orbitalRocketSystem.group);
+
+    this.weatherSystem = new WastelandWeatherSystem();
+    this.scene.add(this.weatherSystem.group);
 
     this.beaconRig = createArkBeaconMesh();
     this.scene.add(this.beaconRig.group);
 
     this.survivorRig = createSurvivorMesh();
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.scene.add(this.survivorRig.group);
+
+    // Titan-X E-Skill 3D Hexagonal Fortress Dome (hidden until activated)
+    this.titanDomeMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(6.5, 18, 12),
+      createHoloShieldMaterial('#38bdf8', 0.34)
+    );
+    this.titanDomeMesh.visible = false;
+    this.titanDomeMesh.renderOrder = 4;
+    this.scene.add(this.titanDomeMesh);
 
     this.entitiesRoot = new THREE.Group();
     this.entitiesRoot.name = 'EntitiesRoot';
@@ -415,6 +561,10 @@ export class GameEngine implements IGameController {
     this.dioramaGroup = new THREE.Group();
     this.dioramaGroup.name = 'TitleDioramaGroup';
     this.scene.add(this.dioramaGroup);
+
+    this.waveWarningGroup = new THREE.Group();
+    this.waveWarningGroup.name = 'WaveWarningGroup';
+    this.scene.add(this.waveWarningGroup);
 
     this.vfx = new VFXSystem(this.scene);
 
@@ -495,7 +645,13 @@ export class GameEngine implements IGameController {
     const diffCfg = DIFFICULTIES[difficulty];
     const profile = metaStore.getProfile();
 
-    this.upgradeSystem.reset(profile.metaLevels);
+    this.upgradeSystem.reset(
+      profile.metaLevels,
+      profile.selectedMechId,
+      profile.equippedGear,
+      1
+    );
+    this.equippedBackUnit = profile.equippedGear.back_unit;
     this.narrative.reset();
 
     const stats = this.upgradeSystem.getStats();
@@ -505,6 +661,17 @@ export class GameEngine implements IGameController {
     this.phase = 'day';
     this.waveNumber = 1;
     this.isEndless = false;
+    this.evolutionTier = 0;
+    this.isArmoryPreviewing = false;
+    this.activeGearDropToast = null;
+    this.gearDropToastTimer = 0;
+    this.funnelBitsTimer = 0.6;
+    this.missilePodTimer = 2.0;
+    this.titanDomeTimer = 0;
+    this.titanDomeThornsAccum = 0;
+    this.titanDomeMesh.visible = false;
+    this.valkyrieOverdriveTimer = 0;
+    this.pendingTitanAftershocks = [];
     this.currentWaveConfig = getWaveConfig(1);
     this.prepTimeTotal = Math.max(12, this.currentWaveConfig.prepDuration + diffCfg.prepTimeOffsetSec);
     this.prepTimeRemaining = this.prepTimeTotal;
@@ -527,6 +694,14 @@ export class GameEngine implements IGameController {
     this.runStats = createEmptyRunStats();
     this.campaignResultRecorded = false;
     this.chronoAlreadyCommitted = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.hitStopTimer = 0;
+    this.earlyLaunchScrapEarnedThisRun = 0;
+    this.lastOrbitalStrikeKills = 0;
+    this.achievementToastQueue = [];
+    this.activeAchievementToast = null;
+    this.achievementToastTimer = 0;
 
     // Beacon
     this.beaconMaxHp = stats.beaconMaxHp;
@@ -559,6 +734,16 @@ export class GameEngine implements IGameController {
     this.overclockCooldownRemaining = 0;
     this.phoenixConsumedThisRun = false;
     this.phoenixAvailable = false;
+    this.weaponMode = 'carbine';
+    this.beamRampTimer = 0;
+    this.beamLastTargetUid = null;
+    this.weatherState = 'clear';
+    this.solarRocketTimer = 7.0;
+    this.solarRocketCursor = 0;
+    this.capturingRelay = null;
+    this.pendingRocketSalvos = [];
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.survivorRig.setShieldRatio(this.playerMaxShield > 0 ? 1 : 0);
     this.survivorRig.setHitFlash(0);
@@ -583,12 +768,36 @@ export class GameEngine implements IGameController {
     );
     this.camera.lookAt(this.cameraTarget);
 
-    // Populate Wasteland Biomes (Scrap, Crystal, Relics, 8 Field Logs)
+    // Populate Wasteland Biomes (Scrap, Crystal, Relics, 8 Field Logs, Day Guardians)
     this.populateWastelandNodes();
+    // Spawn 2 Capturable Ancient World Relays & 2 Permanent Ark Builder Drones
+    this.spawnWorldRelays();
+    this.spawnArkBuilderDrones();
+    this.recomputePowerGrid();
+    this.rebuildWaveWarningChevrons();
 
-    // Audio & Intro Narrative
+    // Audio & Intro Narrative (Mech-aware greeting)
     audioEngine.setGameIntensity('day');
-    this.narrative.trigger('intro');
+    const activeMechId = metaStore.getProfile().selectedMechId;
+    if (activeMechId === 'titan_x') {
+      this.narrative.triggerCustom(
+        'A.R.I.A.',
+        '曙光前哨战术人工智能',
+        '重装休眠舱解除锁定。欢迎出击，泰坦十号！方舟信标核心已点火——请依托你的磁暴重锤与铁壁穹顶构筑前哨防线，按 [I] 可随时调整机甲配装。',
+        7.5,
+        'normal'
+      );
+    } else if (activeMechId === 'valkyrie_9') {
+      this.narrative.triggerCustom(
+        'A.R.I.A.',
+        '曙光前哨战术人工智能',
+        '量子隐形舱解除锁定。欢迎归来，女武神九号！方舟信标核心已点火——请利用高机动掠翼清扫废土能源站，升级解锁光子刃风暴与量子幻影。',
+        7.5,
+        'normal'
+      );
+    } else {
+      this.narrative.trigger('intro');
+    }
     this.showBanner(
       `第 1 波 · ${this.currentWaveConfig.title}`,
       '白昼整备阶段 · 建造防线并探索废土',
@@ -636,13 +845,47 @@ export class GameEngine implements IGameController {
     this.pendingDraftQueue = [];
     this.bannerText = null;
     this.bannerSubtext = null;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.hitStopTimer = 0;
+    this.earlyLaunchScrapEarnedThisRun = 0;
+    this.lastOrbitalStrikeKills = 0;
+    this.achievementToastQueue = [];
+    this.activeAchievementToast = null;
+    this.achievementToastTimer = 0;
     this.narrative.reset();
 
+    const profile = metaStore.getProfile();
     this.screen = 'title';
     this.phase = 'day';
+    this.weaponMode = 'carbine';
+    this.beamRampTimer = 0;
+    this.beamLastTargetUid = null;
+    this.weatherState = 'clear';
+    this.capturingRelay = null;
+    this.pendingRocketSalvos = [];
+    this.evolutionTier = 0;
+    this.isArmoryPreviewing = false;
+    this.activeGearDropToast = null;
+    this.gearDropToastTimer = 0;
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.titanDomeTimer = 0;
+    this.titanDomeThornsAccum = 0;
+    this.titanDomeMesh.visible = false;
+    this.valkyrieOverdriveTimer = 0;
+    this.pendingTitanAftershocks = [];
+    this.upgradeSystem.reset(
+      profile.metaLevels,
+      profile.selectedMechId,
+      profile.equippedGear,
+      1
+    );
     this.playerX = 0;
     this.playerZ = 8.5;
     this.playerAimAngle = 0;
+    this.titleCamLookAt.set(0, 3.8, 0);
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
     this.survivorRig.setShieldRatio(1);
     this.buildTitleDiorama();
@@ -757,10 +1000,16 @@ export class GameEngine implements IGameController {
     tower.rig = newRig;
 
     this.updateSelectedRangeRing(tower);
+    this.syncDroneHubDrones(tower);
+    this.recomputePowerGrid();
+    this.dispatchBuilderDrone(tower.x, 1.5, tower.z);
     audioEngine.playUpgrade();
     this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.2, tower.z), 3.6, cfg.accentColor, 0.45);
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.4, tower.z), cfg.accentColor, 14, 7, 0.24);
     this.spawnFloatingText(tower.x, 2.5, tower.z, `LV.${tower.level} 升级!`, '#fde047', 1.15);
+    if (tower.level === 3) {
+      this.tryUnlockAchievement('ach_master_engineer');
+    }
     this.broadcastSnapshot();
     return true;
   }
@@ -779,9 +1028,65 @@ export class GameEngine implements IGameController {
     this.scrap -= repairCost;
     tower.hp = tower.maxHp;
     tower.rig.setHealthRatio(1);
+    this.dispatchBuilderDrone(tower.x, 1.3, tower.z);
     audioEngine.playBuild();
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
     this.spawnFloatingText(tower.x, 2.2, tower.z, '已修复', '#4ade80', 1.0);
+    this.broadcastSnapshot();
+    return true;
+  }
+
+  public repairAllTowers(): boolean {
+    if (this.screen !== 'playing') return false;
+    const damaged = this.towers
+      .filter((t) => t.hp < t.maxHp)
+      .sort((a, b) => a.hp / Math.max(1, a.maxHp) - b.hp / Math.max(1, b.maxHp));
+    if (damaged.length === 0) return false;
+
+    let totalCost = 0;
+    for (const t of damaged) {
+      totalCost += this.computeTowerRepairCost(t);
+    }
+
+    let repairedCount = 0;
+    if (this.scrap >= totalCost) {
+      this.scrap -= totalCost;
+      for (const tower of damaged) {
+        tower.hp = tower.maxHp;
+        tower.rig.setHealthRatio(1);
+        this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
+        repairedCount++;
+      }
+    } else {
+      for (const tower of damaged) {
+        const cost = this.computeTowerRepairCost(tower);
+        if (this.scrap >= cost) {
+          this.scrap -= cost;
+          tower.hp = tower.maxHp;
+          tower.rig.setHealthRatio(1);
+          this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.2, tower.z), '#4ade80', 10, 5, 0.2);
+          repairedCount++;
+        }
+      }
+    }
+
+    if (repairedCount === 0) {
+      audioEngine.playError();
+      return false;
+    }
+
+    audioEngine.playUpgrade();
+    if (damaged.length > 0) {
+      this.dispatchBuilderDrone(damaged[0].x, 1.3, damaged[0].z);
+    }
+    this.spawnFloatingText(
+      this.playerX,
+      2.5,
+      this.playerZ,
+      `+REPAIRED (${repairedCount}座)`,
+      '#4ade80',
+      1.15
+    );
     this.broadcastSnapshot();
     return true;
   }
@@ -800,8 +1105,10 @@ export class GameEngine implements IGameController {
     this.crystal += crystalRefund;
     this.entitiesRoot.remove(tower.rig.group);
     disposeObject3D(tower.rig.group);
+    this.removeTowerDrones(tower.uid);
     this.towers.splice(idx, 1);
     this.setSelectedTower(null);
+    this.recomputePowerGrid();
 
     audioEngine.playSell();
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.0, tower.z), '#fb923c', 12, 6, 0.22);
@@ -815,6 +1122,15 @@ export class GameEngine implements IGameController {
     );
     this.broadcastSnapshot();
     return true;
+  }
+
+  public setSelectedTowerPriority(priority: TowerTargetPriority): void {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return;
+    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid);
+    if (!tower || tower.targetPriority === priority) return;
+    tower.targetPriority = priority;
+    audioEngine.playUiClick();
+    this.broadcastSnapshot();
   }
 
   public repairBeacon(): boolean {
@@ -831,6 +1147,7 @@ export class GameEngine implements IGameController {
     const heal = GAME_CONSTANTS.beaconManualRepairHp;
     this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + heal);
     this.beaconRig.triggerPulse();
+    this.dispatchBuilderDrone(0, 3.5, 0);
     audioEngine.playUpgrade();
     this.vfx.spawnShockwave(new THREE.Vector3(0, 0.3, 0), 6.5, '#38bdf8', 0.55);
     this.spawnFloatingText(0, 5.2, 0, `+${heal} 信标耐久`, '#38bdf8', 1.2);
@@ -845,6 +1162,7 @@ export class GameEngine implements IGameController {
     if (bonus > 0) {
       this.scrap += bonus;
       this.runStats.scrapHarvested += bonus;
+      this.earlyLaunchScrapEarnedThisRun += bonus;
       this.spawnFloatingText(
         this.playerX,
         2.5,
@@ -854,6 +1172,9 @@ export class GameEngine implements IGameController {
         1.2
       );
       audioEngine.playPickup('scrap');
+      if (this.earlyLaunchScrapEarnedThisRun >= 120) {
+        this.tryUnlockAchievement('ach_vanguard_rush');
+      }
     }
     this.startNightWave();
   }
@@ -874,6 +1195,42 @@ export class GameEngine implements IGameController {
     this.broadcastSnapshot();
   }
 
+  public setWeaponMode(mode: WeaponModeId): void {
+    if (this.weaponMode === mode) return;
+    this.weaponMode = mode;
+    this.beamRampTimer = 0;
+    this.beamLastTargetUid = null;
+    audioEngine.playWeaponSwitch();
+    if (this.screen === 'playing') {
+      const wCfg = WEAPON_MODES[mode];
+      this.spawnFloatingText(
+        this.playerX,
+        2.5,
+        this.playerZ,
+        `武器切换 · ${wCfg.name}`,
+        wCfg.accentColor,
+        1.15
+      );
+    }
+    this.broadcastSnapshot();
+  }
+
+  public cycleWeaponMode(): void {
+    const idx = WEAPON_MODE_LIST.findIndex((w) => w.id === this.weaponMode);
+    const next = WEAPON_MODE_LIST[(idx + 1) % WEAPON_MODE_LIST.length];
+    if (next) {
+      this.setWeaponMode(next.id);
+    }
+  }
+
+  public triggerDashAction(): void {
+    this.triggerDash();
+  }
+
+  public adjustCameraZoom(delta: number): void {
+    this.zoomHeight = clamp(this.zoomHeight + delta, 15, 36);
+  }
+
   public triggerOrbitalStrikeMode(): void {
     if (this.screen !== 'playing') return;
     if (this.orbitalCooldownRemaining > 0) {
@@ -881,6 +1238,21 @@ export class GameEngine implements IGameController {
       return;
     }
 
+    const mechId = this.upgradeSystem.getMechId();
+    if (mechId === 'titan_x') {
+      this.selectBuildTower(null);
+      this.setSelectedTower(null);
+      this.executeTitanSeismicHammer();
+      return;
+    }
+    if (mechId === 'valkyrie_9') {
+      this.selectBuildTower(null);
+      this.setSelectedTower(null);
+      this.executeValkyriePhotonBarrage();
+      return;
+    }
+
+    // Echo-7: 天基轨道打击 (Orbital Strike targeting or double-press auto-lock)
     if (this.orbitalAiming) {
       // Pressing Q a second time immediately drops Orbital Strike on densest enemy cluster or cursor
       const target = this.findBestOrbitalTarget();
@@ -905,11 +1277,23 @@ export class GameEngine implements IGameController {
       return;
     }
 
+    const mechId = this.upgradeSystem.getMechId();
+    if (mechId === 'titan_x') {
+      this.executeTitanFortressDome();
+      return;
+    }
+    if (mechId === 'valkyrie_9') {
+      this.executeValkyrieQuantumOverdrive();
+      return;
+    }
+
+    // Echo-7: 脉冲超频 (Overclock Pulse + Lv.4 echo7_e_shield_burst)
     const stats = this.upgradeSystem.getStats();
     const pCfg = GAME_CONSTANTS.player;
     this.overclockCooldownRemaining = stats.overclockCooldown;
 
-    const radius = pCfg.overclockRadius;
+    const hasShieldBurst = (stats.flags['echo7_e_shield_burst'] ?? 0) > 0;
+    const radius = pCfg.overclockRadius + (hasShieldBurst ? 3.5 : 0);
     const power = stats.overclockPower;
     const duration = pCfg.overclockDurationSec;
     const healRatio = pCfg.overclockHealRatio * power;
@@ -917,10 +1301,32 @@ export class GameEngine implements IGameController {
     // Heal Echo-7
     const playerHeal = Math.round(this.playerMaxHp * healRatio);
     this.playerHp = Math.min(this.playerMaxHp, this.playerHp + playerHeal);
+    const shieldRestoreRatio = hasShieldBurst ? 0.5 : 0.4;
     this.playerShield = Math.min(
       this.playerMaxShield,
-      this.playerShield + Math.round(this.playerMaxShield * 0.4)
+      this.playerShield + Math.round(this.playerMaxShield * shieldRestoreRatio)
     );
+
+    // Lv.4 Echo-7 Evolution: Shield Burst knocks back & damages enemies within 9m
+    if (hasShieldBurst) {
+      const burstRadius = 9.0;
+      const burstDmg = Math.round(stats.playerDamage * 3.2);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        const d = dist2D(this.playerX, this.playerZ, enemy.x, enemy.z);
+        if (d <= burstRadius) {
+          const push = ENEMIES[enemy.enemyId].isBoss ? 0.9 : 4.2;
+          const inv = 1 / Math.max(0.01, d);
+          const dirX = d > 0.01 ? (enemy.x - this.playerX) * inv : 1;
+          const dirZ = d > 0.01 ? (enemy.z - this.playerZ) * inv : 0;
+          enemy.x = clamp(enemy.x + dirX * push, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+          enemy.z = clamp(enemy.z + dirZ * push, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+          this.damageEnemy(enemy, burstDmg, 'player', false, undefined, '#22d3ee');
+        }
+      }
+      this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.35, this.playerZ), burstRadius, '#22d3ee', 0.55);
+      this.addCameraShake(0.45);
+    }
 
     // Heal & Overclock nearby towers
     let buffedCount = 0;
@@ -953,7 +1359,11 @@ export class GameEngine implements IGameController {
       this.playerX,
       2.6,
       this.playerZ,
-      buffedCount > 0 ? `脉冲超频! (${buffedCount}座炮塔)` : '脉冲超频!',
+      hasShieldBurst
+        ? `脉冲超频·护盾震荡! (${buffedCount}座炮塔)`
+        : buffedCount > 0
+          ? `脉冲超频! (${buffedCount}座炮塔)`
+          : '脉冲超频!',
       '#fde047',
       1.2
     );
@@ -1030,6 +1440,12 @@ export class GameEngine implements IGameController {
         this.spawnFloatingText(this.playerX, 3.1, this.playerZ, `SYNERGY! ${synCfg.name}`, synCfg.accentColor, 1.35);
         this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.playerX, 0, this.playerZ));
         audioEngine.playUpgrade();
+      }
+      if (syn.activeTier >= 2) {
+        this.tryUnlockAchievement('ach_synergy_awakened');
+      }
+      if (syn.activeTier >= 4) {
+        this.tryUnlockAchievement('ach_legendary_evolution');
       }
     }
 
@@ -1111,6 +1527,180 @@ export class GameEngine implements IGameController {
     this.broadcastSnapshot();
   }
 
+  // ==========================================================================
+  // V5 Mechs & Equipment Armory Methods
+  // ==========================================================================
+
+  public selectMech(id: MechId): void {
+    metaStore.selectMech(id);
+    const profile = metaStore.getProfile();
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    }
+    audioEngine.playWeaponSwitch();
+    this.broadcastSnapshot();
+  }
+
+  public equipGear(id: GearId): void {
+    const ok = metaStore.equipGear(id);
+    if (!ok) {
+      audioEngine.playError();
+      return;
+    }
+    const profile = metaStore.getProfile();
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    } else {
+      this.powerProducedMw =
+        POWER_CONSTANTS.beaconBasePowerMw +
+        45 +
+        (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+    }
+    audioEngine.playUpgrade();
+    this.broadcastSnapshot();
+  }
+
+  public unequipGearSlot(slot: GearSlot): void {
+    metaStore.unequipGearSlot(slot);
+    const profile = metaStore.getProfile();
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.equippedBackUnit = profile.equippedGear.back_unit;
+    this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear);
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    if (this.screen !== 'title') {
+      this.recomputePowerGrid();
+    } else {
+      this.powerProducedMw =
+        POWER_CONSTANTS.beaconBasePowerMw +
+        45 +
+        (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+    }
+    audioEngine.playUpgrade();
+    this.broadcastSnapshot();
+  }
+
+  public setArmoryPreview(active: boolean): void {
+    if (this.isArmoryPreviewing === active) return;
+    this.isArmoryPreviewing = active;
+    this.broadcastSnapshot();
+  }
+
+  public equipToastGear(): void {
+    if (!this.activeGearDropToast) return;
+    const gear = this.activeGearDropToast;
+    this.activeGearDropToast = null;
+    this.gearDropToastTimer = 0;
+
+    this.equipGear(gear.id);
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.35, this.playerZ), '#facc15', 22, 9, 0.28);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), 5.2, '#fde047', 0.55);
+    this.spawnFloatingText(this.playerX, 2.9, this.playerZ, `已装配 · ${gear.name}`, '#fde047', 1.25);
+    this.broadcastSnapshot();
+  }
+
+  private applyStatDeltasFromUpgradeSystem(prevStats: ComputedStats): void {
+    const nextStats = this.upgradeSystem.getStats();
+
+    if (nextStats.playerMaxHp !== this.playerMaxHp) {
+      const ratio = this.playerMaxHp > 0 ? this.playerHp / this.playerMaxHp : 1;
+      const delta = nextStats.playerMaxHp - this.playerMaxHp;
+      this.playerMaxHp = nextStats.playerMaxHp;
+      if (delta > 0) {
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + delta);
+      } else {
+        this.playerHp = Math.min(this.playerMaxHp, Math.max(1, Math.round(this.playerMaxHp * ratio)));
+      }
+    }
+
+    if (nextStats.playerMaxShield !== this.playerMaxShield) {
+      const ratio = this.playerMaxShield > 0 ? this.playerShield / this.playerMaxShield : 1;
+      const delta = nextStats.playerMaxShield - this.playerMaxShield;
+      this.playerMaxShield = nextStats.playerMaxShield;
+      if (delta > 0) {
+        this.playerShield = Math.min(this.playerMaxShield, this.playerShield + delta);
+      } else {
+        this.playerShield = Math.min(this.playerMaxShield, Math.round(this.playerMaxShield * ratio));
+      }
+    }
+
+    if (nextStats.beaconMaxHp !== this.beaconMaxHp) {
+      const delta = nextStats.beaconMaxHp - this.beaconMaxHp;
+      this.beaconMaxHp = nextStats.beaconMaxHp;
+      if (delta > 0) {
+        this.beaconHp = Math.min(this.beaconMaxHp, this.beaconHp + delta);
+      } else {
+        this.beaconHp = Math.min(this.beaconMaxHp, Math.max(1, this.beaconHp));
+      }
+    }
+
+    if (nextStats.towerMaxHpMult !== prevStats.towerMaxHpMult) {
+      const ratio = nextStats.towerMaxHpMult / Math.max(0.1, prevStats.towerMaxHpMult);
+      for (const tower of this.towers) {
+        const nextMax = Math.round(
+          TOWERS[tower.towerId].levels[tower.level - 1].maxHp * nextStats.towerMaxHpMult
+        );
+        const delta = nextMax - tower.maxHp;
+        tower.maxHp = nextMax;
+        if (delta > 0) {
+          tower.hp = Math.min(tower.maxHp, Math.round(tower.hp * ratio + delta * 0.25));
+        } else {
+          tower.hp = Math.min(tower.maxHp, Math.max(1, Math.round(tower.hp * ratio)));
+        }
+        tower.rig.setHealthRatio(tower.hp / Math.max(1, tower.maxHp));
+      }
+    }
+  }
+
+  private syncPlayerLevelAndEvolution(announce: boolean): void {
+    const prevStats = this.upgradeSystem.getStats();
+    this.upgradeSystem.setPlayerLevel(this.level);
+    this.applyStatDeltasFromUpgradeSystem(prevStats);
+
+    const newTier = getEvolutionTierForLevel(this.level);
+    const prevTier = this.evolutionTier;
+    this.evolutionTier = newTier;
+    this.survivorRig.setEvolutionTier(newTier);
+
+    if (announce && newTier > prevTier) {
+      const mechId = this.upgradeSystem.getMechId();
+      const mechCfg = MECHS[mechId];
+      const evo = mechCfg.evolutions[newTier];
+      const pos = new THREE.Vector3(this.playerX, 0, this.playerZ);
+      this.vfx.spawnLevelUpPillar(pos);
+      this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), 9.5, '#fde047', 0.72);
+      this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.3, this.playerZ), 6.2, mechCfg.accentColor, 0.55);
+      audioEngine.playRelayCaptured();
+      this.showBanner(
+        `机甲形态进化 · ${evo.title}`,
+        evo.skillEvolutionNote,
+        '#fde047',
+        4.6
+      );
+      this.spawnFloatingText(
+        this.playerX,
+        3.4,
+        this.playerZ,
+        `形态进化! ${evo.title}`,
+        '#fde047',
+        1.45
+      );
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -1132,9 +1722,15 @@ export class GameEngine implements IGameController {
 
     this.vfx.dispose();
     this.environment.dispose();
+    this.skyDome.dispose();
+    this.orbitalArkRing.dispose();
+    this.powerGridVisuals.dispose();
+    this.orbitalRocketSystem.dispose();
+    this.weatherSystem.dispose();
     disposeObject3D(this.beaconRig.group);
     disposeObject3D(this.survivorRig.group);
     disposeObject3D(this.orbitalAimReticle);
+    disposeObject3D(this.titanDomeMesh);
     disposeObject3D(this.dustPoints);
 
     this.playerBulletGeo.dispose();
@@ -1143,6 +1739,7 @@ export class GameEngine implements IGameController {
     this.napalmGeo.dispose();
     this.playerBulletMat.dispose();
     this.playerCritBulletMat.dispose();
+    this.shotgunPelletMat.dispose();
     this.turretBulletMat.dispose();
     this.mortarShellMat.dispose();
     this.acidGlobMat.dispose();
@@ -1182,9 +1779,11 @@ export class GameEngine implements IGameController {
   private updateFrame(dt: number): void {
     if (this.screen === 'title') {
       this.simTime += dt;
+      this.weatherState = 'clear';
       this.updateTitleDiorama(dt);
       this.updateAtmosphere(dt, 0.15, false);
       this.updateAmbientDust(dt);
+      this.updateDysonSystems(dt, 45 + Math.sin(this.simTime * 0.25) * 4, false, 0, 0);
       this.vfx.update(dt);
       return;
     }
@@ -1199,9 +1798,19 @@ export class GameEngine implements IGameController {
     if (this.screen === 'victory' || this.screen === 'defeat') {
       this.simTime += dt;
       this.narrative.update(dt);
+      this.updateAchievementToasts(dt);
+      this.updateGearDropToast(dt);
       this.vfx.update(dt);
+      this.weatherState = this.screen === 'victory' ? 'clear' : 'crimson_eclipse';
       this.updateAtmosphere(dt, this.screen === 'victory' ? 0.0 : 0.9, false);
       this.updateAmbientDust(dt);
+      this.updateDysonSystems(
+        dt,
+        this.screen === 'victory' ? 100 : this.computeArkMegastructurePct(),
+        this.screen === 'defeat',
+        0,
+        0
+      );
       this.beaconRig.update(
         this.simTime,
         dt,
@@ -1237,11 +1846,30 @@ export class GameEngine implements IGameController {
     }
 
     this.narrative.update(dt);
+    this.updateAchievementToasts(dt);
+    this.updateGearDropToast(dt);
+
+    // Combo decay timer
+    if (this.comboTimer > 0) {
+      this.comboTimer = Math.max(0, this.comboTimer - dt);
+      if (this.comboTimer <= 0) {
+        this.comboCount = 0;
+      }
+    }
 
     const isBossAlive = this.enemies.some((e) => ENEMIES[e.enemyId].isBoss);
     const targetNight = this.phase === 'night' ? (isBossAlive ? 1.0 : 0.92) : 0.0;
+    this.weatherState = this.computeWeatherState(isBossAlive);
     this.updateAtmosphere(dt, targetNight, isBossAlive);
     this.updateAmbientDust(dt);
+    this.updateDysonSystems(
+      dt,
+      this.computeArkMegastructurePct(),
+      isBossAlive || (this.phase === 'night' && this.currentWaveConfig.isBossWave),
+      this.playerX,
+      this.playerZ
+    );
+    this.updateWaveWarningChevrons();
     this.environment.update(this.simTime, dt, this.nightFactor);
     this.beaconRig.update(
       this.simTime,
@@ -1250,13 +1878,32 @@ export class GameEngine implements IGameController {
       this.nightFactor
     );
 
+    // Micro-Hitstop: brief crisp impact freeze of sim movement while VFX & camera shake keep ticking
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.updateCamera(dt);
+      this.vfx.update(dt);
+      this.updateFloatingTexts(dt);
+      this.broadcastAccum += dt;
+      if (this.broadcastAccum >= SNAPSHOT_BROADCAST_INTERVAL) {
+        this.broadcastAccum = 0;
+        this.broadcastSnapshot();
+      }
+      return;
+    }
+
     this.updateWaveDirector(dt);
     this.updatePlayer(dt);
+    this.updateMechSkillsAndBackUnitPerks(dt);
     this.updateArkAegisSynergy(dt);
     this.updateTowers(dt);
+    this.updateWorldRelays(dt);
+    this.updateDrones(dt);
+    this.updateOrbitalSupplyRockets(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updatePendingOrbitalStrikes(dt);
+    this.updatePendingTitanAftershocks(dt);
     this.updateNapalmZones(dt);
     this.updateResourceNodes(dt);
     this.updatePickups(dt);
@@ -1298,6 +1945,29 @@ export class GameEngine implements IGameController {
       rig.group.userData['dioramaRig'] = rig;
       this.dioramaGroup.add(rig.group);
     }
+
+    // Glowing radial power conduits on the Title Screen diorama
+    const demoLinks: PowerLinkEndpoint[] = [];
+    for (const spec of demoSpecs) {
+      if (spec.id === 'alloy_wall') continue;
+      demoLinks.push({
+        fromX: 0,
+        fromY: 4.2,
+        fromZ: 0,
+        toX: spec.x,
+        toY: 2.2,
+        toZ: spec.z,
+      });
+    }
+    this.powerProducedMw =
+      POWER_CONSTANTS.beaconBasePowerMw +
+      45 +
+      (this.equippedBackUnit === 'gear_b_dyson_halo' ? 15 : 0);
+    this.powerConsumedMw = 55;
+    this.powerEfficiency = 1.0;
+    this.powerOverdrive = true;
+    this.titleRocketTimer = 4.5;
+    this.powerGridVisuals.rebuildLinks(demoLinks);
   }
 
   private clearTitleDiorama(): void {
@@ -1309,21 +1979,48 @@ export class GameEngine implements IGameController {
   }
 
   private updateTitleDiorama(dt: number): void {
-    this.dioramaAngle += dt * 0.14;
-    const radius = 27.5;
-    const camX = Math.cos(this.dioramaAngle) * radius;
-    const camZ = Math.sin(this.dioramaAngle) * radius;
-    this.camera.position.set(camX, 18.5 + Math.sin(this.simTime * 0.45) * 1.1, camZ);
-    this.camera.lookAt(0, 3.8, 0);
+    const smooth = 1 - Math.exp(-5.5 * dt);
+
+    if (this.isArmoryPreviewing) {
+      // Dramatic Hero Close-Up framing the Mech on the LEFT side (angled clear of Beacon core glare)
+      TEMP_VEC3.set(3.2, 3.8, 14.8);
+      TEMP_VEC3_B.set(2.3, 1.5, 8.5);
+      this.camera.position.lerp(TEMP_VEC3, smooth);
+      this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
+      this.camera.lookAt(this.titleCamLookAt);
+      this.armoryShowcaseYaw += dt * 0.52;
+    } else {
+      this.dioramaAngle += dt * 0.14;
+      const radius = 27.5;
+      const camX = Math.cos(this.dioramaAngle) * radius;
+      const camZ = Math.sin(this.dioramaAngle) * radius;
+      TEMP_VEC3.set(camX, 18.5 + Math.sin(this.simTime * 0.45) * 1.1, camZ);
+      TEMP_VEC3_B.set(0, 3.8, 0);
+      this.camera.position.lerp(TEMP_VEC3, smooth);
+      this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
+      this.camera.lookAt(this.titleCamLookAt);
+      this.armoryShowcaseYaw = lerpAngle(
+        this.armoryShowcaseYaw,
+        Math.sin(this.simTime * 0.5) * 0.35,
+        smooth
+      );
+    }
 
     this.environment.update(this.simTime, dt, 0.15);
     this.beaconRig.update(this.simTime, dt, 1.0, 0.15);
     this.survivorRig.group.position.set(0, 0, 8.5);
-    this.survivorRig.update(this.simTime, dt, 0, Math.sin(this.simTime * 0.5) * 0.35, false, 0);
+    this.survivorRig.update(this.simTime, dt, 0, this.armoryShowcaseYaw, false, 0);
 
     for (const child of this.dioramaGroup.children) {
       const rig = child.userData['dioramaRig'] as { update?: (t: number, d: number, yaw: number, rec: number, oc: boolean) => void } | undefined;
       rig?.update?.(this.simTime, dt, Math.sin(this.simTime * 0.6) * 0.5, 0, false);
+    }
+
+    // Periodic orbital supply rocket launch on Title Diorama
+    this.titleRocketTimer -= dt;
+    if (this.titleRocketTimer <= 0) {
+      this.titleRocketTimer = 10.5;
+      this.orbitalRocketSystem.launchFrom(-12, 3.2, 0, '#facc15');
     }
   }
 
@@ -1369,7 +2066,8 @@ export class GameEngine implements IGameController {
     this.beaconLight.intensity = 5.5 + nf * 4.5 + Math.sin(this.simTime * 3.0) * 0.6;
 
     this.playerLight.position.set(this.playerX, 2.8, this.playerZ);
-    this.playerLight.intensity = 2.2 + nf * 4.2;
+    this.playerLight.intensity =
+      this.screen === 'title' && this.isArmoryPreviewing ? 5.2 : 2.2 + nf * 4.2;
   }
 
   private updateAmbientDust(_dt: number): void {
@@ -1503,8 +2201,9 @@ export class GameEngine implements IGameController {
       remainingToSpawn += grp.remaining;
     }
 
-    // Check Wave Clear
-    if (remainingToSpawn === 0 && this.enemies.length === 0) {
+    // Check Wave Clear (ignore Living Wasteland Day Guardians)
+    const hasWaveEnemiesAlive = this.enemies.some((e) => !e.isGuardian);
+    if (remainingToSpawn === 0 && !hasWaveEnemiesAlive) {
       this.handleWaveCleared();
     }
   }
@@ -1515,6 +2214,9 @@ export class GameEngine implements IGameController {
     const stats = this.upgradeSystem.getStats();
 
     this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, this.waveNumber);
+    if (this.waveNumber >= 1) {
+      this.tryUnlockAchievement('ach_first_wave');
+    }
 
     // Base wave clear rewards
     const waveScrap = Math.round(cfg.rewardScrap * stats.scrapGainMult * diffCfg.resourceDropMult);
@@ -1532,8 +2234,18 @@ export class GameEngine implements IGameController {
       }
     }
 
-    const totalScrap = waveScrap + solarScrap;
-    const totalCrystal = waveCrystal + solarCrystal;
+    // Captured World Relay wave clear income
+    let relayScrap = 0;
+    let relayCrystal = 0;
+    for (const relay of this.worldRelays) {
+      if (relay.captured) {
+        relayScrap += relay.config.waveScrapBonus;
+        relayCrystal += relay.config.waveCrystalBonus;
+      }
+    }
+
+    const totalScrap = waveScrap + solarScrap + relayScrap;
+    const totalCrystal = waveCrystal + solarCrystal + relayCrystal;
     this.scrap += totalScrap;
     this.crystal += totalCrystal;
     this.runStats.scrapHarvested += totalScrap;
@@ -1558,6 +2270,13 @@ export class GameEngine implements IGameController {
     }
 
     audioEngine.playWaveClear();
+    // Celebratory 3-rocket Orbital Supply Salvo from the Ark Beacon on every Wave Clear!
+    this.orbitalRocketSystem.launchFrom(0, 5.4, 0, '#38bdf8');
+    audioEngine.playRocketLaunch();
+    this.pendingRocketSalvos.push(
+      { timer: 0.28, x: -1.6, y: 5.0, z: 1.2, color: '#facc15' },
+      { timer: 0.56, x: 1.6, y: 5.0, z: -1.2, color: '#22d3ee' }
+    );
     this.narrative.trigger('wave_clear', this.waveNumber);
     this.spawnFloatingText(
       this.playerX,
@@ -1567,6 +2286,20 @@ export class GameEngine implements IGameController {
       '#4ade80',
       1.3
     );
+
+    // V5 Wave & Boss Equipment Drops (Wave 2, 4, 5, 7, 9, 10 & every even Endless wave)
+    const clearedWave = this.waveNumber;
+    const isGearDropWave =
+      clearedWave === 2 ||
+      clearedWave === 4 ||
+      clearedWave === 5 ||
+      clearedWave === 7 ||
+      clearedWave === 9 ||
+      clearedWave === 10 ||
+      (clearedWave > 10 && clearedWave % 2 === 0);
+    if (isGearDropWave) {
+      this.rollAndGrantWaveGearDrop(clearedWave);
+    }
 
     // Victory check at Wave 10 (Campaign Mode)
     if (!this.isEndless && this.waveNumber === TOTAL_CAMPAIGN_WAVES) {
@@ -1579,6 +2312,9 @@ export class GameEngine implements IGameController {
 
   private advanceToNextDayWave(): void {
     this.waveNumber += 1;
+    if (this.waveNumber >= 12) {
+      this.tryUnlockAchievement('ach_endless_sentinel');
+    }
     this.currentWaveConfig = getWaveConfig(this.waveNumber);
     const diffCfg = DIFFICULTIES[this.difficulty];
 
@@ -1588,8 +2324,10 @@ export class GameEngine implements IGameController {
     this.activeSpawnGroups = [];
     this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
 
-    // Replenish outer resource nodes & spawn a fresh Relic Drop Pod each new Day
+    // Replenish outer resource nodes, Day Guardians & update perimeter wave warning chevrons
     this.replenishWastelandNodes();
+    this.spawnWastelandGuardians();
+    this.rebuildWaveWarningChevrons();
 
     audioEngine.setGameIntensity('day');
     this.showBanner(
@@ -1613,6 +2351,7 @@ export class GameEngine implements IGameController {
     this.runStats.chronoShardsEarned += victoryBonusChrono;
     this.runStats.score += 5000 + Math.round(this.beaconHp * 3);
 
+    this.tryUnlockAchievement('ach_dawn_of_terra');
     this.commitRunResultToMeta(true);
     audioEngine.playVictory();
     audioEngine.setGameIntensity('day');
@@ -1687,7 +2426,8 @@ export class GameEngine implements IGameController {
       this.playerHp = 0;
       this.vfx.spawnExplosion(new THREE.Vector3(this.playerX, 1.0, this.playerZ), 6, '#38bdf8');
       this.addCameraShake(1.1);
-      this.triggerDefeat('回声七号生命体征归零');
+      const mechLabel = MECHS[this.upgradeSystem.getMechId()].name.split(' · ')[0];
+      this.triggerDefeat(`${mechLabel}生命体征归零`);
     }
   }
 
@@ -1772,6 +2512,8 @@ export class GameEngine implements IGameController {
       inZ /= inLen;
     }
 
+    const effectiveMoveSpeed =
+      stats.playerMoveSpeed * (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0);
     const isDashing = this.dashTimer > 0;
     if (isDashing) {
       this.dashTimer -= dt;
@@ -1796,8 +2538,8 @@ export class GameEngine implements IGameController {
         }
       }
     } else {
-      const targetVx = inX * stats.playerMoveSpeed;
-      const targetVz = inZ * stats.playerMoveSpeed;
+      const targetVx = inX * effectiveMoveSpeed;
+      const targetVz = inZ * effectiveMoveSpeed;
       const accel = inLen > 0.01 ? 14 : 11;
       const blend = 1 - Math.exp(-accel * dt);
       this.playerVx = lerp(this.playerVx, targetVx, blend);
@@ -1875,6 +2617,27 @@ export class GameEngine implements IGameController {
     audioEngine.playDash();
     this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 0.8, this.playerZ), '#38bdf8', 10, 7, 0.22);
 
+    // Valkyrie-9 Lv.4 Evolution: Explosive violet decoy shockwave (6.5m) at dash origin during Overdrive
+    if (
+      this.valkyrieOverdriveTimer > 0 &&
+      (stats.flags['valkyrie_e_decoy_blast'] ?? 0) > 0
+    ) {
+      const decoyRadius = 6.5;
+      const decoyDmg = Math.round(stats.playerDamage * 3.8);
+      this.vfx.spawnDashGhost(new THREE.Vector3(this.playerX, 0, this.playerZ), this.playerAimAngle);
+      this.vfx.spawnExplosion(new THREE.Vector3(this.playerX, 0.55, this.playerZ), decoyRadius, '#a855f7');
+      this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), decoyRadius, '#22d3ee', 0.5);
+      audioEngine.playExplosion(false);
+      this.addCameraShake(0.38);
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const enemy = this.enemies[i];
+        if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= decoyRadius + ENEMIES[enemy.enemyId].collisionRadius) {
+          this.damageEnemy(enemy, decoyDmg, 'player', true, undefined, '#c084fc');
+        }
+      }
+      this.spawnFloatingText(this.playerX, 2.3, this.playerZ, '量子幻影爆破!', '#c084fc', 1.1);
+    }
+
     // Cryo Vent Dash upgrade: frost nova at dash start
     const cryoDashStacks = stats.flags['dash_frost_nova'] ?? 0;
     if (cryoDashStacks > 0) {
@@ -1896,12 +2659,13 @@ export class GameEngine implements IGameController {
   }
 
   private updatePlayerCombat(dt: number, inX: number, inZ: number): void {
-    const pCfg = GAME_CONSTANTS.player;
+    const wCfg = WEAPON_MODES[this.weaponMode];
     const inSpecialMode = this.buildModeTowerId !== null || this.orbitalAiming;
 
     let desiredAimX = this.mouseWorld.x;
     let desiredAimZ = this.mouseWorld.z;
     let shouldFire = false;
+    let targetEnemy: EnemyEntity | null = null;
     let targetResourceNode: ResourceNodeEntity | null = null;
 
     if (!inSpecialMode && this.playerStunTimer <= 0) {
@@ -1911,15 +2675,17 @@ export class GameEngine implements IGameController {
         desiredAimZ = this.mouseWorld.z;
         shouldFire = true;
       } else if (this.autoAimEnabled) {
-        // 1. Prioritize nearest enemy in weapon range
-        const nearestEnemy = this.findNearestEnemy(this.playerX, this.playerZ, pCfg.weaponRange);
+        // 1. Prioritize nearest enemy in active weapon range
+        const nearestEnemy = this.findNearestEnemy(this.playerX, this.playerZ, wCfg.range);
         if (nearestEnemy) {
           desiredAimX = nearestEnemy.x;
           desiredAimZ = nearestEnemy.z;
+          targetEnemy = nearestEnemy;
           shouldFire = true;
         } else {
-          // 2. Auto-harvest nearby Scrap/Crystal/Relic nodes within 11m for super smooth scavenging
-          const nearestNode = this.findNearestHarvestableNode(this.playerX, this.playerZ, 11.0);
+          // 2. Auto-harvest nearby Scrap/Crystal/Relic nodes (Beam reaches further for ultra-smooth mining)
+          const harvestRange = this.weaponMode === 'beam' ? 15.0 : 11.0;
+          const nearestNode = this.findNearestHarvestableNode(this.playerX, this.playerZ, harvestRange);
           if (nearestNode) {
             desiredAimX = nearestNode.x;
             desiredAimZ = nearestNode.z;
@@ -1927,6 +2693,14 @@ export class GameEngine implements IGameController {
             shouldFire = true;
           }
         }
+      }
+    }
+
+    // Decay beam ramp smoothly whenever not actively firing continuous beam
+    if (this.weaponMode !== 'beam' || !shouldFire) {
+      this.beamRampTimer = Math.max(0, this.beamRampTimer - dt * 1.8);
+      if (this.beamRampTimer <= 0.01) {
+        this.beamLastTargetUid = null;
       }
     }
 
@@ -1939,18 +2713,172 @@ export class GameEngine implements IGameController {
       this.playerAimAngle = lerpAngle(this.playerAimAngle, moveYaw, 1 - Math.exp(-12 * dt));
     }
 
-    if (shouldFire && this.playerFireCooldown <= 0) {
+    if (shouldFire && this.weaponMode === 'beam') {
+      const aimAngle = Math.atan2(desiredAimX - this.playerX, desiredAimZ - this.playerZ);
+      this.updateBeamWeapon(dt, aimAngle, targetEnemy, targetResourceNode);
+    } else if (shouldFire && this.playerFireCooldown <= 0) {
       const aimAngle = Math.atan2(desiredAimX - this.playerX, desiredAimZ - this.playerZ);
       this.firePlayerWeapon(aimAngle, targetResourceNode);
+    }
+  }
+
+  private updateBeamWeapon(
+    dt: number,
+    aimAngle: number,
+    autoEnemy: EnemyEntity | null,
+    autoNode: ResourceNodeEntity | null
+  ): void {
+    const wCfg = WEAPON_MODES.beam;
+    const stats = this.upgradeSystem.getStats();
+    const adrenalineMult = this.getComboFireRateMultiplier();
+
+    // Resolve locked target along aim ray if firing manually
+    let hitEnemy: EnemyEntity | null = autoEnemy;
+    let hitNode: ResourceNodeEntity | null = autoNode;
+    const rayEndX = this.playerX + Math.sin(aimAngle) * wCfg.range;
+    const rayEndZ = this.playerZ + Math.cos(aimAngle) * wCfg.range;
+
+    if (!hitEnemy && !hitNode) {
+      let bestDistSq = Infinity;
+      for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
+        const dSq = distSq2D(this.playerX, this.playerZ, e.x, e.z);
+        if (dSq > wCfg.range * wCfg.range) continue;
+        if (
+          this.pointNearSegment2D(
+            e.x,
+            e.z,
+            this.playerX,
+            this.playerZ,
+            rayEndX,
+            rayEndZ,
+            ENEMIES[e.enemyId].collisionRadius + 1.15
+          ) &&
+          dSq < bestDistSq
+        ) {
+          bestDistSq = dSq;
+          hitEnemy = e;
+        }
+      }
+
+      if (!hitEnemy) {
+        let bestNodeDistSq = Infinity;
+        for (const n of this.resourceNodes) {
+          if (n.kind === 'field_log') continue;
+          const dSq = distSq2D(this.playerX, this.playerZ, n.x, n.z);
+          if (dSq > wCfg.range * wCfg.range) continue;
+          if (
+            this.pointNearSegment2D(n.x, n.z, this.playerX, this.playerZ, rayEndX, rayEndZ, 1.85) &&
+            dSq < bestNodeDistSq
+          ) {
+            bestNodeDistSq = dSq;
+            hitNode = n;
+          }
+        }
+      }
+    }
+
+    // Ramp sustained beam damage from 1.0x up to 1.85x over 2.5s on target
+    const lockUid = hitEnemy ? hitEnemy.uid : hitNode ? -hitNode.uid : null;
+    if (lockUid !== null) {
+      if (this.beamLastTargetUid !== null && this.beamLastTargetUid !== lockUid) {
+        this.beamRampTimer *= 0.45;
+      }
+      this.beamLastTargetUid = lockUid;
+      this.beamRampTimer = Math.min(2.5, this.beamRampTimer + dt);
+    } else {
+      this.beamRampTimer = Math.max(0, this.beamRampTimer - dt * 1.2);
+      this.beamLastTargetUid = null;
+    }
+
+    if (this.playerFireCooldown > 0) return;
+
+    const tickInterval = 0.1;
+    this.playerFireCooldown = tickInterval;
+    this.playerRecoil = 0.25;
+    this.playerShotCounter += 1;
+
+    this.survivorRig.group.updateMatrixWorld(true);
+    this.survivorRig.muzzleAnchor.getWorldPosition(TEMP_VEC3);
+    const muzzleX = TEMP_VEC3.x;
+    const muzzleY = Math.max(1.05, TEMP_VEC3.y);
+    const muzzleZ = TEMP_VEC3.z;
+
+    const rampMult = 1.0 + (this.beamRampTimer / 2.5) * 0.85;
+    const endX = hitEnemy ? hitEnemy.x : hitNode ? hitNode.x : rayEndX;
+    const endY = hitEnemy ? hitEnemy.y + 0.85 : hitNode ? 0.9 : muzzleY;
+    const endZ = hitEnemy ? hitEnemy.z : hitNode ? hitNode.z : rayEndZ;
+
+    const beamWidth = 0.14 + (rampMult - 1.0) * 0.1;
+    this.vfx.spawnTracer(
+      new THREE.Vector3(muzzleX, muzzleY, muzzleZ),
+      new THREE.Vector3(endX, endY, endZ),
+      wCfg.accentColor,
+      beamWidth
+    );
+    audioEngine.playBeamTick();
+
+    const shieldBonus =
+      (stats.flags['synergy_ark_aegis_evo'] ?? 0) > 0 && this.playerShield > 1 ? 1.25 : 1.0;
+    const overdriveFireMult = this.valkyrieOverdriveTimer > 0 ? 1.55 : 1.0;
+    const fireRateScale =
+      (stats.playerFireRate / GAME_CONSTANTS.player.weaponFireRate) *
+      adrenalineMult *
+      overdriveFireMult;
+    const multishotScale = 1 + (Math.max(1, stats.playerMultishot) - 1) * 0.35;
+    const isCrit = Math.random() < stats.playerCritChance;
+    const tickDamage =
+      stats.playerDamage *
+      wCfg.damageMult *
+      fireRateScale *
+      multishotScale *
+      shieldBonus *
+      rampMult *
+      (isCrit ? stats.playerCritMult : 1.0);
+
+    if (hitEnemy) {
+      if ((stats.flags['player_bullets_chill'] ?? 0) > 0) {
+        hitEnemy.chillTimer = Math.max(hitEnemy.chillTimer, 2.0);
+        hitEnemy.chillStrength = Math.max(hitEnemy.chillStrength, 0.2);
+      }
+      if ((stats.flags['player_bullets_burn'] ?? 0) > 0) {
+        this.applyBurnToEnemy(hitEnemy, Math.max(20, stats.burnDpsBonus), 3.0);
+      }
+      this.damageEnemy(
+        hitEnemy,
+        tickDamage,
+        'player',
+        isCrit,
+        undefined,
+        '#22d3ee',
+        false,
+        wCfg.armorIgnore
+      );
+      this.vfx.spawnBurst(new THREE.Vector3(endX, endY, endZ), '#22d3ee', 3, 5, 0.14);
+      if (stats.chainLightningChance > 0 && Math.random() < stats.chainLightningChance * 0.32) {
+        this.triggerChainLightningProc(hitEnemy, 'player');
+      } else if (isCrit && (stats.flags['valkyrie_q_crit_arc'] ?? 0) > 0) {
+        this.triggerValkyrieCritArc(hitEnemy, Math.max(24, tickDamage * 0.65));
+      }
+    } else if (hitNode) {
+      this.damageResourceNode(hitNode, tickDamage * wCfg.miningMult);
     }
   }
 
   private firePlayerWeapon(aimAngle: number, targetResourceNode: ResourceNodeEntity | null): void {
     const stats = this.upgradeSystem.getStats();
     const pCfg = GAME_CONSTANTS.player;
+    const wCfg = WEAPON_MODES[this.weaponMode];
 
-    this.playerFireCooldown = 1 / Math.max(0.5, stats.playerFireRate);
-    this.playerRecoil = 1.0;
+    const adrenalineMult = this.getComboFireRateMultiplier();
+    const overdriveFireMult = this.valkyrieOverdriveTimer > 0 ? 1.55 : 1.0;
+    this.playerFireCooldown =
+      1 /
+      Math.max(
+        0.4,
+        stats.playerFireRate * wCfg.fireRateMult * adrenalineMult * overdriveFireMult
+      );
+    this.playerRecoil = this.weaponMode === 'shotgun' ? 1.35 : 1.0;
     this.playerShotCounter += 1;
 
     // World muzzle position
@@ -1960,8 +2888,13 @@ export class GameEngine implements IGameController {
     const muzzleY = Math.max(1.05, TEMP_VEC3.y);
     const muzzleZ = TEMP_VEC3.z;
 
-    const count = Math.max(1, stats.playerMultishot);
-    const spreadStep = 0.11;
+    const isShotgun = this.weaponMode === 'shotgun';
+    const count = isShotgun
+      ? Math.max(5, wCfg.pelletCount) + Math.max(0, stats.playerMultishot - 1)
+      : Math.max(1, stats.playerMultishot);
+    const spreadStep = isShotgun
+      ? wCfg.spreadRad / Math.max(1, count - 1)
+      : 0.11;
     const isSkyBoltShot =
       (stats.flags['synergy_stormfront_evo'] ?? 0) > 0 && this.playerShotCounter % 5 === 0;
 
@@ -1969,22 +2902,30 @@ export class GameEngine implements IGameController {
     const shieldBonus =
       (stats.flags['synergy_ark_aegis_evo'] ?? 0) > 0 && this.playerShield > 1 ? 1.25 : 1.0;
 
+    const projRange = wCfg.range;
+    const speed = isShotgun ? pCfg.weaponProjectileSpeed * 0.92 : pCfg.weaponProjectileSpeed;
+
     for (let i = 0; i < count; i++) {
-      const offsetAngle = (i - (count - 1) / 2) * spreadStep;
+      const jitter = isShotgun ? (Math.random() - 0.5) * 0.045 : 0;
+      const offsetAngle = (i - (count - 1) / 2) * spreadStep + jitter;
       const angle = aimAngle + offsetAngle;
       const isCrit = Math.random() < stats.playerCritChance;
-      const dmg = stats.playerDamage * shieldBonus * (isCrit ? stats.playerCritMult : 1.0);
+      const dmg =
+        stats.playerDamage * wCfg.damageMult * shieldBonus * (isCrit ? stats.playerCritMult : 1.0);
 
       const dirX = Math.sin(angle);
       const dirZ = Math.cos(angle);
-      const speed = pCfg.weaponProjectileSpeed;
 
       const mesh = new THREE.Mesh(
         this.playerBulletGeo,
-        isCrit ? this.playerCritBulletMat : this.playerBulletMat
+        isCrit
+          ? this.playerCritBulletMat
+          : isShotgun
+            ? this.shotgunPelletMat
+            : this.playerBulletMat
       );
       mesh.position.set(muzzleX, muzzleY, muzzleZ);
-      mesh.scale.setScalar(isCrit ? 1.35 : 1.0);
+      mesh.scale.setScalar(isCrit ? 1.35 : isShotgun ? 0.95 : 1.0);
       this.entitiesRoot.add(mesh);
 
       this.projectiles.push({
@@ -1999,10 +2940,10 @@ export class GameEngine implements IGameController {
         vz: dirZ * speed,
         startX: muzzleX,
         startZ: muzzleZ,
-        targetX: muzzleX + dirX * pCfg.weaponRange,
-        targetZ: muzzleZ + dirZ * pCfg.weaponRange,
+        targetX: muzzleX + dirX * projRange,
+        targetZ: muzzleZ + dirZ * projRange,
         flightTime: 0,
-        flightDuration: pCfg.weaponRange / speed,
+        flightDuration: projRange / speed,
         damage: dmg,
         isCrit,
         splashRadius: 0,
@@ -2013,22 +2954,41 @@ export class GameEngine implements IGameController {
           (stats.flags['player_bullets_burn'] ?? 0) > 0 ? Math.max(20, stats.burnDpsBonus) : 0,
         applyBurnDuration: 3.0,
         applyArmorShred: 0,
-        triggerChainChance: stats.chainLightningChance,
+        armorIgnore: wCfg.armorIgnore,
+        knockback: wCfg.knockback,
+        triggerChainChance: isShotgun ? stats.chainLightningChance * 0.45 : stats.chainLightningChance,
         triggerSkyBolt: isSkyBoltShot && i === Math.floor(count / 2),
         age: 0,
-        maxAge: (pCfg.weaponRange + 4) / speed,
+        maxAge: (projRange + 3) / speed,
         mesh,
       });
     }
 
-    // Subtle crisp tracer flash on muzzle
-    const tracerEnd = new THREE.Vector3(
-      muzzleX + Math.sin(aimAngle) * (targetResourceNode ? dist2D(muzzleX, muzzleZ, targetResourceNode.x, targetResourceNode.z) : 5.5),
-      muzzleY,
-      muzzleZ + Math.cos(aimAngle) * (targetResourceNode ? dist2D(muzzleX, muzzleZ, targetResourceNode.x, targetResourceNode.z) : 5.5)
-    );
-    this.vfx.spawnTracer(new THREE.Vector3(muzzleX, muzzleY, muzzleZ), tracerEnd, '#7dd3fc', 0.065);
-    audioEngine.playRifleShot();
+    // Muzzle tracer flash & weapon-specific SFX
+    if (isShotgun) {
+      const fanAngles = [-wCfg.spreadRad * 0.45, 0, wCfg.spreadRad * 0.45];
+      for (const fa of fanAngles) {
+        const ang = aimAngle + fa;
+        const tracerEnd = new THREE.Vector3(
+          muzzleX + Math.sin(ang) * 6.5,
+          muzzleY,
+          muzzleZ + Math.cos(ang) * 6.5
+        );
+        this.vfx.spawnTracer(new THREE.Vector3(muzzleX, muzzleY, muzzleZ), tracerEnd, '#fb923c', 0.085);
+      }
+      audioEngine.playShotgunBlast();
+    } else {
+      const tracerDist = targetResourceNode
+        ? dist2D(muzzleX, muzzleZ, targetResourceNode.x, targetResourceNode.z)
+        : 5.5;
+      const tracerEnd = new THREE.Vector3(
+        muzzleX + Math.sin(aimAngle) * tracerDist,
+        muzzleY,
+        muzzleZ + Math.cos(aimAngle) * tracerDist
+      );
+      this.vfx.spawnTracer(new THREE.Vector3(muzzleX, muzzleY, muzzleZ), tracerEnd, '#7dd3fc', 0.065);
+      audioEngine.playRifleShot();
+    }
   }
 
   private damagePlayer(rawAmount: number): void {
@@ -2128,6 +3088,8 @@ export class GameEngine implements IGameController {
       timer: pCfg.orbitalWindupSec,
       vortexPull: (stats.flags['orbital_vortex_pull'] ?? 0) > 0,
       spawnClusters: (stats.flags['synergy_scorched_earth_evo'] ?? 0) > 0,
+      echoCluster: (stats.flags['echo7_q_cluster'] ?? 0) > 0,
+      echoSingularity: (stats.flags['echo7_q_singularity'] ?? 0) > 0,
     });
 
     this.broadcastSnapshot();
@@ -2160,7 +3122,9 @@ export class GameEngine implements IGameController {
         this.vfx.spawnOrbitalBeam(pos, strike.radius);
         audioEngine.playOrbitalStrike();
         this.addCameraShake(1.15);
+        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
 
+        const killsBefore = this.runStats.enemiesKilled;
         const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
@@ -2169,9 +3133,46 @@ export class GameEngine implements IGameController {
             this.damageEnemy(enemy, strike.damage, 'player', true, undefined, '#38bdf8');
           }
         }
+        this.lastOrbitalStrikeKills = this.runStats.enemiesKilled - killsBefore;
+        if (this.lastOrbitalStrikeKills >= 5) {
+          this.tryUnlockAchievement('ach_orbital_wipe');
+        }
 
-        if ((stats.flags['explosions_leave_napalm'] ?? 0) > 0) {
+        if (strike.echoSingularity) {
+          // Echo-7 Lv.7 Evolution: 4.5s burning + pulling plasma singularity vortex zone!
+          this.spawnNapalmZone(
+            strike.x,
+            strike.z,
+            Math.max(5.5, strike.radius * 0.9),
+            burnDps * 1.15,
+            4.5,
+            8.5,
+            '#22d3ee'
+          );
+        } else if ((stats.flags['explosions_leave_napalm'] ?? 0) > 0) {
           this.spawnNapalmZone(strike.x, strike.z, strike.radius * 0.85, burnDps * 0.85, 4.5);
+        }
+
+        // Echo-7 Lv.4 Evolution: 3 secondary micro-orbital strikes (0.35s later, 45% dmg, 4.5m radius)
+        if (strike.echoCluster) {
+          const baseAng = Math.random() * Math.PI * 2;
+          for (let k = 0; k < 3; k++) {
+            const ang = baseAng + (k * Math.PI * 2) / 3;
+            const cx = clamp(strike.x + Math.cos(ang) * 5.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            const cz = clamp(strike.z + Math.sin(ang) * 5.2, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            this.vfx.spawnOrbitalTelegraph(new THREE.Vector3(cx, 0, cz), 4.5, 0.35);
+            this.pendingOrbitalStrikes.push({
+              x: cx,
+              z: cz,
+              radius: 4.5,
+              damage: strike.damage * 0.45,
+              timer: 0.35,
+              vortexPull: false,
+              spawnClusters: false,
+              echoCluster: false,
+              echoSingularity: false,
+            });
+          }
         }
 
         // Scorched Earth 4pc Evolution: 2 cluster sub-strikes!
@@ -2189,6 +3190,8 @@ export class GameEngine implements IGameController {
               timer: 0.45,
               vortexPull: false,
               spawnClusters: false,
+              echoCluster: false,
+              echoSingularity: false,
             });
           }
         }
@@ -2196,9 +3199,17 @@ export class GameEngine implements IGameController {
     }
   }
 
-  private spawnNapalmZone(x: number, z: number, radius: number, dps: number, duration: number): void {
+  private spawnNapalmZone(
+    x: number,
+    z: number,
+    radius: number,
+    dps: number,
+    duration: number,
+    pullStrength = 0,
+    accentColor = '#fb923c'
+  ): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: '#fb923c',
+      color: accentColor,
       transparent: true,
       opacity: 0.34,
       blending: THREE.AdditiveBlending,
@@ -2217,6 +3228,8 @@ export class GameEngine implements IGameController {
       dps,
       timer: duration,
       tickAccum: 0,
+      pullStrength,
+      accentColor,
       mesh,
     });
   }
@@ -2230,13 +3243,44 @@ export class GameEngine implements IGameController {
       const mat = zone.mesh.material as THREE.MeshBasicMaterial;
       mat.opacity = Math.min(0.38, zone.timer * 0.12) * (0.85 + 0.15 * Math.sin(this.simTime * 14));
 
+      // Singularity vortex inward pull
+      if (zone.pullStrength && zone.pullStrength > 0) {
+        const pullRange = zone.radius * 1.25;
+        for (const enemy of this.enemies) {
+          if (enemy.hp <= 0) continue;
+          const d = dist2D(zone.x, zone.z, enemy.x, enemy.z);
+          if (d > 0.6 && d <= pullRange) {
+            const strength = ENEMIES[enemy.enemyId].isBoss
+              ? zone.pullStrength * 0.35
+              : zone.pullStrength;
+            enemy.x = clamp(
+              enemy.x + ((zone.x - enemy.x) / d) * strength * dt,
+              -ARENA_PLAYABLE_LIMIT,
+              ARENA_PLAYABLE_LIMIT
+            );
+            enemy.z = clamp(
+              enemy.z + ((zone.z - enemy.z) / d) * strength * dt,
+              -ARENA_PLAYABLE_LIMIT,
+              ARENA_PLAYABLE_LIMIT
+            );
+          }
+        }
+      }
+
       if (zone.tickAccum >= 0.4) {
         zone.tickAccum -= 0.4;
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
           if (dist2D(zone.x, zone.z, enemy.x, enemy.z) <= zone.radius) {
             this.applyBurnToEnemy(enemy, zone.dps, 2.0);
-            this.damageEnemy(enemy, zone.dps * 0.4, 'tower', false, undefined, '#fb923c');
+            this.damageEnemy(
+              enemy,
+              zone.dps * 0.4,
+              zone.pullStrength ? 'player' : 'tower',
+              false,
+              undefined,
+              zone.accentColor ?? '#fb923c'
+            );
           }
         }
       }
@@ -2246,6 +3290,499 @@ export class GameEngine implements IGameController {
         mat.dispose();
         this.napalmZones.splice(i, 1);
       }
+    }
+  }
+
+  // ==========================================================================
+  // V5 Titan-X & Valkyrie-9 Unique Q/E Skills, Back-Unit Perks & Gear Drops
+  // ==========================================================================
+
+  private executeTitanSeismicHammer(): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+    this.orbitalCooldownRemaining = stats.orbitalCooldown;
+
+    const slamX = this.playerX;
+    const slamZ = this.playerZ;
+    const slamRadius = 10.0;
+    const slamDmg = stats.orbitalDamage * 0.95;
+    const hasSiphonShred = (stats.flags['titan_q_siphon_shred'] ?? 0) > 0;
+    const hasAftershock = (stats.flags['titan_q_aftershock'] ?? 0) > 0;
+
+    const killsBefore = this.runStats.enemiesKilled;
+    let hitCount = 0;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const enemy = this.enemies[i];
+      if (dist2D(slamX, slamZ, enemy.x, enemy.z) <= slamRadius + ENEMIES[enemy.enemyId].collisionRadius) {
+        hitCount += 1;
+        enemy.stunTimer = Math.max(enemy.stunTimer, 1.8);
+        enemy.freezeTimer = Math.max(enemy.freezeTimer, 1.8);
+        if (hasSiphonShred) {
+          enemy.tempArmorShred = Math.max(enemy.tempArmorShred, 0.25);
+          enemy.tempArmorShredTimer = Math.max(enemy.tempArmorShredTimer, 5.0);
+        }
+        this.damageEnemy(enemy, slamDmg, 'player', true, undefined, '#f97316');
+      }
+    }
+
+    if (hasSiphonShred && hitCount > 0) {
+      const shieldGain = hitCount * 8;
+      this.playerShield = Math.min(this.playerMaxShield, this.playerShield + shieldGain);
+      this.spawnFloatingText(slamX, 2.9, slamZ, `+${shieldGain} 护盾虹吸`, '#38bdf8', 1.1);
+    }
+
+    this.lastOrbitalStrikeKills = this.runStats.enemiesKilled - killsBefore;
+    if (this.lastOrbitalStrikeKills >= 5) {
+      this.tryUnlockAchievement('ach_orbital_wipe');
+    }
+
+    if (hasAftershock) {
+      this.pendingTitanAftershocks.push({
+        x: slamX,
+        z: slamZ,
+        radius: 13.0,
+        damage: slamDmg * 0.6,
+        burnDps: Math.max(25, pCfg.orbitalBurnDps + stats.burnDpsBonus),
+        timer: 0.65,
+      });
+    }
+
+    audioEngine.playExplosion(true);
+    this.addCameraShake(1.25);
+    this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
+    this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.25, slamZ), slamRadius, '#ef4444', 0.65);
+    this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.35, slamZ), slamRadius * 0.72, '#f59e0b', 0.48);
+    this.vfx.spawnExplosion(new THREE.Vector3(slamX, 0.7, slamZ), slamRadius * 0.65, '#f97316');
+    this.spawnFloatingText(slamX, 2.7, slamZ, '震地磁暴重锤!', '#ef4444', 1.3);
+    this.broadcastSnapshot();
+  }
+
+  private updatePendingTitanAftershocks(dt: number): void {
+    for (let i = this.pendingTitanAftershocks.length - 1; i >= 0; i--) {
+      const shock = this.pendingTitanAftershocks[i];
+      shock.timer -= dt;
+      if (shock.timer > 0) continue;
+
+      this.pendingTitanAftershocks.splice(i, 1);
+      const stats = this.upgradeSystem.getStats();
+      const hasSiphonShred = (stats.flags['titan_q_siphon_shred'] ?? 0) > 0;
+      let hitCount = 0;
+
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const enemy = this.enemies[j];
+        if (dist2D(shock.x, shock.z, enemy.x, enemy.z) <= shock.radius + ENEMIES[enemy.enemyId].collisionRadius) {
+          hitCount += 1;
+          this.applyBurnToEnemy(enemy, shock.burnDps, 3.5);
+          if (hasSiphonShred) {
+            enemy.tempArmorShred = Math.max(enemy.tempArmorShred, 0.25);
+            enemy.tempArmorShredTimer = Math.max(enemy.tempArmorShredTimer, 5.0);
+          }
+          this.damageEnemy(enemy, shock.damage, 'player', false, undefined, '#f59e0b');
+        }
+      }
+
+      if (hasSiphonShred && hitCount > 0) {
+        this.playerShield = Math.min(this.playerMaxShield, this.playerShield + hitCount * 8);
+      }
+
+      audioEngine.playExplosion(true);
+      this.addCameraShake(0.85);
+      this.vfx.spawnShockwave(new THREE.Vector3(shock.x, 0.22, shock.z), shock.radius, '#f97316', 0.68);
+      this.vfx.spawnShockwave(new THREE.Vector3(shock.x, 0.3, shock.z), shock.radius * 0.78, '#fde047', 0.5);
+      this.spawnFloatingText(shock.x, 2.6, shock.z, '熔岩余震波!', '#fb923c', 1.2);
+    }
+  }
+
+  private executeTitanFortressDome(): void {
+    const stats = this.upgradeSystem.getStats();
+    this.overclockCooldownRemaining = stats.overclockCooldown;
+    this.titanDomeTimer = 5.5;
+    this.titanDomeThornsAccum = 0;
+    this.titanDomeMesh.visible = true;
+    this.titanDomeMesh.position.set(this.playerX, 0.6, this.playerZ);
+
+    const repairRadius = 11.0;
+    let repairedCount = 0;
+    for (const tower of this.towers) {
+      if (dist2D(this.playerX, this.playerZ, tower.x, tower.z) <= repairRadius) {
+        const heal = Math.round(tower.maxHp * 0.12);
+        tower.hp = Math.min(tower.maxHp, tower.hp + heal);
+        tower.rig.setHealthRatio(tower.hp / Math.max(1, tower.maxHp));
+        repairedCount += 1;
+      }
+    }
+
+    audioEngine.playOverclock();
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), 7.5, '#38bdf8', 0.6);
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.3, this.playerZ), '#38bdf8', 18, 9, 0.24);
+    this.spawnFloatingText(
+      this.playerX,
+      2.8,
+      this.playerZ,
+      repairedCount > 0 ? `铁壁能量穹顶! (${repairedCount}座加固)` : '铁壁能量穹顶!',
+      '#38bdf8',
+      1.25
+    );
+    this.broadcastSnapshot();
+  }
+
+  private executeValkyriePhotonBarrage(): void {
+    const stats = this.upgradeSystem.getStats();
+    this.orbitalCooldownRemaining = stats.orbitalCooldown;
+
+    const hasBarrage16 = (stats.flags['valkyrie_q_barrage16'] ?? 0) > 0;
+    const hasCritArc = (stats.flags['valkyrie_q_crit_arc'] ?? 0) > 0;
+    const spearCount = hasBarrage16 ? 16 : 10;
+    const range = 28.0;
+
+    // Collect nearest alive enemies/bosses within 28m
+    const candidates: Array<{ enemy: EnemyEntity; distSq: number }> = [];
+    for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (enemy.isGuardian && !enemy.guardianAggro) continue;
+      const dSq = distSq2D(this.playerX, this.playerZ, enemy.x, enemy.z);
+      if (dSq <= range * range) {
+        candidates.push({ enemy, distSq: dSq });
+      }
+    }
+    candidates.sort((a, b) => {
+      const aBoss = ENEMIES[a.enemy.enemyId].isBoss ? 0 : 1;
+      const bBoss = ENEMIES[b.enemy.enemyId].isBoss ? 0 : 1;
+      if (aBoss !== bBoss) return aBoss - bBoss;
+      return a.distSq - b.distSq;
+    });
+
+    const baseSpearDmg = stats.orbitalDamage * 0.24 + stats.playerDamage * 1.1;
+    const killsBefore = this.runStats.enemiesKilled;
+
+    audioEngine.playTeslaZap();
+    audioEngine.playOverclock();
+    this.addCameraShake(0.55);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.3, this.playerZ), 6.5, '#a855f7', 0.45);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.35, this.playerZ), 4.5, '#22d3ee', 0.38);
+
+    if (candidates.length === 0) {
+      // Dramatic radial photon fan even if no enemy is in range
+      for (let i = 0; i < spearCount; i++) {
+        const ang = (i / spearCount) * Math.PI * 2 + this.playerAimAngle;
+        const from = new THREE.Vector3(this.playerX, 1.5, this.playerZ);
+        const to = new THREE.Vector3(
+          this.playerX + Math.sin(ang) * 14,
+          1.2,
+          this.playerZ + Math.cos(ang) * 14
+        );
+        this.vfx.spawnTracer(from, to, i % 2 === 0 ? '#a855f7' : '#22d3ee', 0.13);
+      }
+    } else {
+      for (let i = 0; i < spearCount; i++) {
+        let target: EnemyEntity | null = null;
+        for (let offset = 0; offset < candidates.length; offset++) {
+          const cand = candidates[(i + offset) % candidates.length].enemy;
+          if (cand.hp > 0) {
+            target = cand;
+            break;
+          }
+        }
+        if (!target) break;
+
+        const wingAngle = (i / spearCount) * Math.PI * 2;
+        const from = new THREE.Vector3(
+          this.playerX + Math.cos(wingAngle) * 1.0,
+          1.7 + (i % 3) * 0.22,
+          this.playerZ + Math.sin(wingAngle) * 1.0
+        );
+        const targetPos = new THREE.Vector3(target.x, target.y + 0.9, target.z);
+        const color = i % 2 === 0 ? '#a855f7' : '#22d3ee';
+        this.vfx.spawnTracer(from, targetPos, color, 0.14);
+        this.vfx.spawnBurst(targetPos, color, 5, 7, 0.18);
+
+        const isCrit = Math.random() < Math.min(0.95, stats.playerCritChance + 0.15);
+        const dmg = baseSpearDmg * (isCrit ? stats.playerCritMult : 1.0);
+        const hitX = target.x;
+        const hitZ = target.z;
+        const hitUid = target.uid;
+
+        this.damageEnemy(target, dmg, 'player', isCrit, undefined, '#c084fc', false, 0.25);
+
+        // Lv.4 Barrage16: spears pierce to 1 adjacent enemy within 3m
+        if (hasBarrage16) {
+          for (const other of this.enemies) {
+            if (other.uid !== hitUid && other.hp > 0 && dist2D(hitX, hitZ, other.x, other.z) <= 3.0) {
+              this.damageEnemy(other, dmg * 0.5, 'player', false, undefined, '#22d3ee', false, 0.25);
+              break;
+            }
+          }
+        }
+
+        // Lv.7 Crit Arc: crits chain lightning to 2 nearby enemies
+        if (hasCritArc && isCrit) {
+          this.triggerValkyrieCritArc(target, dmg * 0.45);
+        }
+      }
+    }
+
+    this.lastOrbitalStrikeKills = this.runStats.enemiesKilled - killsBefore;
+    if (this.lastOrbitalStrikeKills >= 5) {
+      this.tryUnlockAchievement('ach_orbital_wipe');
+    }
+
+    this.spawnFloatingText(
+      this.playerX,
+      2.8,
+      this.playerZ,
+      `光子刃风暴! (${spearCount}矛)`,
+      '#c084fc',
+      1.3
+    );
+    this.broadcastSnapshot();
+  }
+
+  private triggerValkyrieCritArc(originEnemy: EnemyEntity, arcDamage: number): void {
+    const visited = new Set<number>([originEnemy.uid]);
+    let prevPos = new THREE.Vector3(originEnemy.x, originEnemy.y + 0.9, originEnemy.z);
+    let refX = originEnemy.x;
+    let refZ = originEnemy.z;
+
+    for (let hop = 0; hop < 2; hop++) {
+      let next: EnemyEntity | null = null;
+      let bestSq = 9.0 * 9.0;
+      for (const cand of this.enemies) {
+        if (visited.has(cand.uid) || cand.hp <= 0) continue;
+        const dSq = distSq2D(refX, refZ, cand.x, cand.z);
+        if (dSq < bestSq) {
+          bestSq = dSq;
+          next = cand;
+        }
+      }
+      if (!next) break;
+      visited.add(next.uid);
+      const nextPos = new THREE.Vector3(next.x, next.y + 0.9, next.z);
+      this.vfx.spawnLightning(prevPos, nextPos, '#22d3ee');
+      refX = next.x;
+      refZ = next.z;
+      prevPos = nextPos;
+      this.damageEnemy(next, arcDamage, 'player', false, undefined, '#22d3ee');
+    }
+  }
+
+  private executeValkyrieQuantumOverdrive(): void {
+    const stats = this.upgradeSystem.getStats();
+    this.overclockCooldownRemaining = stats.overclockCooldown;
+    this.valkyrieOverdriveTimer = 6.0;
+    this.dashCooldownRemaining = 0;
+
+    audioEngine.playOverclock();
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), 7.0, '#a855f7', 0.55);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.3, this.playerZ), 4.8, '#22d3ee', 0.42);
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.3, this.playerZ), '#c084fc', 20, 10, 0.24);
+    this.spawnFloatingText(
+      this.playerX,
+      2.8,
+      this.playerZ,
+      '量子超频幻影! (6s)',
+      '#c084fc',
+      1.3
+    );
+    this.broadcastSnapshot();
+  }
+
+  private updateMechSkillsAndBackUnitPerks(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+
+    // 1. Valkyrie-9 Quantum Overdrive Timer
+    if (this.valkyrieOverdriveTimer > 0) {
+      this.valkyrieOverdriveTimer = Math.max(0, this.valkyrieOverdriveTimer - dt);
+    }
+
+    // 2. Titan-X Fortress Dome Active Loop
+    if (this.titanDomeTimer > 0) {
+      this.titanDomeTimer = Math.max(0, this.titanDomeTimer - dt);
+      this.titanDomeMesh.visible = true;
+      this.titanDomeMesh.position.set(this.playerX, 0.6, this.playerZ);
+
+      const domeMat = this.titanDomeMesh.material as THREE.ShaderMaterial;
+      if (domeMat.uniforms['uTime']) {
+        domeMat.uniforms['uTime'].value = this.simTime;
+      }
+      if (domeMat.uniforms['uOpacity']) {
+        domeMat.uniforms['uOpacity'].value =
+          this.titanDomeTimer < 0.8 ? 0.34 * (this.titanDomeTimer / 0.8) : 0.34;
+      }
+
+      // Continuous shield regeneration (+25/s)
+      if (this.playerMaxShield > 0) {
+        this.playerShield = Math.min(this.playerMaxShield, this.playerShield + 25 * dt);
+      }
+
+      // Lv.4 Titan-X Evolution: Thorns Field zaps all enemies within 7.5m every 0.6s
+      if ((stats.flags['titan_e_thorns_field'] ?? 0) > 0) {
+        this.titanDomeThornsAccum += dt;
+        if (this.titanDomeThornsAccum >= 0.6) {
+          this.titanDomeThornsAccum -= 0.6;
+          const zapDmg = Math.round(stats.playerDamage * 1.15 + stats.wallThornsBonus);
+          let zappedAny = false;
+          const domeOrigin = new THREE.Vector3(this.playerX, 1.4, this.playerZ);
+          for (let i = this.enemies.length - 1; i >= 0; i--) {
+            const enemy = this.enemies[i];
+            if (enemy.hp <= 0) continue;
+            if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= 7.5) {
+              zappedAny = true;
+              this.vfx.spawnLightning(
+                domeOrigin,
+                new THREE.Vector3(enemy.x, enemy.y + 0.9, enemy.z),
+                '#38bdf8'
+              );
+              this.damageEnemy(enemy, zapDmg, 'player', false, undefined, '#38bdf8');
+            }
+          }
+          if (zappedAny) {
+            audioEngine.playTeslaZap();
+          }
+        }
+      }
+
+      if (this.titanDomeTimer <= 0) {
+        this.titanDomeMesh.visible = false;
+      }
+    }
+
+    // 3. Back-Unit Passive Combat Perks
+    if (this.equippedBackUnit === 'gear_b_funnel_bits') {
+      this.funnelBitsTimer -= dt;
+      if (this.funnelBitsTimer <= 0) {
+        const targets: Array<{ enemy: EnemyEntity; distSq: number }> = [];
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || (e.isGuardian && !e.guardianAggro)) continue;
+          const dSq = distSq2D(this.playerX, this.playerZ, e.x, e.z);
+          if (dSq <= 20 * 20) {
+            targets.push({ enemy: e, distSq: dSq });
+          }
+        }
+        if (targets.length > 0) {
+          this.funnelBitsTimer = 1.1;
+          targets.sort((a, b) => a.distSq - b.distSq);
+          const dartDmg = Math.round(stats.playerDamage * 0.72);
+          const rightX = Math.cos(this.playerAimAngle);
+          const rightZ = -Math.sin(this.playerAimAngle);
+          for (let k = 0; k < 2; k++) {
+            const target = targets[k % targets.length].enemy;
+            if (target.hp <= 0) continue;
+            const side = k === 0 ? -1.15 : 1.15;
+            const from = new THREE.Vector3(
+              this.playerX + rightX * side,
+              2.1,
+              this.playerZ + rightZ * side
+            );
+            const to = new THREE.Vector3(target.x, target.y + 0.85, target.z);
+            this.vfx.spawnTracer(from, to, '#22d3ee', 0.085);
+            this.vfx.spawnBurst(to, '#38bdf8', 4, 6, 0.14);
+            this.damageEnemy(target, dartDmg, 'player', false, undefined, '#22d3ee');
+          }
+          audioEngine.playTurretShot('pulse_turret');
+        } else {
+          this.funnelBitsTimer = 0.25;
+        }
+      }
+    } else if (this.equippedBackUnit === 'gear_b_missile_pod') {
+      this.missilePodTimer -= dt;
+      if (this.missilePodTimer <= 0) {
+        let bestTarget: EnemyEntity | null = null;
+        let bestSq = 26 * 26;
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || (e.isGuardian && !e.guardianAggro)) continue;
+          const dSq = distSq2D(this.playerX, this.playerZ, e.x, e.z);
+          if (dSq < bestSq) {
+            bestSq = dSq;
+            bestTarget = e;
+          }
+        }
+        if (bestTarget) {
+          this.missilePodTimer = 3.8;
+          const tx = bestTarget.x;
+          const tz = bestTarget.z;
+          const splashR = 4.2;
+          const missileDmg = Math.round(stats.playerDamage * 2.4);
+          this.vfx.spawnTracer(
+            new THREE.Vector3(this.playerX, 2.25, this.playerZ),
+            new THREE.Vector3(tx, 0.6, tz),
+            '#fb923c',
+            0.16
+          );
+          this.vfx.spawnExplosion(new THREE.Vector3(tx, 0.45, tz), splashR, '#fb923c');
+          audioEngine.playExplosion(false);
+          for (let i = this.enemies.length - 1; i >= 0; i--) {
+            const enemy = this.enemies[i];
+            if (dist2D(tx, tz, enemy.x, enemy.z) <= splashR + ENEMIES[enemy.enemyId].collisionRadius) {
+              this.damageEnemy(enemy, missileDmg, 'player', false, undefined, '#fb923c');
+            }
+          }
+        } else {
+          this.missilePodTimer = 0.35;
+        }
+      }
+    } else if (this.equippedBackUnit === 'gear_b_dyson_halo') {
+      // Passively repairs towers within 12m of the Mech (+4 HP/s)
+      for (const tower of this.towers) {
+        if (tower.hp >= tower.maxHp) continue;
+        if (dist2D(this.playerX, this.playerZ, tower.x, tower.z) <= 12.0) {
+          tower.hp = Math.min(tower.maxHp, tower.hp + 4.0 * dt);
+          tower.rig.setHealthRatio(tower.hp / Math.max(1, tower.maxHp));
+        }
+      }
+    }
+  }
+
+  private rollAndGrantWaveGearDrop(clearedWave: number): GearConfig | null {
+    const owned = metaStore.getProfile().ownedEquipmentIds;
+    const gear = rollWaveGearDrop(clearedWave, owned);
+    if (gear) {
+      metaStore.grantEquipment(gear.id);
+      this.activeGearDropToast = gear;
+      this.gearDropToastTimer = 9.0;
+      audioEngine.playRelayCaptured();
+      this.vfx.spawnBurst(
+        new THREE.Vector3(this.playerX, 1.5, this.playerZ),
+        gear.accentColor,
+        18,
+        8,
+        0.26
+      );
+      this.spawnFloatingText(
+        this.playerX,
+        3.3,
+        this.playerZ,
+        `获得装备：${gear.name}!`,
+        '#fde047',
+        1.35
+      );
+      return gear;
+    }
+
+    // Fallback rare reward when all 16 equipment pieces are already owned
+    this.scrap += 60;
+    this.crystal += 18;
+    this.runStats.scrapHarvested += 60;
+    this.runStats.crystalHarvested += 18;
+    this.runStats.chronoShardsEarned += 15;
+    audioEngine.playRelayCaptured();
+    this.spawnFloatingText(
+      this.playerX,
+      3.3,
+      this.playerZ,
+      '全装精通奖励! +60废料 +18晶核 +15碎片',
+      '#fde047',
+      1.3
+    );
+    return null;
+  }
+
+  private updateGearDropToast(dt: number): void {
+    if (!this.activeGearDropToast) return;
+    this.gearDropToastTimer -= dt;
+    if (this.gearDropToastTimer <= 0) {
+      this.activeGearDropToast = null;
+      this.gearDropToastTimer = 0;
     }
   }
 
@@ -2392,16 +3929,24 @@ export class GameEngine implements IGameController {
       combatIncomeTimer: 5.0,
       kills: 0,
       totalDamage: 0,
+      targetPriority: 'nearest',
+      isPowered: true,
       rig,
     };
 
     this.towers.push(entity);
     this.runStats.towersBuilt += 1;
+    this.syncDroneHubDrones(entity);
+    this.recomputePowerGrid();
+    this.dispatchBuilderDrone(snapped.x, 1.3, snapped.z);
 
     audioEngine.playBuild();
     this.vfx.spawnShockwave(new THREE.Vector3(snapped.x, 0.15, snapped.z), 2.8, cfg.accentColor, 0.4);
     this.vfx.spawnBurst(new THREE.Vector3(snapped.x, 1.0, snapped.z), cfg.accentColor, 12, 6, 0.22);
     this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    if (this.towers.length >= 8) {
+      this.tryUnlockAchievement('ach_iron_perimeter');
+    }
     this.broadcastSnapshot();
     return true;
   }
@@ -2534,8 +4079,8 @@ export class GameEngine implements IGameController {
         }
       }
 
-      // Combat targeting & firing
-      if (lvStats.fireRate > 0) {
+      // Combat targeting & firing (drone_hub delegates attacks & repairs to its autonomous drone wing)
+      if (lvStats.fireRate > 0 && tower.towerId !== 'drone_hub') {
         tower.fireCooldown -= dt;
         const effectiveRange =
           lvStats.range * stats.towerRangeMult * (stats.perTowerRangeMult[tower.towerId] ?? 1);
@@ -2549,12 +4094,14 @@ export class GameEngine implements IGameController {
           if (tower.fireCooldown <= 0) {
             const overclockBonus =
               tower.overclockTimer > 0 ? pCfg.overclockFireRateBonus * stats.overclockPower : 0;
+            const powerRateMult = this.getTowerPowerRateMult(tower);
             const totalFireRate =
               lvStats.fireRate *
               stats.towerFireRateMult *
               (stats.perTowerFireRateMult[tower.towerId] ?? 1) *
-              (1 + tower.auraFireRateBonus + overclockBonus);
-            tower.fireCooldown = 1 / Math.max(0.2, totalFireRate);
+              (1 + tower.auraFireRateBonus + overclockBonus) *
+              powerRateMult;
+            tower.fireCooldown = 1 / Math.max(0.18, totalFireRate);
             tower.recoil = 1.0;
 
             const aegisMult = shieldDamageBonus && tower.shield > 1 ? 1.25 : 1.0;
@@ -2573,24 +4120,71 @@ export class GameEngine implements IGameController {
     }
   }
 
+  private getTowerPowerRateMult(tower: TowerEntity): number {
+    if (!tower.isPowered) {
+      return POWER_CONSTANTS.lowPowerMinEfficiency;
+    }
+    return this.powerOverdrive
+      ? 1 + POWER_CONSTANTS.surplusFireRateBonus
+      : this.powerEfficiency;
+  }
+
   private findTowerTarget(
     tower: TowerEntity,
     maxRange: number,
     minRange: number
   ): EnemyEntity | null {
-    let best: EnemyEntity | null = null;
-    let bestScore = Infinity;
     const minSq = minRange * minRange;
     const maxSq = maxRange * maxRange;
+    const priority = tower.targetPriority;
+
+    let best: EnemyEntity | null = null;
+    let bestPrimary = priority === 'strongest' ? -Infinity : Infinity;
+    let bestSecondary = Infinity;
+    let foundFlying = false;
 
     for (const enemy of this.enemies) {
+      if (enemy.hp <= 0) continue;
+      if (enemy.isGuardian && !enemy.guardianAggro) continue;
       const dSq = distSq2D(tower.x, tower.z, enemy.x, enemy.z);
       if (dSq > maxSq || dSq < minSq) continue;
-      // Prefer enemies closest to the Ark Beacon so towers defend the core smartly!
+
+      const cfg = ENEMIES[enemy.enemyId];
       const beaconDist = distSq2D(0, 0, enemy.x, enemy.z);
-      if (beaconDist < bestScore) {
-        bestScore = beaconDist;
-        best = enemy;
+
+      if (priority === 'air_first') {
+        const isFly = cfg.isFlying;
+        if (isFly && !foundFlying) {
+          foundFlying = true;
+          best = enemy;
+          bestPrimary = beaconDist;
+          continue;
+        }
+        if (foundFlying && !isFly) continue;
+        if (beaconDist < bestPrimary) {
+          bestPrimary = beaconDist;
+          best = enemy;
+        }
+      } else if (priority === 'strongest') {
+        const effHp = enemy.hp + enemy.shield + (cfg.isBoss ? 100000 : 0);
+        if (effHp > bestPrimary || (effHp === bestPrimary && beaconDist < bestSecondary)) {
+          bestPrimary = effHp;
+          bestSecondary = beaconDist;
+          best = enemy;
+        }
+      } else if (priority === 'weakest') {
+        const effHp = enemy.hp + enemy.shield;
+        if (effHp < bestPrimary || (effHp === bestPrimary && beaconDist < bestSecondary)) {
+          bestPrimary = effHp;
+          bestSecondary = beaconDist;
+          best = enemy;
+        }
+      } else {
+        // 'nearest': prioritize enemies closest to Ark Beacon (or closest threat)
+        if (beaconDist < bestPrimary) {
+          bestPrimary = beaconDist;
+          best = enemy;
+        }
       }
     }
     return best;
@@ -2795,6 +4389,76 @@ export class GameEngine implements IGameController {
         break;
       }
 
+      case 'railgun_spire': {
+        const dx = target.x - wx;
+        const dz = target.z - wz;
+        const len = Math.max(0.01, Math.hypot(dx, dz));
+        const dirX = dx / len;
+        const dirZ = dz / len;
+        const beamLen = Math.max(len + 3.5, effectiveRange);
+        const endX = wx + dirX * beamLen;
+        const endZ = wz + dirZ * beamLen;
+
+        const pierceCount = lvStats.pierceCount ?? 3;
+        const armorIgnore = lvStats.armorIgnore ?? 0.6;
+
+        // Collect all valid enemies along the hypersonic rail line
+        const hits: Array<{ enemy: EnemyEntity; projDist: number }> = [];
+        for (const enemy of this.enemies) {
+          if (enemy.hp <= 0) continue;
+          if (enemy.isGuardian && !enemy.guardianAggro) continue;
+          const ex = enemy.x - wx;
+          const ez = enemy.z - wz;
+          const along = ex * dirX + ez * dirZ;
+          if (along < -0.5 || along > beamLen) continue;
+          const perp = Math.abs(ex * -dirZ + ez * dirX);
+          const hitTol = ENEMIES[enemy.enemyId].collisionRadius + 0.85;
+          if (perp <= hitTol) {
+            hits.push({ enemy, projDist: along });
+          }
+        }
+        hits.sort((a, b) => a.projDist - b.projDist);
+
+        // Ensure primary target is always hit even on tiny floating-point edge
+        if (hits.length === 0 || !hits.some((h) => h.enemy.uid === target.uid)) {
+          hits.unshift({ enemy: target, projDist: len });
+        }
+
+        const fromVec = new THREE.Vector3(wx, wy, wz);
+        const toVec = new THREE.Vector3(endX, Math.max(0.9, target.y + 0.85), endZ);
+        this.vfx.spawnTracer(fromVec, toVec, '#e0f2fe', 0.24);
+        this.vfx.spawnTracer(fromVec, toVec, '#60a5fa', 0.36);
+        this.vfx.spawnShockwave(new THREE.Vector3(wx, 0.3, wz), 3.0, '#60a5fa', 0.32);
+        audioEngine.playRailgunShot();
+
+        const capped = hits.slice(0, pierceCount);
+        for (let hIdx = 0; hIdx < capped.length; hIdx++) {
+          const hitEnemy = capped[hIdx].enemy;
+          if (hitEnemy.hp <= 0) continue;
+          this.vfx.spawnBurst(
+            new THREE.Vector3(hitEnemy.x, hitEnemy.y + 0.9, hitEnemy.z),
+            '#60a5fa',
+            8,
+            9,
+            0.22
+          );
+          this.damageEnemy(
+            hitEnemy,
+            damage,
+            'tower',
+            hIdx === 0 && ENEMIES[hitEnemy.enemyId].isBoss,
+            tower,
+            '#93c5fd',
+            false,
+            armorIgnore
+          );
+          if (hIdx === 0 && towerArcChance > 0 && Math.random() < towerArcChance) {
+            this.triggerChainLightningProc(hitEnemy, 'tower', tower);
+          }
+        }
+        break;
+      }
+
       default:
         break;
     }
@@ -2837,8 +4501,10 @@ export class GameEngine implements IGameController {
       if (this.selectedTowerUid === tower.uid) {
         this.setSelectedTower(null);
       }
+      this.removeTowerDrones(tower.uid);
       this.entitiesRoot.remove(tower.rig.group);
       disposeObject3D(tower.rig.group);
+      this.recomputePowerGrid();
       this.vfx.spawnExplosion(new THREE.Vector3(tower.x, 1.0, tower.z), 3.4, '#fb923c');
       audioEngine.playExplosion(false);
     }
@@ -2971,6 +4637,65 @@ export class GameEngine implements IGameController {
         continue;
       }
 
+      // Living Wasteland Day Guardian AI (dormant orbit / proximity aggro / home leash)
+      if (enemy.isGuardian) {
+        const homeX = enemy.guardianHomeX ?? enemy.x;
+        const homeZ = enemy.guardianHomeZ ?? enemy.z;
+        const distPlayerToEnemy = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
+        const distPlayerToHome = dist2D(homeX, homeZ, this.playerX, this.playerZ);
+
+        if (!enemy.guardianAggro) {
+          if (distPlayerToEnemy <= GUARDIAN_AGGRO_RADIUS) {
+            this.aggroGuardian(enemy);
+          }
+        } else if (distPlayerToHome > GUARDIAN_LEASH_RADIUS) {
+          enemy.guardianAggro = false;
+        }
+
+        if (!enemy.guardianAggro) {
+          const orbitRadius = 3.2;
+          const orbitAngle = this.simTime * 0.65 + enemy.uid * 1.37;
+          const goalX = homeX + Math.cos(orbitAngle) * orbitRadius;
+          const goalZ = homeZ + Math.sin(orbitAngle) * orbitRadius;
+          const gdx = goalX - enemy.x;
+          const gdz = goalZ - enemy.z;
+          const gDist = Math.hypot(gdx, gdz);
+          const distFromHome = dist2D(enemy.x, enemy.z, homeX, homeZ);
+          const moveSpeed =
+            enemy.speed * (1 - enemy.chillStrength) * (distFromHome > 5.0 ? 0.9 : 0.42);
+          let currentSpeed = 0;
+
+          if (gDist > 0.25) {
+            const step = Math.min(gDist, moveSpeed * dt);
+            enemy.x += (gdx / gDist) * step;
+            enemy.z += (gdz / gDist) * step;
+            enemy.yaw = lerpAngle(enemy.yaw, Math.atan2(gdx, gdz), 1 - Math.exp(-8 * dt));
+            currentSpeed = moveSpeed;
+
+            const pos = { x: enemy.x, z: enemy.z };
+            if (!cfg.isFlying) {
+              resolveCircleCollisions(
+                pos,
+                cfg.collisionRadius,
+                ARENA_PLAYABLE_LIMIT,
+                this.environment.obstacles,
+                [{ x: 0, z: 0, radius: BEACON_COLLISION_RADIUS }]
+              );
+            } else {
+              pos.x = clamp(pos.x, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+              pos.z = clamp(pos.z, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+            }
+            enemy.x = pos.x;
+            enemy.z = pos.z;
+          }
+
+          enemy.rig.group.position.set(enemy.x, enemy.y, enemy.z);
+          enemy.rig.group.rotation.y = enemy.yaw;
+          enemy.rig.update(this.simTime, dt, currentSpeed);
+          continue;
+        }
+      }
+
       // Boss Special Attacks
       if (cfg.isBoss && cfg.specialAttacks) {
         const handled = this.updateBossSpecials(enemy, dt);
@@ -3082,7 +4807,7 @@ export class GameEngine implements IGameController {
         enemy.x = pos.x;
         enemy.z = pos.z;
       } else if (enemy.attackTimer <= 0) {
-        enemy.attackTimer = cfg.attackCooldown;
+        enemy.attackTimer = cfg.attackCooldown * (enemy.phase2Triggered ? 0.8 : 1.0);
         this.performEnemyStandardAttack(enemy, target);
       }
 
@@ -3099,6 +4824,11 @@ export class GameEngine implements IGameController {
     radius: number;
     tower?: TowerEntity;
   } {
+    // Aggroed Wasteland Guardians always chase & engage Echo-7
+    if (enemy.isGuardian) {
+      return { kind: 'player', x: this.playerX, z: this.playerZ, radius: PLAYER_RADIUS };
+    }
+
     const cfg = ENEMIES[enemy.enemyId];
     const distPlayer = dist2D(enemy.x, enemy.z, this.playerX, this.playerZ);
 
@@ -3395,7 +5125,7 @@ export class GameEngine implements IGameController {
       if ((boss.skillCooldowns[sk.id] ?? 0) > 0) continue;
       if (sk.hpThreshold !== undefined && hpRatio > sk.hpThreshold) continue;
 
-      boss.skillCooldowns[sk.id] = sk.cooldown;
+      boss.skillCooldowns[sk.id] = sk.cooldown * (boss.phase2Triggered ? 0.8 : 1.0);
       const targetX = distToPlayer < distToCore ? this.playerX : 0;
       const targetZ = distToPlayer < distToCore ? this.playerZ : 0;
       const dx = targetX - boss.x;
@@ -3486,15 +5216,22 @@ export class GameEngine implements IGameController {
     isCrit: boolean,
     sourceTower?: TowerEntity,
     textColor?: string,
-    silentDot = false
+    silentDot = false,
+    armorIgnore = 0
   ): void {
     if (enemy.hp <= 0) return;
+
+    // Taking any damage immediately awakens a dormant Wasteland Guardian
+    if (enemy.isGuardian && !enemy.guardianAggro) {
+      this.aggroGuardian(enemy);
+    }
 
     const cfg = ENEMIES[enemy.enemyId];
     const stats = this.upgradeSystem.getStats();
 
-    // Armor + Armor Shred
-    const effArmor = clamp(enemy.armor - stats.armorShred - enemy.tempArmorShred, 0, 0.75);
+    // Armor + Armor Shred + Weapon/Railgun Armor Penetration
+    const baseArmor = clamp(enemy.armor - stats.armorShred - enemy.tempArmorShred, 0, 0.75);
+    const effArmor = baseArmor * (1 - clamp(armorIgnore, 0, 1));
     let dmg = rawDamage * (1 - effArmor);
 
     // Chilled / Brittle bonus damage
@@ -3539,9 +5276,9 @@ export class GameEngine implements IGameController {
       if (displayDmg >= 2) {
         const col = isCrit ? '#fde047' : textColor ?? '#f8fafc';
         this.spawnFloatingText(
-          enemy.x + (Math.random() - 0.5) * 0.6,
+          enemy.x + (Math.random() - 0.5) * 1.1,
           enemy.y + (cfg.isBoss ? 3.2 : 1.5),
-          enemy.z,
+          enemy.z + (Math.random() - 0.5) * 1.1,
           isCrit ? `${displayDmg}!` : `${displayDmg}`,
           col,
           isCrit ? 1.25 : 0.92
@@ -3551,9 +5288,60 @@ export class GameEngine implements IGameController {
 
     enemy.rig.setHealthRatio(enemy.hp / Math.max(1, enemy.maxHp));
 
+    // Boss Phase 2 Enrage at 50% HP
+    if (
+      cfg.isBoss &&
+      !enemy.phase2Triggered &&
+      enemy.hp > 0 &&
+      enemy.hp <= enemy.maxHp * 0.5 &&
+      !this.isDebugKill
+    ) {
+      this.triggerBossPhase2Enrage(enemy);
+    }
+
     if (enemy.hp <= 0) {
       this.handleEnemyKilled(enemy, source, sourceTower);
     }
+  }
+
+  private triggerBossPhase2Enrage(boss: EnemyEntity): void {
+    boss.phase2Triggered = true;
+    boss.speed *= 1.15;
+    // Immediately reduce remaining cooldowns by 20%
+    boss.attackTimer *= 0.8;
+    for (const key of Object.keys(boss.skillCooldowns)) {
+      boss.skillCooldowns[key] *= 0.8;
+    }
+
+    const cfg = ENEMIES[boss.enemyId];
+    const pos = new THREE.Vector3(boss.x, 0.35, boss.z);
+    this.vfx.spawnShockwave(pos, 14.5, '#ef4444', 0.85);
+    this.vfx.spawnShockwave(pos, 9.5, '#fb923c', 0.6);
+    this.vfx.spawnExplosion(new THREE.Vector3(boss.x, 1.8, boss.z), 6.5, '#dc2626');
+    audioEngine.playWaveStart(true);
+    this.addCameraShake(1.15);
+
+    // Immediate burst shockwave around the enraged Boss (radius 10m)
+    const burstRadius = 10.0;
+    const burstDmg = Math.round(boss.damage * 0.65);
+    if (dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= burstRadius) {
+      this.damagePlayer(burstDmg);
+    }
+    for (let t = this.towers.length - 1; t >= 0; t--) {
+      const tw = this.towers[t];
+      if (dist2D(boss.x, boss.z, tw.x, tw.z) <= burstRadius) {
+        this.damageTower(tw, burstDmg);
+      }
+    }
+
+    this.showBanner(
+      '领主二阶段狂暴！',
+      `${cfg.name} 进入过载形态 · 攻击节奏 +20%`,
+      '#ef4444',
+      4.2
+    );
+    this.spawnFloatingText(boss.x, 4.4, boss.z, 'PHASE II · 狂暴!', '#ef4444', 1.5);
+    this.broadcastSnapshot();
   }
 
   private handleEnemyKilled(
@@ -3573,12 +5361,25 @@ export class GameEngine implements IGameController {
     disposeObject3D(enemy.rig.group);
 
     this.runStats.enemiesKilled += 1;
-    this.runStats.score += cfg.isBoss ? 2500 : cfg.xpDrop * 4;
+    if (!this.isDebugKill) {
+      this.comboCount += 1;
+      this.comboTimer = COMBO_DURATION;
+    }
+    const baseKillScore = cfg.isBoss ? 2500 : cfg.xpDrop * 4;
+    this.runStats.score += Math.round(baseKillScore * this.getComboScoreMultiplier());
     if (cfg.isBoss) {
       this.runStats.bossesKilled += 1;
+      if (!this.isDebugKill) {
+        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+      }
       const bossChrono = Math.round(cfg.chronoShardDrop * diffCfg.chronoShardMult);
       this.runStats.chronoShardsEarned += bossChrono;
       this.spawnFloatingText(enemy.x, 3.6, enemy.z, `+${bossChrono} 时空碎片!`, '#fde047', 1.45);
+      if (enemy.enemyId === 'rift_behemoth') {
+        this.tryUnlockAchievement('ach_titan_slayer');
+      } else if (enemy.enemyId === 'overlord_leviathan') {
+        this.tryUnlockAchievement('ach_dawn_of_terra');
+      }
       // Drop music back to night if no other boss remains
       if (!this.enemies.some((e) => ENEMIES[e.enemyId].isBoss)) {
         audioEngine.setGameIntensity('night');
@@ -3659,6 +5460,14 @@ export class GameEngine implements IGameController {
     }
     if (this.playerHp < this.playerMaxHp * 0.78 && Math.random() < (cfg.isBoss ? 1.0 : 0.08)) {
       this.spawnPickup('heal', enemy.x, enemy.z, Math.round(this.playerMaxHp * 0.16));
+    }
+
+    // Living Wasteland Guardian bonus bounty (+12 Scrap, +4 Crystal, +25 XP)
+    if (enemy.isGuardian) {
+      this.spawnPickup('scrap', enemy.x, enemy.z, 12);
+      this.spawnPickup('crystal', enemy.x, enemy.z, 4);
+      this.spawnPickup('xp', enemy.x, enemy.z, 25);
+      this.spawnFloatingText(enemy.x, 2.6, enemy.z, '守卫击破! +12废料 +4晶核', '#f59e0b', 1.15);
     }
   }
 
@@ -3826,10 +5635,44 @@ export class GameEngine implements IGameController {
 
               const hitX = enemy.x;
               const hitZ = enemy.z;
-              this.damageEnemy(enemy, proj.damage, proj.owner, proj.isCrit, sourceTower);
+              // Shotgun / kinetic knockback impulse
+              if (proj.knockback && proj.knockback > 0) {
+                const pSpeed = Math.hypot(proj.vx, proj.vz);
+                if (pSpeed > 0.01) {
+                  const isBoss = ENEMIES[enemy.enemyId].isBoss;
+                  const pushDist = proj.knockback * (isBoss ? 0.08 : 0.42);
+                  enemy.x = clamp(
+                    enemy.x + (proj.vx / pSpeed) * pushDist,
+                    -ARENA_PLAYABLE_LIMIT,
+                    ARENA_PLAYABLE_LIMIT
+                  );
+                  enemy.z = clamp(
+                    enemy.z + (proj.vz / pSpeed) * pushDist,
+                    -ARENA_PLAYABLE_LIMIT,
+                    ARENA_PLAYABLE_LIMIT
+                  );
+                }
+              }
+
+              this.damageEnemy(
+                enemy,
+                proj.damage,
+                proj.owner,
+                proj.isCrit,
+                sourceTower,
+                undefined,
+                false,
+                proj.armorIgnore ?? 0
+              );
 
               if (proj.triggerChainChance > 0 && Math.random() < proj.triggerChainChance) {
                 this.triggerChainLightningProc(enemy, proj.owner, sourceTower);
+              } else if (
+                proj.owner === 'player' &&
+                proj.isCrit &&
+                (stats.flags['valkyrie_q_crit_arc'] ?? 0) > 0
+              ) {
+                this.triggerValkyrieCritArc(enemy, Math.max(24, proj.damage * 0.45));
               }
 
               // Stormfront 4pc Evolution: Sky Bolt on every 5th player shot!
@@ -3860,11 +5703,12 @@ export class GameEngine implements IGameController {
 
           // Player bullets can also mine Resource Nodes & crack Relic Pods!
           if (!remove && proj.owner === 'player') {
+            const miningMult = WEAPON_MODES[this.weaponMode].miningMult;
             for (let nIdx = this.resourceNodes.length - 1; nIdx >= 0; nIdx--) {
               const node = this.resourceNodes[nIdx];
               if (node.kind === 'field_log') continue;
               if (distSq2D(proj.x, proj.z, node.x, node.z) <= 1.65 * 1.65) {
-                this.damageResourceNode(node, proj.damage);
+                this.damageResourceNode(node, proj.damage * miningMult);
                 remove = true;
                 break;
               }
@@ -3908,6 +5752,8 @@ export class GameEngine implements IGameController {
 
     // 2. Populate Scrap Wrecks, Aether Crystal Clusters, and 5 Relic Drop Pods across the 4 Biomes
     this.spawnBiomeResourceBatch(24, 18, 5);
+    // 3. Populate Living Wasteland Day Guardians near outer-biome Relics & Crystal clusters
+    this.spawnWastelandGuardians();
   }
 
   private replenishWastelandNodes(): void {
@@ -3990,6 +5836,9 @@ export class GameEngine implements IGameController {
     for (const n of this.resourceNodes) {
       if (dist2D(x, z, n.x, n.z) < 5.5) return false;
     }
+    for (const r of WORLD_RELAYS) {
+      if (dist2D(x, z, r.worldPos[0], r.worldPos[1]) < 7.5) return false;
+    }
     return true;
   }
 
@@ -4025,6 +5874,9 @@ export class GameEngine implements IGameController {
     if (node.kind === 'relic') {
       this.runStats.relicsOpened += 1;
       this.runStats.score += 350;
+      if (this.runStats.relicsOpened >= 3) {
+        this.tryUnlockAchievement('ach_relic_hunter');
+      }
       const bonusScrap = Math.round(node.scrapAmount * stats.scrapGainMult * diffCfg.resourceDropMult);
       const bonusCrystal = Math.round(node.crystalAmount * stats.crystalGainMult * diffCfg.resourceDropMult);
       if (bonusScrap > 0) this.spawnPickup('scrap', node.x, node.z, bonusScrap);
@@ -4077,6 +5929,9 @@ export class GameEngine implements IGameController {
         disposeObject3D(node.rig.group);
 
         metaStore.unlockFieldLog(log.id);
+        if (metaStore.getProfile().unlockedLogIds.length >= 4) {
+          this.tryUnlockAchievement('ach_wasteland_archivist');
+        }
         this.scrap += log.rewardScrap;
         this.crystal += log.rewardCrystal;
         this.runStats.scrapHarvested += log.rewardScrap;
@@ -4217,19 +6072,22 @@ export class GameEngine implements IGameController {
     if (amount <= 0) return;
     this.xp += amount;
 
-    let leveledUp = false;
+    let levelsGained = 0;
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level += 1;
       this.xpToNext = getXpForNextLevel(this.level);
-      leveledUp = true;
-      this.enqueueDraft('level_up');
+      levelsGained += 1;
     }
 
-    if (leveledUp) {
+    if (levelsGained > 0) {
+      this.syncPlayerLevelAndEvolution(true);
       audioEngine.playLevelUp();
       this.vfx.spawnLevelUpPillar(new THREE.Vector3(this.playerX, 0, this.playerZ));
       this.spawnFloatingText(this.playerX, 3.0, this.playerZ, `LEVEL UP! LV.${this.level}`, '#fde047', 1.4);
+      for (let i = 0; i < levelsGained; i++) {
+        this.enqueueDraft('level_up');
+      }
       this.broadcastSnapshot();
     }
   }
@@ -4352,16 +6210,921 @@ export class GameEngine implements IGameController {
   }
 
   // ==========================================================================
+  // Living Wasteland Day Guardians, Wave Warning Chevrons, Combo & Medals (V3)
+  // ==========================================================================
+
+  private spawnWastelandGuardians(): void {
+    const existingGuardians = this.enemies.filter((e) => e.isGuardian);
+    const maxGuardians = 6;
+    if (existingGuardians.length >= maxGuardians) return;
+
+    const targetTotal = 5;
+    let remainingSlots = Math.max(0, targetTotal - existingGuardians.length);
+    if (remainingSlots === 0) return;
+
+    // Prioritize outer-biome Relic Drop Pods, then rare Crystal clusters (strictly r >= 34m)
+    const relicNodes = this.resourceNodes.filter(
+      (n) => n.kind === 'relic' && dist2D(0, 0, n.x, n.z) >= GUARDIAN_SAFE_RADIUS
+    );
+    const crystalNodes = this.resourceNodes.filter(
+      (n) => n.kind === 'crystal' && dist2D(0, 0, n.x, n.z) >= GUARDIAN_SAFE_RADIUS
+    );
+    const candidateNodes = [...relicNodes, ...crystalNodes];
+
+    for (const node of candidateNodes) {
+      if (remainingSlots <= 0) break;
+      // Avoid spawning right on top of Echo-7 or on a node already guarded
+      if (dist2D(node.x, node.z, this.playerX, this.playerZ) < 18) continue;
+      const alreadyGuarded = this.enemies.some(
+        (e) =>
+          e.isGuardian &&
+          dist2D(e.guardianHomeX ?? e.x, e.guardianHomeZ ?? e.z, node.x, node.z) < 9.0
+      );
+      if (alreadyGuarded) continue;
+
+      const biome = getBiomeAt(node.x, node.z);
+      let enemyId: EnemyId = 'skitterling';
+      let spawnCount = 1;
+
+      if (biome === 'sunken_relay') {
+        enemyId = 'spore_spitter';
+        spawnCount = 1;
+      } else if (biome === 'obsidian_rift') {
+        enemyId = 'phase_stalker';
+        spawnCount = 1;
+      } else {
+        // crystal_crater / ashen_flats -> 1-2 skitterlings
+        enemyId = 'skitterling';
+        spawnCount = node.kind === 'relic' && remainingSlots >= 2 ? 2 : 1;
+      }
+
+      for (let k = 0; k < spawnCount && remainingSlots > 0; k++) {
+        this.spawnGuardianNear(enemyId, node.x, node.z, k);
+        remainingSlots--;
+      }
+    }
+  }
+
+  private spawnGuardianNear(enemyId: EnemyId, homeX: number, homeZ: number, slotIndex: number): void {
+    const angle = slotIndex * Math.PI + Math.random() * 1.4;
+    const offset = 3.0;
+    let gx = clamp(homeX + Math.cos(angle) * offset, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+    let gz = clamp(homeZ + Math.sin(angle) * offset, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+
+    // Ensure spawned position also respects Outpost Dawn safe radius (r >= 34m)
+    const r = Math.hypot(gx, gz);
+    if (r < GUARDIAN_SAFE_RADIUS && r > 0.01) {
+      gx = (gx / r) * GUARDIAN_SAFE_RADIUS;
+      gz = (gz / r) * GUARDIAN_SAFE_RADIUS;
+    }
+
+    const guardian = this.spawnEnemyAt(enemyId, gx, gz, 1.0);
+    guardian.isGuardian = true;
+    guardian.guardianHomeX = homeX;
+    guardian.guardianHomeZ = homeZ;
+    guardian.guardianAggro = false;
+  }
+
+  private aggroGuardian(enemy: EnemyEntity): void {
+    if (enemy.guardianAggro) return;
+    enemy.guardianAggro = true;
+    this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.25, enemy.z), 4.5, '#f59e0b', 0.45);
+    audioEngine.playAlert();
+    this.spawnFloatingText(enemy.x, enemy.y + 2.0, enemy.z, '警戒!', '#f59e0b', 1.05);
+  }
+
+  private clearWaveWarningChevrons(): void {
+    while (this.waveWarningGroup.children.length > 0) {
+      const child = this.waveWarningGroup.children[0];
+      this.waveWarningGroup.remove(child);
+      disposeObject3D(child);
+    }
+    this.waveWarningChevrons = [];
+  }
+
+  private rebuildWaveWarningChevrons(): void {
+    this.clearWaveWarningChevrons();
+    if (this.screen === 'title') return;
+
+    // Double-chevron decal shape (tip at -Y -> points along +Z after rotateX(-PI/2))
+    const shape = new THREE.Shape();
+    shape.moveTo(0, -1.35);
+    shape.lineTo(1.75, 0.35);
+    shape.lineTo(1.22, 0.85);
+    shape.lineTo(0, -0.32);
+    shape.lineTo(-1.22, 0.85);
+    shape.lineTo(-1.75, 0.35);
+    shape.closePath();
+
+    const baseGeo = new THREE.ShapeGeometry(shape);
+    baseGeo.rotateX(-Math.PI / 2);
+
+    const crimsonHdr = new THREE.Color('#ef4444').multiplyScalar(1.65);
+
+    for (const dir of this.currentWaveConfig.directions) {
+      const dirVec = directionToVector(dir);
+      const dirGroup = new THREE.Group();
+      dirGroup.position.set(
+        dirVec.x * WAVE_WARNING_RADIUS,
+        0.09,
+        dirVec.z * WAVE_WARNING_RADIUS
+      );
+      // Point INWARD toward (0, 0)
+      dirGroup.rotation.y = Math.atan2(-dirVec.x, -dirVec.z);
+
+      const materials: THREE.MeshBasicMaterial[] = [];
+      const offsets = [0.95, -0.95];
+      for (const localZ of offsets) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: crimsonHdr.clone(),
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const mesh = new THREE.Mesh(baseGeo.clone(), mat);
+        mesh.position.set(0, 0, localZ);
+        dirGroup.add(mesh);
+        materials.push(mat);
+      }
+
+      this.waveWarningGroup.add(dirGroup);
+      this.waveWarningChevrons.push({
+        group: dirGroup,
+        dirX: dirVec.x,
+        dirZ: dirVec.z,
+        materials,
+      });
+    }
+
+    baseGeo.dispose();
+    this.updateWaveWarningChevrons();
+  }
+
+  private updateWaveWarningChevrons(): void {
+    if (this.waveWarningChevrons.length === 0) return;
+
+    const isDay = this.phase === 'day';
+    const glide = isDay ? ((this.simTime * 0.95) % 1) * 1.6 - 0.8 : 0;
+
+    for (let i = 0; i < this.waveWarningChevrons.length; i++) {
+      const entry = this.waveWarningChevrons[i];
+      const radius = WAVE_WARNING_RADIUS - glide;
+      entry.group.position.set(entry.dirX * radius, 0.09, entry.dirZ * radius);
+
+      for (let mIdx = 0; mIdx < entry.materials.length; mIdx++) {
+        const mat = entry.materials[mIdx];
+        if (isDay) {
+          const wave = 0.5 + 0.5 * Math.sin(this.simTime * 5.0 + mIdx * 0.85 - i * 0.4);
+          mat.opacity = 0.32 + wave * 0.52;
+        } else {
+          const wave = 0.5 + 0.5 * Math.sin(this.simTime * 2.4 + mIdx * 0.6);
+          mat.opacity = 0.14 + wave * 0.14;
+        }
+      }
+    }
+  }
+
+  private getComboFireRateMultiplier(): number {
+    if (this.comboCount >= 30) return 1.15;
+    if (this.comboCount >= 15) return 1.1;
+    if (this.comboCount >= 5) return 1.05;
+    return 1.0;
+  }
+
+  private getComboScoreMultiplier(): number {
+    if (this.comboCount >= 30) return 1.4;
+    if (this.comboCount >= 15) return 1.25;
+    if (this.comboCount >= 5) return 1.1;
+    return 1.0;
+  }
+
+  private getComboTierLabel(): string | null {
+    if (this.comboCount >= 30) return '虚空屠戮者';
+    if (this.comboCount >= 15) return '势不可挡';
+    if (this.comboCount >= 5) return '连杀热潮';
+    return null;
+  }
+
+  private tryUnlockAchievement(id: AchievementId): void {
+    const { newlyUnlocked, rewardShards } = metaStore.unlockAchievement(id);
+    if (!newlyUnlocked) return;
+
+    const cfg = ACHIEVEMENTS[id];
+    this.runStats.chronoShardsEarned += rewardShards;
+    this.chronoAlreadyCommitted += rewardShards;
+    audioEngine.playLevelUp();
+
+    this.achievementToastQueue.push(cfg);
+    if (!this.activeAchievementToast) {
+      this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+      this.achievementToastTimer = 4.5;
+    }
+
+    this.spawnFloatingText(
+      this.playerX,
+      3.3,
+      this.playerZ,
+      `勋章解锁 · ${cfg.name} (+${rewardShards}碎片)`,
+      '#fde047',
+      1.35
+    );
+    this.broadcastSnapshot();
+  }
+
+  private updateAchievementToasts(dt: number): void {
+    if (!this.activeAchievementToast) {
+      if (this.achievementToastQueue.length > 0) {
+        this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+        this.achievementToastTimer = 4.5;
+      }
+      return;
+    }
+    this.achievementToastTimer -= dt;
+    if (this.achievementToastTimer <= 0) {
+      this.activeAchievementToast = this.achievementToastQueue.shift() ?? null;
+      this.achievementToastTimer = this.activeAchievementToast ? 4.5 : 0;
+    }
+  }
+
+  // ==========================================================================
+  // V4.0 Dyson Power Grid, Orbital Megastructure, World Relays, Drones & Weather
+  // ==========================================================================
+
+  private getCapturedRelayIds(): string[] {
+    const ids: string[] = [];
+    for (const r of this.worldRelays) {
+      if (r.captured) ids.push(r.config.id);
+    }
+    return ids;
+  }
+
+  private computeArkMegastructurePct(): number {
+    if (this.screen === 'title') return 45;
+    if (this.screen === 'victory' || this.isEndless) return 100;
+    const capturedCount = this.getCapturedRelayIds().length;
+    return Math.min(100, Math.round((this.runStats.wavesCleared / 10) * 85 + capturedCount * 7.5));
+  }
+
+  private computeWeatherState(isBossAlive: boolean): WeatherState {
+    if (this.screen === 'title') return 'clear';
+    if (isBossAlive || (this.phase === 'night' && this.currentWaveConfig.isBossWave)) {
+      return 'crimson_eclipse';
+    }
+    if (this.phase === 'night' && this.waveNumber >= 4) {
+      return 'ion_storm';
+    }
+    if (this.phase === 'night' || this.waveNumber >= 2) {
+      return 'dust_wind';
+    }
+    return 'clear';
+  }
+
+  private updateDysonSystems(
+    dt: number,
+    ringPct: number,
+    isBoss: boolean,
+    centerX: number,
+    centerZ: number
+  ): void {
+    this.skyDome.update(this.simTime, this.nightFactor, isBoss, this.weatherState);
+    this.orbitalArkRing.update(this.simTime, dt, ringPct, this.nightFactor);
+    this.powerGridVisuals.update(this.simTime, dt, this.powerEfficiency, this.powerOverdrive);
+    this.orbitalRocketSystem.update(dt);
+    this.weatherSystem.update(dt, this.simTime, this.weatherState, centerX, centerZ);
+
+    // Process staggered celebratory rocket salvos
+    for (let i = this.pendingRocketSalvos.length - 1; i >= 0; i--) {
+      const salvo = this.pendingRocketSalvos[i];
+      salvo.timer -= dt;
+      if (salvo.timer <= 0) {
+        this.pendingRocketSalvos.splice(i, 1);
+        this.orbitalRocketSystem.launchFrom(salvo.x, salvo.y, salvo.z, salvo.color);
+        audioEngine.playRocketLaunch();
+      }
+    }
+  }
+
+  private updateOrbitalSupplyRockets(dt: number): void {
+    if (this.phase !== 'day') return;
+    const solars = this.towers.filter((t) => t.towerId === 'solar_collector');
+    if (solars.length === 0) return;
+
+    this.solarRocketTimer -= dt;
+    if (this.solarRocketTimer <= 0) {
+      this.solarRocketTimer = 12.0;
+      const launcher = solars[this.solarRocketCursor % solars.length];
+      this.solarRocketCursor += 1;
+      if (launcher) {
+        this.orbitalRocketSystem.launchFrom(launcher.x, 3.2, launcher.z, '#facc15');
+        audioEngine.playRocketLaunch();
+      }
+    }
+  }
+
+  private recomputePowerGrid(): void {
+    let produced = POWER_CONSTANTS.beaconBasePowerMw;
+    let consumed = 0;
+
+    for (const tower of this.towers) {
+      const pmw = TOWERS[tower.towerId].levels[tower.level - 1].powerMw;
+      if (pmw > 0) {
+        produced += pmw;
+      } else if (pmw < 0) {
+        consumed += Math.abs(pmw);
+      }
+    }
+
+    for (const relay of this.worldRelays) {
+      if (relay.captured) {
+        produced += relay.config.powerBonusMw;
+      }
+    }
+
+    // V5 Dyson Halo back-unit grants +15 MW directly to the power grid
+    if (this.equippedBackUnit === 'gear_b_dyson_halo') {
+      produced += 15;
+    }
+
+    this.powerProducedMw = produced;
+    this.powerConsumedMw = consumed;
+    this.powerOverdrive =
+      consumed > 0 ? produced >= consumed * POWER_CONSTANTS.surplusOverdriveRatio : true;
+    this.powerEfficiency =
+      consumed <= produced
+        ? 1.0
+        : Math.max(POWER_CONSTANTS.lowPowerMinEfficiency, produced / Math.max(1, consumed));
+
+    // Build radial spanning tree of visual 3D Power Conduits
+    const links: PowerLinkEndpoint[] = [];
+    const beaconX = 0;
+    const beaconY = 4.2;
+    const beaconZ = 0;
+
+    // Power sources: Ark Beacon + Solar Collectors + Captured Relays
+    interface PowerNode {
+      x: number;
+      y: number;
+      z: number;
+      uid: number;
+      isBeacon: boolean;
+    }
+    const powerSources: PowerNode[] = [
+      { x: beaconX, y: beaconY, z: beaconZ, uid: -1, isBeacon: true },
+    ];
+
+    const solarTowers = this.towers
+      .filter((t) => t.towerId === 'solar_collector')
+      .sort((a, b) => distSq2D(0, 0, a.x, a.z) - distSq2D(0, 0, b.x, b.z));
+
+    for (const solar of solarTowers) {
+      let nearest = powerSources[0];
+      let bestDistSq = distSq2D(solar.x, solar.z, nearest.x, nearest.z);
+      for (const src of powerSources) {
+        const dSq = distSq2D(solar.x, solar.z, src.x, src.z);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          nearest = src;
+        }
+      }
+      solar.isPowered = true;
+      links.push({
+        fromX: nearest.x,
+        fromY: nearest.y,
+        fromZ: nearest.z,
+        toX: solar.x,
+        toY: 2.6,
+        toZ: solar.z,
+      });
+      powerSources.push({ x: solar.x, y: 2.6, z: solar.z, uid: solar.uid, isBeacon: false });
+    }
+
+    // Captured World Relays shoot dramatic high-energy transmission conduits straight to Ark Beacon
+    for (const relay of this.worldRelays) {
+      if (!relay.captured) continue;
+      const anchor = relay.rig.getBeamAnchor();
+      links.push({
+        fromX: anchor.x,
+        fromY: anchor.y,
+        fromZ: anchor.z,
+        toX: beaconX,
+        toY: beaconY,
+        toZ: beaconZ,
+        isRelay: true,
+      });
+      powerSources.push({ x: anchor.x, y: anchor.y, z: anchor.z, uid: -2, isBeacon: false });
+    }
+
+    // Connect all defense / utility towers to nearest power source within powerLinkRange (or Beacon within 28m)
+    const linkRangeSq = POWER_CONSTANTS.powerLinkRange * POWER_CONSTANTS.powerLinkRange;
+    const beaconFallbackSq = 28 * 28;
+
+    for (const tower of this.towers) {
+      if (tower.towerId === 'solar_collector') continue;
+      const lvStats = TOWERS[tower.towerId].levels[tower.level - 1];
+
+      let bestSrc: PowerNode | null = null;
+      let bestDistSq = linkRangeSq;
+      for (const src of powerSources) {
+        const dSq = distSq2D(tower.x, tower.z, src.x, src.z);
+        if (dSq <= bestDistSq) {
+          bestDistSq = dSq;
+          bestSrc = src;
+        }
+      }
+
+      if (!bestSrc && distSq2D(tower.x, tower.z, beaconX, beaconZ) <= beaconFallbackSq) {
+        bestSrc = powerSources[0];
+      }
+
+      if (bestSrc) {
+        tower.isPowered = true;
+        // Skip visual cable clutter on zero-power passive walls unless directly linked to solar/beacon? Keep clean grid for powered consumers!
+        if (lvStats.powerMw < 0) {
+          links.push({
+            fromX: bestSrc.x,
+            fromY: bestSrc.y,
+            fromZ: bestSrc.z,
+            toX: tower.x,
+            toY: 2.0,
+            toZ: tower.z,
+          });
+        }
+      } else {
+        tower.isPowered = lvStats.powerMw >= 0;
+      }
+    }
+
+    this.powerGridVisuals.rebuildLinks(links);
+  }
+
+  private spawnWorldRelays(): void {
+    for (const cfg of WORLD_RELAYS) {
+      const [rx, rz] = cfg.worldPos;
+      const rig = createWorldRelayMesh(cfg);
+      rig.group.position.set(rx, 0, rz);
+      this.entitiesRoot.add(rig.group);
+      this.worldRelays.push({
+        config: cfg,
+        x: rx,
+        z: rz,
+        captureProgress: 0,
+        captured: false,
+        rig,
+      });
+    }
+  }
+
+  private updateWorldRelays(dt: number): void {
+    this.capturingRelay = null;
+
+    for (const relay of this.worldRelays) {
+      if (!relay.captured) {
+        const dist = dist2D(this.playerX, this.playerZ, relay.x, relay.z);
+        if (dist <= 7.5) {
+          relay.captureProgress = Math.min(
+            1,
+            relay.captureProgress + dt / Math.max(0.5, relay.config.captureSeconds)
+          );
+          this.capturingRelay = {
+            id: relay.config.id,
+            name: relay.config.name,
+            progress: relay.captureProgress,
+          };
+          if (Math.random() < dt * 4.5) {
+            this.vfx.spawnBurst(
+              new THREE.Vector3(relay.x, 1.5, relay.z),
+              relay.config.accentColor,
+              4,
+              5,
+              0.16
+            );
+          }
+          if (relay.captureProgress >= 1) {
+            this.completeRelayCapture(relay);
+          }
+        }
+      }
+      relay.rig.update(this.simTime, dt, relay.captureProgress, relay.captured);
+    }
+  }
+
+  private completeRelayCapture(relay: WorldRelayEntity): void {
+    if (relay.captured) return;
+    relay.captured = true;
+    relay.captureProgress = 1;
+    this.capturingRelay = null;
+    this.runStats.score += 600;
+
+    audioEngine.playRelayCaptured();
+    this.vfx.spawnLevelUpPillar(new THREE.Vector3(relay.x, 0, relay.z));
+    this.vfx.spawnShockwave(
+      new THREE.Vector3(relay.x, 0.25, relay.z),
+      11.5,
+      relay.config.accentColor,
+      0.75
+    );
+    this.addCameraShake(0.45);
+    this.orbitalRocketSystem.launchFrom(relay.x, 4.0, relay.z, relay.config.accentColor);
+    audioEngine.playRocketLaunch();
+
+    this.recomputePowerGrid();
+
+    this.spawnFloatingText(
+      relay.x,
+      3.4,
+      relay.z,
+      `中继并网! +${relay.config.powerBonusMw} MW`,
+      relay.config.accentColor,
+      1.35
+    );
+    this.showBanner(
+      `中继站并网 · ${relay.config.name}`,
+      `+${relay.config.powerBonusMw} MW 永久电网功率 · 每波 +${relay.config.waveScrapBonus}废料 +${relay.config.waveCrystalBonus}晶核`,
+      relay.config.accentColor,
+      4.5
+    );
+    this.narrative.triggerCustom(
+      'A.R.I.A.',
+      '方舟战略核心 AI',
+      `${relay.config.name}已接入曙光前哨电网！永久供电 +${relay.config.powerBonusMw} MW，每波次将自动回传 +${relay.config.waveScrapBonus} 废料与 +${relay.config.waveCrystalBonus} 晶核。`,
+      6.0,
+      'urgent'
+    );
+    this.broadcastSnapshot();
+  }
+
+  private spawnArkBuilderDrones(): void {
+    for (let i = 0; i < 2; i++) {
+      const ang = i * Math.PI + 0.5;
+      const dx = Math.cos(ang) * 7.5;
+      const dz = Math.sin(ang) * 7.5;
+      const rig = createAutonomousDroneMesh('builder');
+      rig.group.position.set(dx, 3.0, dz);
+      this.entitiesRoot.add(rig.group);
+      this.drones.push({
+        uid: this.uidCounter++,
+        role: 'builder',
+        ownerTowerUid: null,
+        x: dx,
+        y: 3.0,
+        z: dz,
+        yaw: ang,
+        orbitAngle: ang,
+        fireCooldown: 0,
+        weldTimer: 0,
+        weldTargetX: 0,
+        weldTargetY: 1.5,
+        weldTargetZ: 0,
+        weldBeamAccum: 0,
+        working: false,
+        rig,
+      });
+    }
+  }
+
+  private syncDroneHubDrones(tower: TowerEntity): void {
+    if (tower.towerId !== 'drone_hub') return;
+    const lvStats = TOWERS.drone_hub.levels[tower.level - 1];
+    const desired = lvStats.droneCount ?? 2;
+    const existing = this.drones.filter((d) => d.ownerTowerUid === tower.uid);
+
+    for (let i = existing.length; i < desired; i++) {
+      const ang = (i / Math.max(1, desired)) * Math.PI * 2;
+      const dx = tower.x + Math.cos(ang) * 3.5;
+      const dz = tower.z + Math.sin(ang) * 3.5;
+      const rig = createAutonomousDroneMesh('interceptor');
+      rig.group.position.set(dx, 2.7, dz);
+      this.entitiesRoot.add(rig.group);
+      this.drones.push({
+        uid: this.uidCounter++,
+        role: 'interceptor',
+        ownerTowerUid: tower.uid,
+        x: dx,
+        y: 2.7,
+        z: dz,
+        yaw: ang,
+        orbitAngle: ang,
+        fireCooldown: 0.25 + i * 0.12,
+        weldTimer: 0,
+        weldTargetX: tower.x,
+        weldTargetY: 1.2,
+        weldTargetZ: tower.z,
+        weldBeamAccum: 0,
+        working: false,
+        rig,
+      });
+    }
+  }
+
+  private removeTowerDrones(towerUid: number): void {
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const d = this.drones[i];
+      if (d.ownerTowerUid === towerUid) {
+        this.entitiesRoot.remove(d.rig.group);
+        disposeObject3D(d.rig.group);
+        this.drones.splice(i, 1);
+      }
+    }
+  }
+
+  private dispatchBuilderDrone(targetX: number, targetY: number, targetZ: number): void {
+    const builders = this.drones.filter((d) => d.role === 'builder');
+    if (builders.length === 0) return;
+
+    // Pick idle builder closest to target, or closest builder overall
+    let chosen = builders[0];
+    let bestScore = Infinity;
+    for (const b of builders) {
+      const d = dist2D(b.x, b.z, targetX, targetZ);
+      const score = d + (b.weldTimer > 0 ? 50 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        chosen = b;
+      }
+    }
+
+    chosen.weldTimer = 0.9;
+    chosen.weldTargetX = targetX;
+    chosen.weldTargetY = targetY;
+    chosen.weldTargetZ = targetZ;
+    chosen.weldBeamAccum = 0;
+    audioEngine.playDroneWhir();
+  }
+
+  private findDroneHubTarget(hub: TowerEntity, effectiveRange: number): EnemyEntity | null {
+    // Drone Hubs naturally excel at air interception while respecting explicit targetPriority
+    if (hub.targetPriority === 'nearest') {
+      const maxSq = effectiveRange * effectiveRange;
+      let bestAir: EnemyEntity | null = null;
+      let bestAirDist = Infinity;
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || (e.isGuardian && !e.guardianAggro)) continue;
+        if (!ENEMIES[e.enemyId].isFlying) continue;
+        const dSq = distSq2D(hub.x, hub.z, e.x, e.z);
+        if (dSq <= maxSq && dSq < bestAirDist) {
+          bestAirDist = dSq;
+          bestAir = e;
+        }
+      }
+      if (bestAir) return bestAir;
+    }
+    return this.findTowerTarget(hub, effectiveRange, 0);
+  }
+
+  private updateDrones(dt: number): void {
+    const stats = this.upgradeSystem.getStats();
+    const pCfg = GAME_CONSTANTS.player;
+    const shieldDamageBonus = (stats.flags['synergy_ark_aegis_evo'] ?? 0) > 0;
+
+    for (const drone of this.drones) {
+      drone.fireCooldown = Math.max(0, drone.fireCooldown - dt);
+      drone.orbitAngle += dt * (drone.role === 'builder' ? 0.55 : 1.15);
+      drone.working = false;
+
+      if (drone.role === 'builder') {
+        if (drone.weldTimer > 0) {
+          const hoverX = drone.weldTargetX + Math.cos(drone.orbitAngle * 2.2) * 1.4;
+          const hoverZ = drone.weldTargetZ + Math.sin(drone.orbitAngle * 2.2) * 1.4;
+          const dx = hoverX - drone.x;
+          const dz = hoverZ - drone.z;
+          const dist = Math.hypot(dx, dz);
+          const speed = 22.0;
+
+          if (dist > 0.25) {
+            const step = Math.min(dist, speed * dt);
+            drone.x += (dx / dist) * step;
+            drone.z += (dz / dist) * step;
+          }
+          drone.y = lerp(drone.y, drone.weldTargetY + 1.3, 1 - Math.exp(-8 * dt));
+          drone.yaw = lerpAngle(
+            drone.yaw,
+            Math.atan2(drone.weldTargetX - drone.x, drone.weldTargetZ - drone.z),
+            1 - Math.exp(-14 * dt)
+          );
+
+          if (dist <= 3.0) {
+            drone.weldTimer -= dt;
+            drone.working = true;
+            drone.weldBeamAccum -= dt;
+            if (drone.weldBeamAccum <= 0) {
+              drone.weldBeamAccum = 0.12;
+              this.vfx.spawnTracer(
+                new THREE.Vector3(drone.x, drone.y - 0.12, drone.z),
+                new THREE.Vector3(drone.weldTargetX, drone.weldTargetY, drone.weldTargetZ),
+                '#22d3ee',
+                0.085
+              );
+              this.vfx.spawnBurst(
+                new THREE.Vector3(drone.weldTargetX, drone.weldTargetY, drone.weldTargetZ),
+                '#38bdf8',
+                3,
+                4.5,
+                0.13
+              );
+            }
+          } else {
+            // Safety decay while zooming across the outpost
+            drone.weldTimer -= dt * 0.25;
+          }
+        } else {
+          // Gentle patrol around Outpost Dawn
+          const patrolR = 9.0 + (drone.uid % 2) * 2.5;
+          const goalX = Math.cos(drone.orbitAngle) * patrolR;
+          const goalZ = Math.sin(drone.orbitAngle) * patrolR;
+          const dx = goalX - drone.x;
+          const dz = goalZ - drone.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.1) {
+            const step = Math.min(dist, 8.5 * dt);
+            drone.x += (dx / dist) * step;
+            drone.z += (dz / dist) * step;
+            drone.yaw = lerpAngle(drone.yaw, Math.atan2(dx, dz), 1 - Math.exp(-6 * dt));
+          }
+          drone.y = lerp(
+            drone.y,
+            3.0 + Math.sin(this.simTime * 2.2 + drone.uid) * 0.35,
+            1 - Math.exp(-6 * dt)
+          );
+        }
+      } else {
+        // Interceptor & Repair Drone attached to a drone_hub tower
+        const hub = this.towers.find((t) => t.uid === drone.ownerTowerUid);
+        if (!hub) continue;
+
+        const lvStats = TOWERS.drone_hub.levels[hub.level - 1];
+        const effectiveRange =
+          lvStats.range * stats.towerRangeMult * (stats.perTowerRangeMult.drone_hub ?? 1);
+        const powerRateMult = this.getTowerPowerRateMult(hub);
+        const overclockBonus =
+          hub.overclockTimer > 0 ? pCfg.overclockFireRateBonus * stats.overclockPower : 0;
+
+        const targetEnemy = this.findDroneHubTarget(hub, effectiveRange);
+        if (targetEnemy) {
+          // Swoop toward engagement orbit around enemy
+          const orbR = 4.6;
+          const goalX = targetEnemy.x + Math.cos(drone.orbitAngle * 1.4) * orbR;
+          const goalZ = targetEnemy.z + Math.sin(drone.orbitAngle * 1.4) * orbR;
+          const dx = goalX - drone.x;
+          const dz = goalZ - drone.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 0.15) {
+            const step = Math.min(dist, 17.5 * dt);
+            drone.x += (dx / dist) * step;
+            drone.z += (dz / dist) * step;
+          }
+          drone.y = lerp(
+            drone.y,
+            Math.max(2.5, targetEnemy.y + 1.5),
+            1 - Math.exp(-8 * dt)
+          );
+          drone.yaw = lerpAngle(
+            drone.yaw,
+            Math.atan2(targetEnemy.x - drone.x, targetEnemy.z - drone.z),
+            1 - Math.exp(-15 * dt)
+          );
+          drone.working = true;
+
+          if (dist2D(drone.x, drone.z, targetEnemy.x, targetEnemy.z) <= 10.5 && drone.fireCooldown <= 0) {
+            const totalFireRate =
+              lvStats.fireRate *
+              stats.towerFireRateMult *
+              (stats.perTowerFireRateMult.drone_hub ?? 1) *
+              (1 + hub.auraFireRateBonus + overclockBonus) *
+              powerRateMult;
+            drone.fireCooldown = 1 / Math.max(0.3, totalFireRate);
+
+            const aegisMult = shieldDamageBonus && hub.shield > 1 ? 1.25 : 1.0;
+            const droneDmg =
+              (lvStats.droneDamage ?? lvStats.damage) *
+              stats.towerDamageMult *
+              (stats.perTowerDamageMult.drone_hub ?? 1) *
+              aegisMult;
+
+            this.vfx.spawnTracer(
+              new THREE.Vector3(drone.x, drone.y - 0.1, drone.z),
+              new THREE.Vector3(targetEnemy.x, targetEnemy.y + 0.85, targetEnemy.z),
+              '#2dd4bf',
+              0.09
+            );
+            this.vfx.spawnBurst(
+              new THREE.Vector3(targetEnemy.x, targetEnemy.y + 0.85, targetEnemy.z),
+              '#2dd4bf',
+              4,
+              6,
+              0.15
+            );
+            this.damageEnemy(targetEnemy, droneDmg, 'tower', false, hub, '#2dd4bf');
+          }
+        } else {
+          // No enemy in range -> check for damaged nearby towers to repair!
+          let damagedTower: TowerEntity | null = null;
+          let lowestRatio = 1.0;
+          for (const tw of this.towers) {
+            if (tw.hp >= tw.maxHp) continue;
+            if (dist2D(hub.x, hub.z, tw.x, tw.z) > effectiveRange) continue;
+            const ratio = tw.hp / Math.max(1, tw.maxHp);
+            if (ratio < lowestRatio) {
+              lowestRatio = ratio;
+              damagedTower = tw;
+            }
+          }
+
+          if (damagedTower) {
+            const goalX = damagedTower.x + Math.cos(drone.orbitAngle * 1.5) * 2.0;
+            const goalZ = damagedTower.z + Math.sin(drone.orbitAngle * 1.5) * 2.0;
+            const dx = goalX - drone.x;
+            const dz = goalZ - drone.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.15) {
+              const step = Math.min(dist, 14.5 * dt);
+              drone.x += (dx / dist) * step;
+              drone.z += (dz / dist) * step;
+            }
+            drone.y = lerp(drone.y, 2.7, 1 - Math.exp(-8 * dt));
+            drone.yaw = lerpAngle(
+              drone.yaw,
+              Math.atan2(damagedTower.x - drone.x, damagedTower.z - drone.z),
+              1 - Math.exp(-12 * dt)
+            );
+
+            if (dist2D(drone.x, drone.z, damagedTower.x, damagedTower.z) <= 4.5) {
+              const repairRate = (lvStats.droneRepairPerSec ?? 8) * powerRateMult;
+              damagedTower.hp = Math.min(damagedTower.maxHp, damagedTower.hp + repairRate * dt);
+              damagedTower.rig.setHealthRatio(damagedTower.hp / Math.max(1, damagedTower.maxHp));
+              drone.working = true;
+              drone.weldBeamAccum -= dt;
+              if (drone.weldBeamAccum <= 0) {
+                drone.weldBeamAccum = 0.16;
+                this.vfx.spawnTracer(
+                  new THREE.Vector3(drone.x, drone.y - 0.15, drone.z),
+                  new THREE.Vector3(damagedTower.x, 1.15, damagedTower.z),
+                  '#22d3ee',
+                  0.08
+                );
+              }
+            }
+          } else {
+            // Orbit around parent drone hub
+            const orbitR = 4.2 + (drone.uid % 3) * 1.25;
+            const goalX = hub.x + Math.cos(drone.orbitAngle) * orbitR;
+            const goalZ = hub.z + Math.sin(drone.orbitAngle) * orbitR;
+            const dx = goalX - drone.x;
+            const dz = goalZ - drone.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist > 0.1) {
+              const step = Math.min(dist, 11.5 * dt);
+              drone.x += (dx / dist) * step;
+              drone.z += (dz / dist) * step;
+              drone.yaw = lerpAngle(drone.yaw, Math.atan2(dx, dz), 1 - Math.exp(-8 * dt));
+            }
+            drone.y = lerp(
+              drone.y,
+              2.6 + Math.sin(this.simTime * 2.8 + drone.uid) * 0.28,
+              1 - Math.exp(-6 * dt)
+            );
+          }
+        }
+      }
+
+      drone.rig.group.position.set(drone.x, drone.y, drone.z);
+      drone.rig.group.rotation.y = drone.yaw;
+      drone.rig.update(this.simTime, dt, drone.working);
+    }
+  }
+
+  // ==========================================================================
   // Snapshot Generation & Broadcast
   // ==========================================================================
 
   private buildSnapshot(): GameStateSnapshot {
     const stats = this.upgradeSystem.getStats();
 
-    // Remaining enemies count (unspawned + alive)
+    // Remaining wave enemies count (unspawned + alive non-guardian wave enemies)
     let unspawned = 0;
     for (const g of this.activeSpawnGroups) unspawned += g.remaining;
-    const enemiesRemaining = this.phase === 'night' ? unspawned + this.enemies.length : 0;
+    let aliveWaveEnemies = 0;
+    let guardiansRemaining = 0;
+    for (const e of this.enemies) {
+      if (e.isGuardian) {
+        guardiansRemaining++;
+      } else {
+        aliveWaveEnemies++;
+      }
+    }
+    const enemiesRemaining = this.phase === 'night' ? unspawned + aliveWaveEnemies : 0;
+
+    // Damaged towers summary for Repair All (KeyF)
+    let damagedTowerCount = 0;
+    let repairAllTowersCost = 0;
+    for (const t of this.towers) {
+      if (t.hp < t.maxHp) {
+        damagedTowerCount++;
+        repairAllTowersCost += this.computeTowerRepairCost(t);
+      }
+    }
 
     // Selected tower snapshot
     let selectedTower: SelectedTowerSnapshot | null = null;
@@ -4393,6 +7156,9 @@ export class GameEngine implements IGameController {
           sellScrapRefund: Math.round(t.investedScrap * refundRatio),
           sellCrystalRefund: Math.round(t.investedCrystal * refundRatio),
           overclocked: t.overclockTimer > 0,
+          targetPriority: t.targetPriority,
+          powerMw: cfg.levels[t.level - 1].powerMw,
+          isPowered: t.isPowered,
         };
       }
     }
@@ -4426,7 +7192,7 @@ export class GameEngine implements IGameController {
         x: e.x,
         z: e.z,
         kind: isBoss ? 'boss' : 'enemy',
-        color: isBoss ? '#ef4444' : '#f43f5e',
+        color: isBoss ? '#ef4444' : e.isGuardian && !e.guardianAggro ? '#f59e0b' : '#f43f5e',
       });
     }
     for (const n of this.resourceNodes) {
@@ -4442,6 +7208,22 @@ export class GameEngine implements IGameController {
               : n.kind === 'crystal'
                 ? '#22d3ee'
                 : '#fb923c',
+      });
+    }
+    for (const relay of this.worldRelays) {
+      blips.push({
+        x: relay.x,
+        z: relay.z,
+        kind: 'relay',
+        color: relay.captured ? '#22d3ee' : '#facc15',
+      });
+    }
+    for (const d of this.drones) {
+      blips.push({
+        x: d.x,
+        z: d.z,
+        kind: 'drone',
+        color: d.role === 'builder' ? '#38bdf8' : '#2dd4bf',
       });
     }
 
@@ -4490,10 +7272,32 @@ export class GameEngine implements IGameController {
       overclockCooldownMax: stats.overclockCooldown,
       autoAimEnabled: this.autoAimEnabled,
       phoenixAvailable: this.phoenixAvailable,
+      weaponMode: this.weaponMode,
+      selectedMechId: this.upgradeSystem.getMechId(),
+      evolutionTier: this.evolutionTier,
+      activeGearDropToast: this.activeGearDropToast,
+      isArmoryPreviewing: this.isArmoryPreviewing,
+
+      powerProducedMw: this.powerProducedMw,
+      powerConsumedMw: this.powerConsumedMw,
+      powerEfficiency: this.powerEfficiency,
+      powerOverdrive: this.powerOverdrive,
+      arkMegastructurePct: this.computeArkMegastructurePct(),
+      capturedRelayIds: this.getCapturedRelayIds(),
+      capturingRelay: this.capturingRelay ? { ...this.capturingRelay } : null,
+      activeDronesCount: this.drones.length,
+      weatherState: this.weatherState,
 
       buildModeTowerId: this.buildModeTowerId,
       selectedTower,
       towerCount: this.towers.length,
+      damagedTowerCount,
+      repairAllTowersCost,
+
+      comboCount: this.comboCount,
+      comboTimerRatio: this.comboCount > 0 ? clamp(this.comboTimer / COMBO_DURATION, 0, 1) : 0,
+      comboTierLabel: this.getComboTierLabel(),
+      guardiansRemaining,
 
       draft: this.activeDraft,
       ownedUpgrades: this.upgradeSystem.getOwnedList(),
@@ -4502,6 +7306,7 @@ export class GameEngine implements IGameController {
       activeBoss,
       activeTransmission: this.narrative.getActiveTransmission(),
       discoveredLogToast: this.narrative.getActiveLogToast(),
+      activeAchievementToast: this.activeAchievementToast,
       bannerText: this.bannerText,
       bannerSubtext: this.bannerSubtext,
       bannerAccent: this.bannerAccent,
@@ -4561,9 +7366,30 @@ export class GameEngine implements IGameController {
     }
     this.napalmZones = [];
 
+    for (const r of this.worldRelays) {
+      this.entitiesRoot.remove(r.rig.group);
+      disposeObject3D(r.rig.group);
+    }
+    this.worldRelays = [];
+    this.capturingRelay = null;
+
+    for (const d of this.drones) {
+      this.entitiesRoot.remove(d.rig.group);
+      disposeObject3D(d.rig.group);
+    }
+    this.drones = [];
+
     this.pendingOrbitalStrikes = [];
+    this.pendingTitanAftershocks = [];
+    this.pendingRocketSalvos = [];
+    this.titanDomeTimer = 0;
+    this.titanDomeThornsAccum = 0;
+    this.titanDomeMesh.visible = false;
+    this.valkyrieOverdriveTimer = 0;
     this.floatingTexts = [];
     this.activeSpawnGroups = [];
+    this.powerGridVisuals.rebuildLinks([]);
+    this.clearWaveWarningChevrons();
   }
 
   private applyGraphicsQuality(q: GraphicsQuality): void {
@@ -4657,7 +7483,7 @@ export class GameEngine implements IGameController {
   private readonly onWheel = (e: WheelEvent): void => {
     if (this.screen !== 'playing') return;
     e.preventDefault();
-    this.zoomHeight = clamp(this.zoomHeight + Math.sign(e.deltaY) * 2.0, 16, 36);
+    this.adjustCameraZoom(Math.sign(e.deltaY) * 2.0);
   };
 
   private updateMouseWorldFromEvent(e: PointerEvent): void {
@@ -4798,13 +7624,47 @@ export class GameEngine implements IGameController {
       return;
     }
 
+    if (e.code === 'KeyF') {
+      this.repairAllTowers();
+      return;
+    }
+
+    if (this.selectedTowerUid !== null) {
+      if (e.code === 'KeyU') {
+        this.upgradeSelectedTower();
+        return;
+      }
+      if (e.code === 'KeyR') {
+        this.repairSelectedTower();
+        return;
+      }
+      if (e.code === 'KeyX') {
+        this.sellSelectedTower();
+        return;
+      }
+    }
+
     if (e.code === 'KeyB') {
       this.selectBuildTower(this.buildModeTowerId ? null : this.lastBuildTowerId);
       return;
     }
 
-    // Tower hotkeys 1..6
-    const digitMatch = /^Digit([1-6])$/.exec(e.code);
+    // Echo-7 Weapon Mode Hotkeys (Z = Carbine, C = Shotgun, V = Thermal Mining Beam)
+    if (e.code === 'KeyZ') {
+      this.setWeaponMode('carbine');
+      return;
+    }
+    if (e.code === 'KeyC') {
+      this.setWeaponMode('shotgun');
+      return;
+    }
+    if (e.code === 'KeyV') {
+      this.setWeaponMode('beam');
+      return;
+    }
+
+    // Tower hotkeys 1..8
+    const digitMatch = /^Digit([1-8])$/.exec(e.code);
     if (digitMatch) {
       const idx = Number(digitMatch[1]) - 1;
       const towerCfg = TOWER_LIST[idx];
@@ -4862,11 +7722,16 @@ export class GameEngine implements IGameController {
       },
       killAllEnemies: () => {
         for (const g of this.activeSpawnGroups) g.remaining = 0;
-        for (let i = this.enemies.length - 1; i >= 0; i--) {
-          const e = this.enemies[i];
-          e.shield = 0;
-          const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
-          this.damageEnemy(e, exactKillDmg, 'player', false);
+        this.isDebugKill = true;
+        try {
+          for (let i = this.enemies.length - 1; i >= 0; i--) {
+            const e = this.enemies[i];
+            e.shield = 0;
+            const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
+            this.damageEnemy(e, exactKillDmg, 'player', false);
+          }
+        } finally {
+          this.isDebugKill = false;
         }
         this.broadcastSnapshot();
       },
@@ -4902,6 +7767,39 @@ export class GameEngine implements IGameController {
         this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
         this.cameraTarget.set(this.playerX, 0, this.playerZ);
         this.broadcastSnapshot();
+      },
+      captureRelay: (relayId: string) => {
+        const target = relayId
+          ? this.worldRelays.find((r) => r.config.id === relayId)
+          : this.worldRelays.find((r) => !r.captured);
+        if (!target) return false;
+        this.completeRelayCapture(target);
+        return true;
+      },
+      setWeaponMode: (mode: WeaponModeId) => {
+        this.setWeaponMode(mode);
+      },
+      grantAllGear: () => {
+        for (const gear of EQUIPMENT_LIST) {
+          metaStore.grantEquipment(gear.id);
+        }
+        this.broadcastSnapshot();
+      },
+      setPlayerLevel: (level: number) => {
+        this.level = Math.max(1, Math.floor(level));
+        this.xp = 0;
+        this.xpToNext = getXpForNextLevel(this.level);
+        this.syncPlayerLevelAndEvolution(true);
+        this.broadcastSnapshot();
+      },
+      triggerGearDrop: (waveNumber: number) => {
+        this.rollAndGrantWaveGearDrop(waveNumber);
+        this.broadcastSnapshot();
+      },
+      triggerVictoryTest: () => {
+        this.waveNumber = Math.max(this.waveNumber, 10);
+        this.runStats.wavesCleared = Math.max(this.runStats.wavesCleared, 10);
+        this.triggerVictory();
       },
     };
   }

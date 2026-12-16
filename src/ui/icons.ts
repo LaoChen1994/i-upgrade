@@ -6,10 +6,14 @@
 import type {
   BiomeId,
   DifficultyId,
+  GearSlot,
+  MechId,
   SpawnDirection,
   SynergyTag,
   TowerConfig,
   TowerId,
+  TowerTargetPriority,
+  WeaponModeId,
 } from '../data';
 
 export function escapeHtml(raw: string): string {
@@ -46,6 +50,21 @@ export const TOWER_ROLE_LABELS: Record<TowerConfig['role'], string> = {
   chain: '连锁雷击',
   defense: '重装壁垒',
   economy: '后勤增幅',
+  sniper: '超远穿甲',
+  drone: '无人机群',
+};
+
+export const TOWER_PRIORITY_LABELS: Record<TowerTargetPriority, string> = {
+  nearest: '最近',
+  strongest: '强敌',
+  weakest: '残血',
+  air_first: '防空',
+};
+
+export const WEAPON_SHORT_LABELS: Record<WeaponModeId, string> = {
+  carbine: '卡宾',
+  shotgun: '散弹',
+  beam: '光束',
 };
 
 export const TAG_LABELS: Record<SynergyTag, string> = {
@@ -84,6 +103,98 @@ export const META_CATEGORY_LABELS: Record<'defense' | 'offense' | 'mobility' | '
   offense: '火力',
   mobility: '机动',
   logistics: '后勤',
+};
+
+export const MECH_SHORT_NAMES: Record<MechId, string> = {
+  echo7: '回声七号',
+  titan_x: '泰坦十号',
+  valkyrie_9: '女武神九号',
+};
+
+export const MECH_ROLE_LABELS: Record<MechId, string> = {
+  echo7: '工程先锋',
+  titan_x: '重装堡垒',
+  valkyrie_9: '幽灵猎手',
+};
+
+export const EVOLUTION_TIER_BADGES: Record<0 | 1 | 2 | 3, string> = {
+  0: 'MK-I',
+  1: 'EVO I',
+  2: 'EVO II',
+  3: 'APEX',
+};
+
+export const EVOLUTION_STAGE_LABELS: Record<0 | 1 | 2 | 3, string> = {
+  0: 'Lv.1 基准',
+  1: 'Lv.4 进化 I',
+  2: 'Lv.7 进化 II',
+  3: 'Lv.10 巅峰',
+};
+
+export const ARMORY_SLOT_ORDER: readonly GearSlot[] = [
+  'weapon_core',
+  'chassis_armor',
+  'back_unit',
+  'tactical_chip',
+];
+
+export const ARMORY_SLOT_LABELS: Record<GearSlot, string> = {
+  weapon_core: '主武模块',
+  chassis_armor: '机甲护甲',
+  back_unit: '背部挂载',
+  tactical_chip: '战术核心',
+};
+
+export const ARMORY_FILTER_LABELS: Record<'all' | GearSlot, string> = {
+  all: '全部',
+  weapon_core: '主武',
+  chassis_armor: '护甲',
+  back_unit: '背部',
+  tactical_chip: '芯片',
+};
+
+export const MECH_ICONS: Record<MechId, string> = {
+  echo7: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3l6 3.5v5.5L12 21l-6-9V6.5L12 3z"/>
+    <circle cx="12" cy="10" r="2.2"/>
+    <path d="M8.5 15.5h7"/>
+  </svg>`,
+
+  titan_x: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4 7l3-3h10l3 3v7l-4 6H8l-4-6V7z"/>
+    <path d="M8 9h8v5H8z"/>
+    <path d="M12 4v5M12 14v6"/>
+  </svg>`,
+
+  valkyrie_9: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 3l2.5 7 7.5-3.5-5.5 8.5L12 21l-4.5-6L2 6.5 9.5 10 12 3z"/>
+    <circle cx="12" cy="12" r="1.6" fill="currentColor"/>
+  </svg>`,
+};
+
+export const GEAR_SLOT_ICONS: Record<GearSlot, string> = {
+  weapon_core: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="10" cy="10" r="6"/>
+    <circle cx="10" cy="10" r="2" fill="currentColor"/>
+    <path d="M10 2v3M10 15v3M2 10h3M15 10h3"/>
+  </svg>`,
+
+  chassis_armor: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 2.5l6.5 2.8v4.6c0 3.8-2.6 6.4-6.5 7.6-3.9-1.2-6.5-3.8-6.5-7.6V5.3L10 2.5z"/>
+    <path d="M10 6v7.5M7 9.2h6"/>
+  </svg>`,
+
+  back_unit: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 5l-7 3.5 2.5 5 4.5-2 4.5 2 2.5-5L10 5z"/>
+    <path d="M10 3v14"/>
+    <path d="M7 15.5L5.5 18M13 15.5L14.5 18"/>
+  </svg>`,
+
+  tactical_chip: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/>
+    <rect x="8.2" y="8.2" width="3.6" height="3.6" fill="currentColor" stroke="none"/>
+    <path d="M8 2.5v3M12 2.5v3M8 14.5v3M12 14.5v3M2.5 8h3M2.5 12h3M14.5 8h3M14.5 12h3"/>
+  </svg>`,
 };
 
 export const TOWER_ICONS: Record<TowerId, string> = {
@@ -129,6 +240,52 @@ export const TOWER_ICONS: Record<TowerId, string> = {
     <path d="M7 5L5.6 3.6"/>
     <path d="M17 5l1.4-1.4"/>
     <path d="M6 17h12l-2 4H8l-2-4z"/>
+  </svg>`,
+
+  railgun_spire: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 20h14"/>
+    <path d="M8.5 20V5.5"/>
+    <path d="M15.5 20V5.5"/>
+    <path d="M8.5 14h7"/>
+    <path d="M8.5 9.5h7"/>
+    <path d="M12.6 2.5L10.3 7h2.4l-1.3 4.2 3.3-5.2h-2.3l.2-3.5z" fill="currentColor" stroke="none"/>
+  </svg>`,
+
+  drone_hub: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <polygon points="12,5 18,8.5 18,15.5 12,19 6,15.5 6,8.5"/>
+    <circle cx="12" cy="12" r="2.1"/>
+    <path d="M8.5 8.5L5 5M15.5 8.5L19 5M8.5 15.5L5 19M15.5 15.5L19 19"/>
+    <circle cx="4.5" cy="4.5" r="1.4"/>
+    <circle cx="19.5" cy="4.5" r="1.4"/>
+    <circle cx="4.5" cy="19.5" r="1.4"/>
+    <circle cx="19.5" cy="19.5" r="1.4"/>
+  </svg>`,
+};
+
+export const WEAPON_ICONS: Record<WeaponModeId, string> = {
+  carbine: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M2.5 10h11"/>
+    <path d="M13.5 10l4-1.2v2.4l-4-1.2z" fill="currentColor" stroke="none"/>
+    <path d="M5 10l-1.5 4.2h2.4L7.2 10"/>
+    <path d="M7.5 7.5h4.5v2.5H7.5z"/>
+    <path d="M9.5 10v3.2"/>
+  </svg>`,
+
+  shotgun: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M2.5 11.5h7.5v-3H2.5z"/>
+    <path d="M4.5 11.5l-1.5 3.8"/>
+    <path d="M12 10l5.5-4"/>
+    <path d="M12.2 10h5.8"/>
+    <path d="M12 10l5.5 4"/>
+    <circle cx="17.5" cy="6" r="1" fill="currentColor" stroke="none"/>
+    <circle cx="18" cy="10" r="1" fill="currentColor" stroke="none"/>
+    <circle cx="17.5" cy="14" r="1" fill="currentColor" stroke="none"/>
+  </svg>`,
+
+  beam: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="7.5" width="4.5" height="5" rx="1"/>
+    <path d="M6.5 10h11" stroke-width="2.2"/>
+    <path d="M14.5 5.5l1.5 2M14.5 14.5l1.5-2M17.5 10l.8-2.5M17.5 10l.8 2.5"/>
   </svg>`,
 };
 
@@ -211,5 +368,15 @@ export const UI_ICONS = {
 
   phoenix: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M10 3c2.5 2.5 6 3.5 7 7-2.2.2-3.8 1.2-5 2.5 0 1.8-.8 3.5-2 4.5-1.2-1-2-2.7-2-4.5-1.2-1.3-2.8-2.3-5-2.5 1-3.5 4.5-4.5 7-7z"/>
+  </svg>`,
+
+  power: `<svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+    <path d="M11.6 1.8L4.5 11h4.6l-1.1 7.2 7.5-9.5h-4.7l.8-6.9z"/>
+  </svg>`,
+
+  armory: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M6.5 3.5h7l2.5 3-2 3.5V16a1.5 1.5 0 01-1.5 1.5h-5A1.5 1.5 0 016 16v-6L4 6.5l2.5-3z"/>
+    <path d="M8.5 7.5h3v3h-3z"/>
+    <path d="M10 10.5v4.5"/>
   </svg>`,
 } as const;

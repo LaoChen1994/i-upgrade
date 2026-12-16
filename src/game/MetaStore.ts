@@ -4,9 +4,17 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENTS,
   DIFFICULTIES,
+  EQUIPMENT,
+  MECHS,
   META_UPGRADES,
+  STARTER_GEAR_IDS,
+  type AchievementId,
   type DifficultyId,
+  type GearId,
+  type GearSlot,
+  type MechId,
   type MetaUpgradeId,
 } from '../data';
 import type {
@@ -18,6 +26,12 @@ import type {
 
 export const META_STORAGE_KEY = 'last_beacon_save_v1';
 const MAX_HIGH_SCORES = 10;
+const GEAR_SLOTS: readonly GearSlot[] = [
+  'weapon_core',
+  'chassis_armor',
+  'back_unit',
+  'tactical_chip',
+];
 
 export interface RunResultRecord {
   score: number;
@@ -43,6 +57,7 @@ function createDefaultProfile(): SaveProfile {
     bestWave: 0,
     metaLevels: {},
     unlockedLogIds: [],
+    unlockedAchievementIds: [],
     highScores: [],
     graphicsQuality: 'high',
     audio: {
@@ -52,6 +67,9 @@ function createDefaultProfile(): SaveProfile {
       muted: false,
     },
     tutorialDismissed: false,
+    selectedMechId: 'echo7',
+    ownedEquipmentIds: [...STARTER_GEAR_IDS],
+    equippedGear: {},
   };
 }
 
@@ -73,6 +91,14 @@ function isDifficultyId(value: unknown): value is DifficultyId {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DIFFICULTIES, value);
 }
 
+function isMechId(value: unknown): value is MechId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(MECHS, value);
+}
+
+function isGearId(value: unknown): value is GearId {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(EQUIPMENT, value);
+}
+
 function cloneProfile(profile: SaveProfile): SaveProfile {
   return {
     version: profile.version,
@@ -83,10 +109,14 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     bestWave: profile.bestWave,
     metaLevels: { ...profile.metaLevels },
     unlockedLogIds: [...profile.unlockedLogIds],
+    unlockedAchievementIds: [...profile.unlockedAchievementIds],
     highScores: profile.highScores.map((entry) => ({ ...entry })),
     graphicsQuality: profile.graphicsQuality,
     audio: { ...profile.audio },
     tutorialDismissed: profile.tutorialDismissed,
+    selectedMechId: profile.selectedMechId,
+    ownedEquipmentIds: [...profile.ownedEquipmentIds],
+    equippedGear: { ...profile.equippedGear },
   };
 }
 
@@ -118,6 +148,20 @@ function sanitizeProfile(raw: unknown): SaveProfile {
       if (typeof item === 'string' && item.length > 0 && !seen.has(item)) {
         seen.add(item);
         base.unlockedLogIds.push(item);
+      }
+    }
+  }
+
+  if (Array.isArray(obj.unlockedAchievementIds)) {
+    const seen = new Set<AchievementId>();
+    for (const item of obj.unlockedAchievementIds) {
+      if (
+        typeof item === 'string' &&
+        Object.prototype.hasOwnProperty.call(ACHIEVEMENTS, item) &&
+        !seen.has(item as AchievementId)
+      ) {
+        seen.add(item as AchievementId);
+        base.unlockedAchievementIds.push(item as AchievementId);
       }
     }
   }
@@ -155,6 +199,32 @@ function sanitizeProfile(raw: unknown): SaveProfile {
   }
 
   base.tutorialDismissed = Boolean(obj.tutorialDismissed);
+
+  if (isMechId(obj.selectedMechId)) {
+    base.selectedMechId = obj.selectedMechId;
+  }
+
+  const ownedGearSet = new Set<GearId>(STARTER_GEAR_IDS);
+  base.ownedEquipmentIds = [...STARTER_GEAR_IDS];
+  if (Array.isArray(obj.ownedEquipmentIds)) {
+    for (const item of obj.ownedEquipmentIds) {
+      if (isGearId(item) && !ownedGearSet.has(item)) {
+        ownedGearSet.add(item);
+        base.ownedEquipmentIds.push(item);
+      }
+    }
+  }
+
+  if (obj.equippedGear && typeof obj.equippedGear === 'object') {
+    const rawEquipped = obj.equippedGear as Record<string, unknown>;
+    for (const slot of GEAR_SLOTS) {
+      const candidate = rawEquipped[slot];
+      if (isGearId(candidate) && ownedGearSet.has(candidate) && EQUIPMENT[candidate].slot === slot) {
+        base.equippedGear[slot] = candidate;
+      }
+    }
+  }
+
   return base;
 }
 
@@ -289,6 +359,18 @@ export class MetaStore {
     return true;
   }
 
+  public unlockAchievement(id: AchievementId): { newlyUnlocked: boolean; rewardShards: number } {
+    const cfg = ACHIEVEMENTS[id];
+    if (!cfg || this.profile.unlockedAchievementIds.includes(id)) {
+      return { newlyUnlocked: false, rewardShards: 0 };
+    }
+    this.profile.unlockedAchievementIds.push(id);
+    this.profile.chronoShards += cfg.rewardChronoShards;
+    this.profile.totalChronoEarned += cfg.rewardChronoShards;
+    this.save();
+    return { newlyUnlocked: true, rewardShards: cfg.rewardChronoShards };
+  }
+
   public setGraphicsQuality(q: GraphicsQuality): void {
     if (!isGraphicsQuality(q)) return;
     if (this.profile.graphicsQuality === q) return;
@@ -319,6 +401,44 @@ export class MetaStore {
   public dismissTutorial(): void {
     if (this.profile.tutorialDismissed) return;
     this.profile.tutorialDismissed = true;
+    this.save();
+  }
+
+  public selectMech(id: MechId): void {
+    if (!isMechId(id)) return;
+    if (this.profile.selectedMechId === id) return;
+    this.profile.selectedMechId = id;
+    this.save();
+  }
+
+  public grantEquipment(id: GearId): boolean {
+    if (!isGearId(id)) return false;
+    if (this.profile.ownedEquipmentIds.includes(id)) {
+      return false;
+    }
+    this.profile.ownedEquipmentIds.push(id);
+    this.save();
+    return true;
+  }
+
+  public equipGear(id: GearId): boolean {
+    if (!isGearId(id)) return false;
+    if (!this.profile.ownedEquipmentIds.includes(id)) {
+      return false;
+    }
+    const cfg = EQUIPMENT[id];
+    if (this.profile.equippedGear[cfg.slot] === id) {
+      return true;
+    }
+    this.profile.equippedGear[cfg.slot] = id;
+    this.save();
+    return true;
+  }
+
+  public unequipGearSlot(slot: GearSlot): void {
+    if (!GEAR_SLOTS.includes(slot)) return;
+    if (this.profile.equippedGear[slot] === undefined) return;
+    delete this.profile.equippedGear[slot];
     this.save();
   }
 

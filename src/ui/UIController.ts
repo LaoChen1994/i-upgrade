@@ -4,16 +4,27 @@
 // ============================================================================
 
 import {
+  ACHIEVEMENT_LIST,
   BIOMES,
   DIFFICULTY_LIST,
+  FIELD_LOGS,
+  MECHS,
+  MECH_LIST,
+  RARITY_LABELS,
   SYNERGY_BONUSES,
   TOWERS,
   TOWER_LIST,
   UPGRADES,
+  WEAPON_MODE_LIST,
   type DifficultyId,
+  type GearId,
+  type GearSlot,
+  type MechId,
   type MetaUpgradeId,
   type TowerConfig,
   type TowerId,
+  type TowerTargetPriority,
+  type WeaponModeId,
 } from '../data';
 import type { IGameController } from '../game/GameController';
 import type {
@@ -24,17 +35,29 @@ import type {
 } from '../game/types';
 import { MinimapRenderer } from './MinimapRenderer';
 import {
+  ARMORY_SLOT_LABELS,
   BIOME_HAZARD_TEXT,
   DIRECTION_LABELS,
+  EVOLUTION_TIER_BADGES,
+  GEAR_SLOT_ICONS,
+  MECH_ICONS,
+  MECH_ROLE_LABELS,
+  MECH_SHORT_NAMES,
   TOWER_ICONS,
+  TOWER_PRIORITY_LABELS,
   TOWER_ROLE_LABELS,
   UI_ICONS,
+  WEAPON_ICONS,
+  WEAPON_SHORT_LABELS,
   escapeHtml,
   formatNum,
 } from './icons';
 import {
+  type ArmoryFilter,
   type CodexTab,
+  countEquippedGear,
   getSynergyTooltip,
+  renderArmoryModalContent,
   renderBuildSummaryHtml,
   renderCodexModalContent,
   renderDraftCardsHtml,
@@ -44,7 +67,7 @@ import {
   renderTitleSettingsModalContent,
 } from './modals';
 
-type TitleDrawer = 'hangar' | 'codex' | 'settings' | null;
+type TitleDrawer = 'armory' | 'hangar' | 'codex' | 'settings' | null;
 
 interface TowerSlotRefs {
   button: HTMLButtonElement;
@@ -63,12 +86,17 @@ export class UIController {
   private selectedDifficulty: DifficultyId = 'normal';
   private titleDrawer: TitleDrawer = null;
   private codexTab: CodexTab = 'logs';
+  private armoryFilter: ArmoryFilter = 'all';
+  private inRunArmoryOpen = false;
+  private armoryPreviewActive = false;
   private hoveredTowerId: TowerId | null = null;
   private lastSnapshot: GameStateSnapshot | null = null;
 
   // Smart diffing keys to prevent DOM thrashing
   private lastScreen: GameScreen | null = null;
   private lastTitleDrawerKey = '';
+  private lastInRunArmoryKey = '';
+  private lastHudMechKey = '';
   private lastSynergyKey = '';
   private lastDraftKey = '';
   private lastPauseBuildKey = '';
@@ -76,6 +104,8 @@ export class UIController {
   private lastSummaryKey = '';
   private lastTransmissionId = '';
   private lastLogToastId = '';
+  private lastAchievementToastId = '';
+  private lastGearDropToastId = '';
   private lastBannerKey = '';
   private lastInspectorMetaKey = '';
   private lastSpawnDirKey = '';
@@ -89,6 +119,8 @@ export class UIController {
   private screenHud!: HTMLElement;
   private titleDrawerBackdrop!: HTMLElement;
   private titleDrawerPanel!: HTMLElement;
+  private modalInRunArmory!: HTMLElement;
+  private inRunArmoryPanel!: HTMLElement;
   private modalDraft!: HTMLElement;
   private modalPause!: HTMLElement;
   private modalSummary!: HTMLElement;
@@ -96,10 +128,17 @@ export class UIController {
 
   // Title refs
   private titleChronoVal!: HTMLElement;
+  private titleArmoryCountVal!: HTMLElement;
   private titleRecordVal!: HTMLElement;
+  private titlePreviewCallsignEl!: HTMLElement;
+  private titlePreviewNameEl!: HTMLElement;
+  private titleMechButtons = new Map<MechId, HTMLButtonElement>();
   private difficultyButtons = new Map<DifficultyId, HTMLButtonElement>();
 
   // HUD Top-Left refs
+  private hudMechCallsignEl!: HTMLElement;
+  private hudMechNameEl!: HTMLElement;
+  private hudEvoBadgeEl!: HTMLElement;
   private playerHpBar!: HTMLElement;
   private playerHpText!: HTMLElement;
   private playerHpRow!: HTMLElement;
@@ -111,6 +150,7 @@ export class UIController {
   private phoenixBadge!: HTMLElement;
   private biomeBadge!: HTMLElement;
   private biomeNameEl!: HTMLElement;
+  private biomeGuardiansEl!: HTMLElement;
   private biomeHazardEl!: HTMLElement;
   private hudSynergiesEl!: HTMLElement;
 
@@ -123,6 +163,10 @@ export class UIController {
   private spawnDirEl!: HTMLElement;
   private launchWaveBtn!: HTMLButtonElement;
   private launchWaveBonusEl!: HTMLElement;
+  private comboBadgeEl!: HTMLElement;
+  private comboCountEl!: HTMLElement;
+  private comboTierEl!: HTMLElement;
+  private comboBarFillEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossCallsignEl!: HTMLElement;
@@ -138,19 +182,34 @@ export class UIController {
   private beaconCardEl!: HTMLElement;
   private beaconHpBar!: HTMLElement;
   private beaconHpText!: HTMLElement;
+  private repairAllBtn!: HTMLButtonElement;
+  private repairAllTextEl!: HTMLElement;
   private repairBeaconBtn!: HTMLButtonElement;
   private repairBeaconCostEl!: HTMLElement;
   private muteBtn!: HTMLButtonElement;
+  private powerStatusEl!: HTMLElement;
+  private powerMwEl!: HTMLElement;
+  private powerStateEl!: HTMLElement;
+  private arkFillEl!: HTMLElement;
+  private arkPctEl!: HTMLElement;
+  private dronesCountEl!: HTMLElement;
 
   // HUD Bottom-Center refs
+  private relayCaptureBarEl!: HTMLElement;
+  private relayCaptureTextEl!: HTMLElement;
+  private relayCaptureFillEl!: HTMLElement;
   private modeBannerEl!: HTMLElement;
   private towerTooltipEl!: HTMLElement;
+  private weaponButtons = new Map<WeaponModeId, HTMLButtonElement>();
+  private skillDashBtn!: HTMLButtonElement;
   private skillDashFill!: HTMLElement;
   private skillDashCd!: HTMLElement;
   private skillOrbitalBtn!: HTMLButtonElement;
+  private skillOrbitalNameEl!: HTMLElement;
   private skillOrbitalFill!: HTMLElement;
   private skillOrbitalCd!: HTMLElement;
   private skillOverclockBtn!: HTMLButtonElement;
+  private skillOverclockNameEl!: HTMLElement;
   private skillOverclockFill!: HTMLElement;
   private skillOverclockCd!: HTMLElement;
   private skillAutoAimBtn!: HTMLButtonElement;
@@ -163,14 +222,19 @@ export class UIController {
   private inspCallsignEl!: HTMLElement;
   private inspPipsEl!: HTMLElement;
   private inspOverclockBadge!: HTMLElement;
+  private inspPowerBadge!: HTMLElement;
   private inspHpBar!: HTMLElement;
   private inspHpText!: HTMLElement;
   private inspKillsEl!: HTMLElement;
   private inspDamageEl!: HTMLElement;
+  private inspPriorityWrap!: HTMLElement;
+  private priorityButtons = new Map<TowerTargetPriority, HTMLButtonElement>();
   private inspNextNoteEl!: HTMLElement;
   private inspUpgradeBtn!: HTMLButtonElement;
+  private inspUpgradeLabelEl!: HTMLElement;
   private inspRepairBtn!: HTMLButtonElement;
-  private inspSellBtn!: HTMLButtonElement;
+  private inspRepairLabelEl!: HTMLElement;
+  private inspSellLabelEl!: HTMLElement;
   private tutorialCardEl!: HTMLElement;
 
   // Overlays & Toasts refs
@@ -183,6 +247,17 @@ export class UIController {
   private logToastCodeEl!: HTMLElement;
   private logToastTitleEl!: HTMLElement;
   private logToastRewardsEl!: HTMLElement;
+  private achToastEl!: HTMLElement;
+  private achToastGlyphEl!: HTMLElement;
+  private achToastKickerEl!: HTMLElement;
+  private achToastTitleEl!: HTMLElement;
+  private achToastRewardEl!: HTMLElement;
+  private gearDropToastEl!: HTMLElement;
+  private gearDropIconEl!: HTMLElement;
+  private gearDropKickerEl!: HTMLElement;
+  private gearDropRarityEl!: HTMLElement;
+  private gearDropNameEl!: HTMLElement;
+  private gearDropDescEl!: HTMLElement;
   private centerBannerEl!: HTMLElement;
   private centerBannerTitleEl!: HTMLElement;
   private centerBannerSubEl!: HTMLElement;
@@ -232,11 +307,12 @@ export class UIController {
   }
 
   public dispose(): void {
+    this.setArmoryPreviewState(false);
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
-    window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keydown', this.onKeyDownBound, true);
     window.removeEventListener('pointerup', this.onRootPointerUpBound);
     this.root.removeEventListener('click', this.onRootClickBound);
     this.root.removeEventListener('input', this.onRootInputBound);
@@ -254,6 +330,17 @@ export class UIController {
       <!-- 1. LIVE-3D TITLE OVERLAY -->
       <section class="screen-title" id="screen-title" aria-label="主菜单">
         <div class="title-vignette"></div>
+
+        <!-- Floating Live 3D Showcase Badge (Visible only when Title Armory Side-Panel is open) -->
+        <div class="armory-live-stage-badge" aria-hidden="true">
+          <div class="armory-stage-kicker mono">LIVE 3D SHOWCASE // OUTPOST DAWN</div>
+          <div class="armory-stage-name-row">
+            <span class="armory-stage-callsign mono" id="title-preview-callsign">ECHO-7</span>
+            <span class="armory-stage-name" id="title-preview-name">回声七号 · 工程先锋</span>
+          </div>
+          <div class="armory-stage-hint mono">实时预览机甲涂装、主武核心、护甲与背部挂载 · 按 [ESC] 返回</div>
+        </div>
+
         <div class="title-shell">
           <header class="title-hero">
             <div class="title-kicker mono">OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</div>
@@ -261,6 +348,37 @@ export class UIController {
             <div class="title-subtitle mono">LAST BEACON: ASHES OF TERRA</div>
             <p class="title-tagline">白昼深入焦土搜寻遗物与晶核，黑夜依托钢铁防线迎战虚空虫潮——守住人类最后的曙光。</p>
           </header>
+
+          <div class="title-mech-section" data-testid="title-mech-strip">
+            <div class="section-micro-label mono">DEPLOY MECH UNIT // 选择出战机甲</div>
+            <div class="mech-strip-grid" id="title-mech-grid">
+              ${MECH_LIST.map((m) => `
+                <button
+                  type="button"
+                  class="mech-card interactive"
+                  style="--mech-accent: ${m.accentColor}; --mech-secondary: ${m.secondaryColor}"
+                  data-action="select-mech"
+                  data-mech-id="${m.id}"
+                  data-testid="mech-card-${m.id}"
+                >
+                  <div class="mech-card-head">
+                    <span class="mech-card-icon">${MECH_ICONS[m.id]}</span>
+                    <div class="mech-card-id">
+                      <div class="mech-card-title-row">
+                        <span class="mech-card-name">${escapeHtml(MECH_SHORT_NAMES[m.id])}</span>
+                        <span class="mech-role-tag">${escapeHtml(MECH_ROLE_LABELS[m.id])}</span>
+                      </div>
+                      <span class="mech-card-callsign mono">${escapeHtml(m.callsign)}</span>
+                    </div>
+                  </div>
+                  <div class="mech-card-skills">
+                    <span class="mech-skill-pill"><kbd>Q</kbd><span>${escapeHtml(m.qSkillName)}</span></span>
+                    <span class="mech-skill-pill"><kbd>E</kbd><span>${escapeHtml(m.eSkillName)}</span></span>
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
 
           <div class="title-difficulty-section">
             <div class="section-micro-label mono">SELECT DEPLOYMENT PROTOCOL // 选择作战难度</div>
@@ -306,6 +424,11 @@ export class UIController {
             </button>
 
             <div class="title-secondary-row">
+              <button type="button" class="btn btn-panel btn-armory-cta interactive" data-action="open-drawer" data-drawer="armory" data-testid="btn-armory">
+                <span class="inline-icon text-cyan">${UI_ICONS.armory}</span>
+                <span>机甲装备库</span>
+                <span class="btn-badge btn-badge-cyan mono" id="title-armory-count">0/4</span>
+              </button>
               <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="hangar" data-testid="btn-hangar">
                 <span class="inline-icon text-amber">${UI_ICONS.wrench}</span>
                 <span>时空机库</span>
@@ -324,7 +447,7 @@ export class UIController {
 
           <footer class="title-footer mono">
             <span id="title-record-val">最高纪录：WAVE 0 · 0 胜</span>
-            <span>WASD 移动 · 左键射击/建造 · 1-6 炮塔 · Q 轨道打击 · E 脉冲超频</span>
+            <span>WASD 移动 · 左键射击/建造 · Z/C/V 切武器 · 1-8 炮塔 · Q/E 机甲技能 · I 装备库</span>
           </footer>
         </div>
       </section>
@@ -339,10 +462,11 @@ export class UIController {
           <div class="tac-panel survivor-panel interactive">
             <div class="survivor-head">
               <div class="survivor-id">
-                <span class="survivor-callsign mono">ECHO-7</span>
-                <span class="survivor-name">回声七号</span>
+                <span class="survivor-callsign mono" id="hud-mech-callsign">ECHO-7</span>
+                <span class="survivor-name" id="hud-mech-name">回声七号</span>
               </div>
               <div class="survivor-badges">
+                <span class="evo-badge hidden mono" id="hud-evo-badge" data-testid="hud-evo-badge">EVO I</span>
                 <span class="phoenix-badge hidden" id="hud-phoenix" title="涅槃协议已就绪：致命伤时满血重生并冰冻周围敌军">
                   ${UI_ICONS.phoenix}
                 </span>
@@ -383,6 +507,7 @@ export class UIController {
             <div class="biome-row" id="hud-biome">
               <span class="biome-dot"></span>
               <span class="biome-name" id="hud-biome-name">灰烬平原</span>
+              <span class="biome-guardians hidden mono" id="hud-biome-guardians">废土守卫 0</span>
               <span class="biome-hazard mono" id="hud-biome-hazard">危级 I</span>
             </div>
           </div>
@@ -433,6 +558,17 @@ export class UIController {
             </div>
           </div>
 
+          <!-- Kill-Streak Combo Counter Badge (Flow-stacked cleanly above Boss Bar) -->
+          <div class="combo-badge hidden" id="hud-combo-badge" data-testid="hud-combo-badge" aria-live="polite">
+            <div class="combo-content">
+              <span class="combo-count mono" id="hud-combo-count">3× COMBO</span>
+              <span class="combo-tier hidden" id="hud-combo-tier">连杀热潮</span>
+            </div>
+            <div class="combo-decay-track">
+              <div class="combo-decay-fill" id="hud-combo-bar"></div>
+            </div>
+          </div>
+
           <div class="tac-panel boss-panel hidden" id="hud-boss-wrap">
             <div class="boss-head">
               <div class="boss-id">
@@ -469,6 +605,11 @@ export class UIController {
               </div>
               <div class="quick-actions">
                 <span class="fps-badge mono" id="hud-fps">60 FPS</span>
+                <button type="button" class="hud-armory-btn" id="btn-hud-armory" data-action="toggle-inrun-armory" data-testid="btn-hud-armory" title="打开机甲装备库 (I)" aria-label="打开机甲装备库">
+                  <span class="inline-icon">${UI_ICONS.armory}</span>
+                  <span>装备</span>
+                  <kbd>I</kbd>
+                </button>
                 <button type="button" class="hud-icon-btn" id="btn-mute" data-action="toggle-mute" data-testid="btn-mute" title="静音切换" aria-label="静音切换">
                   ${UI_ICONS.soundOn}
                 </button>
@@ -485,20 +626,54 @@ export class UIController {
                   <span>方舟信标</span>
                   <span class="mono beacon-hp-num" id="hud-beacon-hp">1000 / 1000</span>
                 </div>
-                <button
-                  type="button"
-                  class="btn-beacon-repair"
-                  id="btn-repair-beacon"
-                  data-action="repair-beacon"
-                  data-testid="btn-repair-beacon"
-                  title="消耗废料立即修复方舟信标耐久"
-                >
-                  <span>紧急修复</span>
-                  <span class="mono" id="hud-beacon-repair-cost">-20</span>
-                </button>
+                <div class="beacon-actions">
+                  <button
+                    type="button"
+                    class="btn-repair-all hidden"
+                    id="btn-repair-all"
+                    data-action="repair-all-towers"
+                    data-testid="btn-repair-all"
+                    title="全体维修所有受损防御塔 (F)"
+                  >
+                    <span class="mono" id="hud-repair-all-text">修塔×0 -0</span>
+                    <kbd>F</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn-beacon-repair"
+                    id="btn-repair-beacon"
+                    data-action="repair-beacon"
+                    data-testid="btn-repair-beacon"
+                    title="消耗废料立即修复方舟信标耐久"
+                  >
+                    <span>紧急修复</span>
+                    <span class="mono" id="hud-beacon-repair-cost">-20</span>
+                  </button>
+                </div>
               </div>
               <div class="bar-track bar-beacon-track">
                 <div class="bar-fill bar-beacon-fill" id="hud-beacon-bar"></div>
+              </div>
+            </div>
+
+            <div class="dyson-telemetry">
+              <div class="power-telemetry-row" id="hud-power-status" data-testid="hud-power-status" title="戴森电网供电 / 耗电遥测：供电≥120%触发超载加速+15%，不足则降频">
+                <span class="power-readout">
+                  <span class="inline-icon power-icon">${UI_ICONS.power}</span>
+                  <span class="power-label">电力</span>
+                  <span class="mono power-mw-val" id="hud-power-mw">45/0 MW</span>
+                </span>
+                <span class="power-state-pill mono is-normal" id="hud-power-state">正常</span>
+              </div>
+              <div class="ark-telemetry-row">
+                <div class="ark-progress-pill" title="轨道方舟巨构环完工进度">
+                  <span class="ark-label">方舟环</span>
+                  <span class="ark-mini-track">
+                    <span class="ark-mini-fill" id="hud-ark-fill"></span>
+                  </span>
+                  <span class="mono ark-pct-val" id="hud-ark-pct">0%</span>
+                </div>
+                <div class="drone-count-pill mono" id="hud-drones-count" title="当前巡弋协防的自动化无人机数量">无人机 0</div>
               </div>
             </div>
           </div>
@@ -511,6 +686,34 @@ export class UIController {
               <div class="log-toast-rewards mono" id="log-toast-rewards"></div>
             </div>
           </div>
+
+          <!-- Achievement Medal Unlocked Toast (Flow-stacked below Field Log Toast) -->
+          <div class="achievement-toast hidden" id="achievement-toast" data-testid="achievement-toast" aria-live="polite">
+            <div class="ach-toast-emblem" id="ach-toast-glyph" aria-hidden="true">★</div>
+            <div class="ach-toast-body">
+              <div class="ach-toast-kicker mono" id="ach-toast-kicker">战地勋章解锁 · FIRST DAWN</div>
+              <div class="ach-toast-title" id="ach-toast-title">《初火守望》</div>
+              <div class="ach-toast-reward mono" id="ach-toast-reward">奖励 +25 时空碎片</div>
+            </div>
+          </div>
+
+          <!-- Gear Drop Celebratory Toast (Flow-stacked inside hud-top-right, clickable) -->
+          <aside class="gear-drop-toast hidden interactive" id="gear-drop-toast" data-testid="gear-drop-toast" aria-live="polite">
+            <div class="gear-toast-icon" id="gear-drop-icon" aria-hidden="true"></div>
+            <div class="gear-toast-body">
+              <div class="gear-toast-head">
+                <span class="gear-toast-kicker mono" id="gear-drop-kicker">空投装备获取 · 主武模块</span>
+                <span class="gear-rarity-pill" id="gear-drop-rarity">史诗</span>
+              </div>
+              <div class="gear-toast-name" id="gear-drop-name">熔核裂变炮管</div>
+              <div class="gear-toast-desc" id="gear-drop-desc"></div>
+              <div class="gear-toast-actions">
+                <button type="button" class="btn btn-sm btn-gear-equip" data-action="equip-toast-gear" data-testid="btn-equip-toast-gear">
+                  立即装备
+                </button>
+              </div>
+            </div>
+          </aside>
         </div>
 
         <!-- CENTER CINEMATIC WAVE / ALERT BANNER -->
@@ -525,53 +728,88 @@ export class UIController {
         <div class="hud-bottom-left">
           <div class="tac-panel minimap-panel interactive">
             <div class="minimap-head mono">
-              <span>SECTOR RADAR</span>
+              <span class="minimap-title"><span class="minimap-sector-word">SECTOR </span>RADAR</span>
               <span class="minimap-legend">
                 <i class="dot dot-enemy" title="敌军"></i>
                 <i class="dot dot-relic" title="遗物"></i>
                 <i class="dot dot-log" title="日志"></i>
+                <i class="dot dot-relay" title="能源中继站"></i>
+              </span>
+              <span class="minimap-zoom-group">
+                <button type="button" class="minimap-zoom-btn" data-action="zoom-in" data-testid="btn-zoom-in" title="拉近视野 (+)" aria-label="拉近视野">+</button>
+                <button type="button" class="minimap-zoom-btn" data-action="zoom-out" data-testid="btn-zoom-out" title="拉远视野 (-)" aria-label="拉远视野">-</button>
               </span>
             </div>
             <canvas class="minimap-canvas" id="minimap-canvas" width="148" height="148"></canvas>
           </div>
         </div>
 
-        <!-- BOTTOM-CENTER: Mode Hint + Tooltip + Skill Bar + 6-Tower Build Hotbar -->
+        <!-- BOTTOM-CENTER: Relay Capture + Mode Hint + Tooltip + Weapon/Skill Bar + 8-Tower Build Hotbar -->
         <div class="hud-bottom-center">
+          <div class="relay-capture-bar hidden" id="relay-capture-bar" data-testid="relay-capture-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-live="polite">
+            <div class="relay-capture-head">
+              <span class="inline-icon relay-capture-icon">${UI_ICONS.power}</span>
+              <span class="relay-capture-text" id="relay-capture-text">正在同步能源中继站 — 0%</span>
+            </div>
+            <div class="relay-capture-track">
+              <div class="relay-capture-fill" id="relay-capture-fill"></div>
+            </div>
+          </div>
+
           <div class="mode-banner hidden mono" id="hud-mode-banner"></div>
           <div class="tower-tooltip hidden" id="hud-tower-tooltip"></div>
 
-          <div class="skill-bar interactive">
-            <div class="skill-chip passive-key" title="相位冲刺 (Space)：高速位移并获得短暂无敌">
-              <div class="skill-cd-fill" id="skill-dash-fill"></div>
-              <span class="skill-icon">${UI_ICONS.dash}</span>
-              <span class="skill-name">冲刺</span>
-              <span class="skill-cd mono" id="skill-dash-cd">READY</span>
-              <kbd>Space</kbd>
+          <div class="bottom-action-row">
+            <div class="weapon-bar interactive" id="weapon-bar" data-testid="weapon-bar" role="group" aria-label="武器模式切换">
+              ${WEAPON_MODE_LIST.map((w) => `
+                <button
+                  type="button"
+                  class="weapon-chip"
+                  style="--weapon-accent: ${w.accentColor}"
+                  data-action="set-weapon"
+                  data-weapon-id="${w.id}"
+                  data-testid="weapon-${w.id}"
+                  title="${escapeHtml(w.name)} (${w.hotkey})：${escapeHtml(w.description)}"
+                >
+                  <span class="weapon-icon">${WEAPON_ICONS[w.id]}</span>
+                  <span class="weapon-name">${WEAPON_SHORT_LABELS[w.id]}</span>
+                  <kbd>${w.hotkey}</kbd>
+                </button>
+              `).join('')}
             </div>
 
-            <button type="button" class="skill-chip" id="btn-skill-orbital" data-action="skill-orbital" data-testid="btn-skill-orbital" title="轨道打击 (Q)：点击战场目标召唤高伤轨道轰炸">
-              <div class="skill-cd-fill" id="skill-orbital-fill"></div>
-              <span class="skill-icon text-amber">${UI_ICONS.orbital}</span>
-              <span class="skill-name">轨道打击</span>
-              <span class="skill-cd mono" id="skill-orbital-cd">READY</span>
-              <kbd>Q</kbd>
-            </button>
+            <div class="skill-bar interactive">
+              <button type="button" class="skill-chip" id="btn-skill-dash" data-action="skill-dash" data-testid="skill-dash" title="相位冲刺 (Space)：高速位移并获得短暂无敌">
+                <div class="skill-cd-fill" id="skill-dash-fill"></div>
+                <span class="skill-icon text-cyan">${UI_ICONS.dash}</span>
+                <span class="skill-name">冲刺</span>
+                <span class="skill-cd mono" id="skill-dash-cd">READY</span>
+                <kbd>Space</kbd>
+              </button>
 
-            <button type="button" class="skill-chip" id="btn-skill-overclock" data-action="skill-overclock" data-testid="btn-skill-overclock" title="脉冲超频 (E)：修复周边建筑与信标并大幅提升炮塔射速">
-              <div class="skill-cd-fill" id="skill-overclock-fill"></div>
-              <span class="skill-icon text-emerald">${UI_ICONS.overclock}</span>
-              <span class="skill-name">脉冲超频</span>
-              <span class="skill-cd mono" id="skill-overclock-cd">READY</span>
-              <kbd>E</kbd>
-            </button>
+              <button type="button" class="skill-chip" id="btn-skill-orbital" data-action="skill-orbital" data-testid="skill-orbital" title="轨道打击 (Q)：点击战场目标召唤高伤轨道轰炸">
+                <div class="skill-cd-fill" id="skill-orbital-fill"></div>
+                <span class="skill-icon text-amber">${UI_ICONS.orbital}</span>
+                <span class="skill-name" id="skill-orbital-name">天基轨道打击</span>
+                <span class="skill-cd mono" id="skill-orbital-cd">READY</span>
+                <kbd>Q</kbd>
+              </button>
 
-            <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="btn-skill-autoaim" title="自动索敌开关 (Tab)">
-              <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
-              <span class="skill-name">自动瞄准</span>
-              <span class="skill-cd mono" id="skill-autoaim-state">OFF</span>
-              <kbd>Tab</kbd>
-            </button>
+              <button type="button" class="skill-chip" id="btn-skill-overclock" data-action="skill-overclock" data-testid="skill-overclock" title="脉冲超频 (E)：修复周边建筑与信标并大幅提升炮塔射速">
+                <div class="skill-cd-fill" id="skill-overclock-fill"></div>
+                <span class="skill-icon text-emerald">${UI_ICONS.overclock}</span>
+                <span class="skill-name" id="skill-overclock-name">脉冲超频</span>
+                <span class="skill-cd mono" id="skill-overclock-cd">READY</span>
+                <kbd>E</kbd>
+              </button>
+
+              <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="skill-autoaim" title="自动索敌开关 (Tab)">
+                <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
+                <span class="skill-name">自动瞄准</span>
+                <span class="skill-cd mono" id="skill-autoaim-state">OFF</span>
+                <kbd>Tab</kbd>
+              </button>
+            </div>
           </div>
 
           <div class="tac-panel build-hotbar interactive" id="build-hotbar">
@@ -610,6 +848,7 @@ export class UIController {
                 <div class="insp-title-row">
                   <span class="insp-title" id="insp-title">脉冲哨戒炮</span>
                   <span class="insp-overclock hidden mono" id="insp-overclock">超频中</span>
+                  <span class="insp-power-badge hidden mono" id="insp-power-badge"></span>
                 </div>
                 <div class="insp-meta-row">
                   <span class="insp-callsign mono" id="insp-callsign">SENTINEL-I</span>
@@ -634,17 +873,39 @@ export class UIController {
               <span>总伤 <strong id="insp-damage">0</strong></span>
             </div>
 
+            <div class="insp-priority-row hidden" id="insp-priority-wrap">
+              <span class="insp-priority-label">索敌</span>
+              <div class="priority-segmented" role="group" aria-label="炮塔索敌优先级">
+                ${(['nearest', 'strongest', 'weakest', 'air_first'] as const)
+                  .map(
+                    (p) => `
+                  <button
+                    type="button"
+                    class="priority-btn"
+                    data-action="set-tower-priority"
+                    data-priority="${p}"
+                    data-testid="priority-${p}"
+                  >${TOWER_PRIORITY_LABELS[p]}</button>
+                `
+                  )
+                  .join('')}
+              </div>
+            </div>
+
             <div class="insp-next-note" id="insp-next-note"></div>
 
             <div class="insp-actions">
-              <button type="button" class="btn btn-cyan btn-sm" id="btn-upgrade-tower" data-action="upgrade-tower" data-testid="btn-upgrade-tower">
-                升级炮塔
+              <button type="button" class="btn btn-cyan btn-sm insp-action-btn" id="btn-upgrade-tower" data-action="upgrade-tower" data-testid="btn-upgrade-tower">
+                <span id="insp-upgrade-label">升级炮塔</span>
+                <kbd>U</kbd>
               </button>
-              <button type="button" class="btn btn-emerald-outline btn-sm" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
-                维修
+              <button type="button" class="btn btn-emerald-outline btn-sm insp-action-btn" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
+                <span id="insp-repair-label">维修</span>
+                <kbd>R</kbd>
               </button>
-              <button type="button" class="btn btn-danger-outline btn-sm" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
-                拆除回收
+              <button type="button" class="btn btn-danger-outline btn-sm insp-action-btn" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
+                <span id="insp-sell-label">拆除回收</span>
+                <kbd>X</kbd>
               </button>
             </div>
           </div>
@@ -655,18 +916,23 @@ export class UIController {
               <button type="button" class="icon-close-btn sm" data-action="dismiss-tutorial" data-testid="btn-dismiss-tutorial" aria-label="收起提示">✕</button>
             </div>
             <ul class="tutorial-list">
-              <li><kbd>WASD</kbd> 离开平台探索四大废土，自动磁吸废料、晶核与外勤日志</li>
-              <li><kbd>1-6</kbd> 选择炮塔蓝图并在信标高台左键部署防线，点击已建炮塔可升级</li>
-              <li><kbd>左键</kbd> 射击 · <kbd>Space</kbd> 冲刺 · <kbd>Q</kbd> 轨道炮 · <kbd>E</kbd> 脉冲超频</li>
-              <li><kbd>G</kbd> 提前开启夜战可立即赢取额外废金属奖励</li>
+              <li><kbd>WASD</kbd> 离开平台探索废土，占领能源中继站并磁吸晶核与日志</li>
+              <li><kbd>1-8</kbd> 选择炮塔蓝图并部署防线，点击已建炮塔可升级/调索敌</li>
+              <li><kbd>Z/C/V</kbd> 切换卡宾/散弹/采掘光束 · <kbd>Q/E</kbd> 机甲专属技 · <kbd>I</kbd> 装备库</li>
+              <li><kbd>G</kbd> 提前开启夜战赢取废料 · <kbd>F</kbd> 一键全体抢修炮塔</li>
             </ul>
           </div>
         </div>
       </section>
 
-      <!-- 3. TITLE DRAWER MODAL (Hangar / Codex / Settings) -->
+      <!-- 3. TITLE DRAWER MODAL (Armory / Hangar / Codex / Settings) -->
       <div class="modal-backdrop hidden interactive" id="modal-title-drawer" role="dialog" aria-modal="true">
         <div class="modal-shell modal-lg" id="title-drawer-panel"></div>
+      </div>
+
+      <!-- 3b. IN-RUN ARMORY MODAL (Toggle via KeyI or HUD button) -->
+      <div class="modal-backdrop hidden interactive" id="modal-armory-inrun" role="dialog" aria-modal="true" aria-label="机甲装备库">
+        <div class="modal-shell modal-armory-inrun" id="armory-inrun-panel"></div>
       </div>
 
       <!-- 4. ROGUELIKE 3-CARD DRAFT MODAL -->
@@ -736,18 +1002,29 @@ export class UIController {
     this.screenHud = q('#screen-hud');
     this.titleDrawerBackdrop = q('#modal-title-drawer');
     this.titleDrawerPanel = q('#title-drawer-panel');
+    this.modalInRunArmory = q('#modal-armory-inrun');
+    this.inRunArmoryPanel = q('#armory-inrun-panel');
     this.modalDraft = q('#modal-draft');
     this.modalPause = q('#modal-pause');
     this.modalSummary = q('#modal-summary');
     this.summaryPanel = q('#summary-panel');
 
     this.titleChronoVal = q('#title-chrono-val');
+    this.titleArmoryCountVal = q('#title-armory-count');
     this.titleRecordVal = q('#title-record-val');
+    this.titlePreviewCallsignEl = q('#title-preview-callsign');
+    this.titlePreviewNameEl = q('#title-preview-name');
+    for (const m of MECH_LIST) {
+      this.titleMechButtons.set(m.id, q(`[data-testid="mech-card-${m.id}"]`));
+    }
     for (const d of DIFFICULTY_LIST) {
       this.difficultyButtons.set(d.id, q(`[data-difficulty="${d.id}"]`));
     }
 
     // Top-Left
+    this.hudMechCallsignEl = q('#hud-mech-callsign');
+    this.hudMechNameEl = q('#hud-mech-name');
+    this.hudEvoBadgeEl = q('#hud-evo-badge');
     this.playerHpBar = q('#hud-hp-bar');
     this.playerHpText = q('#hud-hp-text');
     this.playerHpRow = q('#hud-hp-row');
@@ -759,6 +1036,7 @@ export class UIController {
     this.phoenixBadge = q('#hud-phoenix');
     this.biomeBadge = q('#hud-biome');
     this.biomeNameEl = q('#hud-biome-name');
+    this.biomeGuardiansEl = q('#hud-biome-guardians');
     this.biomeHazardEl = q('#hud-biome-hazard');
     this.hudSynergiesEl = q('#hud-synergies');
 
@@ -771,6 +1049,10 @@ export class UIController {
     this.spawnDirEl = q('#hud-spawn-dir');
     this.launchWaveBtn = q('#btn-launch-wave');
     this.launchWaveBonusEl = q('#hud-launch-bonus');
+    this.comboBadgeEl = q('#hud-combo-badge');
+    this.comboCountEl = q('#hud-combo-count');
+    this.comboTierEl = q('#hud-combo-tier');
+    this.comboBarFillEl = q('#hud-combo-bar');
     this.bossBarWrap = q('#hud-boss-wrap');
     this.bossNameEl = q('#hud-boss-name');
     this.bossCallsignEl = q('#hud-boss-callsign');
@@ -786,19 +1068,36 @@ export class UIController {
     this.beaconCardEl = q('#hud-beacon-card');
     this.beaconHpBar = q('#hud-beacon-bar');
     this.beaconHpText = q('#hud-beacon-hp');
+    this.repairAllBtn = q('#btn-repair-all');
+    this.repairAllTextEl = q('#hud-repair-all-text');
     this.repairBeaconBtn = q('#btn-repair-beacon');
     this.repairBeaconCostEl = q('#hud-beacon-repair-cost');
     this.muteBtn = q('#btn-mute');
+    this.powerStatusEl = q('#hud-power-status');
+    this.powerMwEl = q('#hud-power-mw');
+    this.powerStateEl = q('#hud-power-state');
+    this.arkFillEl = q('#hud-ark-fill');
+    this.arkPctEl = q('#hud-ark-pct');
+    this.dronesCountEl = q('#hud-drones-count');
 
     // Bottom-Center
+    this.relayCaptureBarEl = q('#relay-capture-bar');
+    this.relayCaptureTextEl = q('#relay-capture-text');
+    this.relayCaptureFillEl = q('#relay-capture-fill');
     this.modeBannerEl = q('#hud-mode-banner');
     this.towerTooltipEl = q('#hud-tower-tooltip');
+    for (const w of WEAPON_MODE_LIST) {
+      this.weaponButtons.set(w.id, q<HTMLButtonElement>(`[data-weapon-id="${w.id}"]`));
+    }
+    this.skillDashBtn = q('#btn-skill-dash');
     this.skillDashFill = q('#skill-dash-fill');
     this.skillDashCd = q('#skill-dash-cd');
     this.skillOrbitalBtn = q('#btn-skill-orbital');
+    this.skillOrbitalNameEl = q('#skill-orbital-name');
     this.skillOrbitalFill = q('#skill-orbital-fill');
     this.skillOrbitalCd = q('#skill-orbital-cd');
     this.skillOverclockBtn = q('#btn-skill-overclock');
+    this.skillOverclockNameEl = q('#skill-overclock-name');
     this.skillOverclockFill = q('#skill-overclock-fill');
     this.skillOverclockCd = q('#skill-overclock-cd');
     this.skillAutoAimBtn = q('#btn-skill-autoaim');
@@ -821,14 +1120,21 @@ export class UIController {
     this.inspCallsignEl = q('#insp-callsign');
     this.inspPipsEl = q('#insp-pips');
     this.inspOverclockBadge = q('#insp-overclock');
+    this.inspPowerBadge = q('#insp-power-badge');
     this.inspHpBar = q('#insp-hp-bar');
     this.inspHpText = q('#insp-hp-text');
     this.inspKillsEl = q('#insp-kills');
     this.inspDamageEl = q('#insp-damage');
+    this.inspPriorityWrap = q('#insp-priority-wrap');
+    for (const p of ['nearest', 'strongest', 'weakest', 'air_first'] as const) {
+      this.priorityButtons.set(p, q<HTMLButtonElement>(`[data-priority="${p}"]`));
+    }
     this.inspNextNoteEl = q('#insp-next-note');
     this.inspUpgradeBtn = q('#btn-upgrade-tower');
+    this.inspUpgradeLabelEl = q('#insp-upgrade-label');
     this.inspRepairBtn = q('#btn-repair-tower');
-    this.inspSellBtn = q('#btn-sell-tower');
+    this.inspRepairLabelEl = q('#insp-repair-label');
+    this.inspSellLabelEl = q('#insp-sell-label');
     this.tutorialCardEl = q('#tutorial-card');
 
     // Toasts & Banners
@@ -841,6 +1147,17 @@ export class UIController {
     this.logToastCodeEl = q('#log-toast-code');
     this.logToastTitleEl = q('#log-toast-title');
     this.logToastRewardsEl = q('#log-toast-rewards');
+    this.achToastEl = q('#achievement-toast');
+    this.achToastGlyphEl = q('#ach-toast-glyph');
+    this.achToastKickerEl = q('#ach-toast-kicker');
+    this.achToastTitleEl = q('#ach-toast-title');
+    this.achToastRewardEl = q('#ach-toast-reward');
+    this.gearDropToastEl = q('#gear-drop-toast');
+    this.gearDropIconEl = q('#gear-drop-icon');
+    this.gearDropKickerEl = q('#gear-drop-kicker');
+    this.gearDropRarityEl = q('#gear-drop-rarity');
+    this.gearDropNameEl = q('#gear-drop-name');
+    this.gearDropDescEl = q('#gear-drop-desc');
     this.centerBannerEl = q('#center-banner');
     this.centerBannerTitleEl = q('#center-banner-title');
     this.centerBannerSubEl = q('#center-banner-sub');
@@ -868,7 +1185,7 @@ export class UIController {
     this.root.addEventListener('input', this.onRootInputBound);
     this.root.addEventListener('pointerdown', this.onRootPointerDownBound);
     window.addEventListener('pointerup', this.onRootPointerUpBound);
-    window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keydown', this.onKeyDownBound, true);
 
     // Prevent mouse wheel on modals from zooming the 3D camera underneath
     this.root.addEventListener(
@@ -925,11 +1242,19 @@ export class UIController {
     const target = e.target as HTMLElement | null;
     if (!target) return;
 
-    // Close title drawer when clicking dimmed backdrop directly
-    if (target === this.titleDrawerBackdrop && this.titleDrawer !== null) {
+    // Close title drawer when clicking dimmed backdrop directly (non-armory modal drawers)
+    if (target === this.titleDrawerBackdrop && this.titleDrawer !== null && this.titleDrawer !== 'armory') {
       e.stopPropagation();
       this.titleDrawer = null;
       this.syncTitleDrawer();
+      return;
+    }
+
+    // Close in-run armory modal when clicking dimmed backdrop directly
+    if (target === this.modalInRunArmory && this.inRunArmoryOpen) {
+      e.stopPropagation();
+      this.inRunArmoryOpen = false;
+      this.syncInRunArmoryModal();
       return;
     }
 
@@ -970,6 +1295,57 @@ export class UIController {
       case 'close-title-modal':
         this.titleDrawer = null;
         this.syncTitleDrawer();
+        break;
+
+      case 'select-mech': {
+        const mechId = actionEl.dataset.mechId as MechId | undefined;
+        if (mechId) {
+          this.controller.selectMech(mechId);
+        }
+        break;
+      }
+
+      case 'armory-filter': {
+        const filter = actionEl.dataset.filter as ArmoryFilter | undefined;
+        if (filter && filter !== this.armoryFilter) {
+          this.armoryFilter = filter;
+          this.syncTitleDrawer();
+          this.syncInRunArmoryModal();
+        }
+        break;
+      }
+
+      case 'equip-gear': {
+        const gearId = actionEl.dataset.gearId as GearId | undefined;
+        if (gearId) {
+          this.controller.equipGear(gearId);
+        }
+        break;
+      }
+
+      case 'unequip-slot': {
+        const slot = actionEl.dataset.slot as GearSlot | undefined;
+        if (slot) {
+          this.controller.unequipGearSlot(slot);
+        }
+        break;
+      }
+
+      case 'toggle-inrun-armory': {
+        if (this.lastSnapshot?.screen === 'playing') {
+          this.inRunArmoryOpen = !this.inRunArmoryOpen;
+          this.syncInRunArmoryModal();
+        }
+        break;
+      }
+
+      case 'close-inrun-armory':
+        this.inRunArmoryOpen = false;
+        this.syncInRunArmoryModal();
+        break;
+
+      case 'equip-toast-gear':
+        this.controller.equipToastGear();
         break;
 
       case 'codex-tab': {
@@ -1023,6 +1399,14 @@ export class UIController {
         this.controller.repairBeacon();
         break;
 
+      case 'repair-all-towers':
+        this.controller.repairAllTowers();
+        break;
+
+      case 'skill-dash':
+        this.controller.triggerDashAction();
+        break;
+
       case 'skill-orbital':
         this.controller.triggerOrbitalStrikeMode();
         break;
@@ -1033,6 +1417,30 @@ export class UIController {
 
       case 'toggle-autoaim':
         this.controller.toggleAutoAim();
+        break;
+
+      case 'set-weapon': {
+        const mode = actionEl.dataset.weaponId as WeaponModeId | undefined;
+        if (mode) {
+          this.controller.setWeaponMode(mode);
+        }
+        break;
+      }
+
+      case 'set-tower-priority': {
+        const priority = actionEl.dataset.priority as TowerTargetPriority | undefined;
+        if (priority) {
+          this.controller.setSelectedTowerPriority(priority);
+        }
+        break;
+      }
+
+      case 'zoom-in':
+        this.controller.adjustCameraZoom(-2.5);
+        break;
+
+      case 'zoom-out':
+        this.controller.adjustCameraZoom(2.5);
         break;
 
       case 'select-tower': {
@@ -1121,14 +1529,43 @@ export class UIController {
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (e.defaultPrevented) return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT')
+    ) {
+      return;
+    }
+
     const snap = this.lastSnapshot;
     if (!snap) return;
 
-    if (snap.screen === 'title' && this.titleDrawer !== null && e.key === 'Escape') {
+    if (snap.screen === 'title' && this.titleDrawer !== null && (e.key === 'Escape' || e.code === 'Escape')) {
       e.preventDefault();
+      e.stopPropagation();
       this.titleDrawer = null;
       this.syncTitleDrawer();
       return;
+    }
+
+    if (snap.screen === 'playing') {
+      if (e.code === 'KeyI' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.inRunArmoryOpen = !this.inRunArmoryOpen;
+        this.syncInRunArmoryModal();
+        return;
+      }
+
+      if ((e.key === 'Escape' || e.code === 'Escape') && this.inRunArmoryOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.inRunArmoryOpen = false;
+        this.syncInRunArmoryModal();
+        return;
+      }
     }
 
     if (snap.screen === 'draft' && snap.draft) {
@@ -1168,6 +1605,13 @@ export class UIController {
       if (!isTitle && this.titleDrawer !== null) {
         this.titleDrawer = null;
         this.syncTitleDrawer();
+      } else if (!isTitle) {
+        this.setArmoryPreviewState(false);
+        this.screenTitle.classList.remove('armory-preview-active');
+      }
+      if (snapshot.screen !== 'playing' && this.inRunArmoryOpen) {
+        this.inRunArmoryOpen = false;
+        this.syncInRunArmoryModal();
       }
       if (!isDraft && this.lastDraftKey !== '') {
         this.lastDraftKey = '';
@@ -1192,6 +1636,7 @@ export class UIController {
     }
 
     this.renderHud(snapshot);
+    this.syncInRunArmoryModal();
 
     if (snapshot.screen === 'draft') {
       this.renderDraftModal(snapshot);
@@ -1208,8 +1653,25 @@ export class UIController {
 
   private renderTitle(snapshot: GameStateSnapshot): void {
     const p = snapshot.profile;
+    const medalCount = p.unlockedAchievementIds?.length ?? 0;
+    const equippedCount = countEquippedGear(p);
+    const activeMechId: MechId = p.selectedMechId in MECHS ? p.selectedMechId : 'echo7';
+    const activeMech = MECHS[activeMechId];
+
     this.titleChronoVal.textContent = formatNum(p.chronoShards);
-    this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/8`;
+    this.titleArmoryCountVal.textContent = `${equippedCount}/4`;
+    this.titleRecordVal.textContent = `最高纪录：WAVE ${p.bestWave} · 胜场 ${p.victories}/${p.runsPlayed} · 档案 ${p.unlockedLogIds.length}/${FIELD_LOGS.length} · 勋章 ${medalCount}/${ACHIEVEMENT_LIST.length}`;
+
+    this.titlePreviewCallsignEl.textContent = activeMech.callsign;
+    this.titlePreviewCallsignEl.style.color = activeMech.accentColor;
+    this.titlePreviewNameEl.textContent = activeMech.name;
+
+    for (const [id, btn] of this.titleMechButtons.entries()) {
+      const active = id === activeMechId;
+      btn.classList.toggle('selected', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+
     this.syncDifficultySelection();
   }
 
@@ -1221,22 +1683,41 @@ export class UIController {
     }
   }
 
+  private setArmoryPreviewState(active: boolean): void {
+    if (this.armoryPreviewActive === active) return;
+    this.armoryPreviewActive = active;
+    this.controller.setArmoryPreview(active);
+  }
+
   private syncTitleDrawer(): void {
     const snap = this.lastSnapshot;
     const isVisible = snap?.screen === 'title' && this.titleDrawer !== null;
+    const isTitleArmory = isVisible && this.titleDrawer === 'armory';
+
+    this.setArmoryPreviewState(isTitleArmory);
+    this.screenTitle.classList.toggle('armory-preview-active', isTitleArmory);
     this.titleDrawerBackdrop.classList.toggle('hidden', !isVisible);
+    this.titleDrawerBackdrop.classList.toggle('armory-side-mode', isTitleArmory);
+    this.titleDrawerPanel.classList.toggle('armory-side-shell', isTitleArmory);
+    this.titleDrawerPanel.classList.toggle('modal-lg', !isTitleArmory);
+
     if (!isVisible || !snap) {
-      this.lastTitleDrawerKey = '';
+      if (this.lastTitleDrawerKey !== '') {
+        this.lastTitleDrawerKey = '';
+        this.titleDrawerPanel.innerHTML = '';
+      }
       return;
     }
 
     const p = snap.profile;
     const key =
-      this.titleDrawer === 'hangar'
-        ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
-        : this.titleDrawer === 'codex'
-          ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${p.highScores.length}|${p.runsPlayed}`
-          : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
+      this.titleDrawer === 'armory'
+        ? `armory|${p.selectedMechId}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}`
+        : this.titleDrawer === 'hangar'
+          ? `hangar|${p.chronoShards}|${JSON.stringify(p.metaLevels)}`
+          : this.titleDrawer === 'codex'
+            ? `codex|${this.codexTab}|${p.unlockedLogIds.join(',')}|${(p.unlockedAchievementIds ?? []).join(',')}|${p.highScores.length}|${p.runsPlayed}`
+            : `settings|${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
 
     if (key === this.lastTitleDrawerKey) return;
     // Don't rebuild settings DOM while the user is actively dragging a range slider
@@ -1244,14 +1725,65 @@ export class UIController {
       return;
     }
 
+    const sameDrawerType = this.lastTitleDrawerKey.startsWith(`${this.titleDrawer}|`);
+    const prevScrollTop = sameDrawerType
+      ? (this.titleDrawerPanel.querySelector<HTMLElement>('.modal-body')?.scrollTop ?? 0)
+      : 0;
+
     this.lastTitleDrawerKey = key;
 
-    if (this.titleDrawer === 'hangar') {
+    if (this.titleDrawer === 'armory') {
+      this.titleDrawerPanel.innerHTML = renderArmoryModalContent(p, {
+        mode: 'title',
+        activeFilter: this.armoryFilter,
+      });
+    } else if (this.titleDrawer === 'hangar') {
       this.titleDrawerPanel.innerHTML = renderHangarModalContent(p);
     } else if (this.titleDrawer === 'codex') {
       this.titleDrawerPanel.innerHTML = renderCodexModalContent(p, this.codexTab);
     } else if (this.titleDrawer === 'settings') {
       this.titleDrawerPanel.innerHTML = renderTitleSettingsModalContent(p);
+    }
+
+    if (sameDrawerType && prevScrollTop > 0) {
+      const body = this.titleDrawerPanel.querySelector<HTMLElement>('.modal-body');
+      if (body) body.scrollTop = prevScrollTop;
+    }
+  }
+
+  private syncInRunArmoryModal(): void {
+    const snap = this.lastSnapshot;
+    const isVisible = snap?.screen === 'playing' && this.inRunArmoryOpen;
+    this.modalInRunArmory.classList.toggle('hidden', !isVisible);
+
+    if (!isVisible || !snap) {
+      if (this.lastInRunArmoryKey !== '') {
+        this.lastInRunArmoryKey = '';
+        this.inRunArmoryPanel.innerHTML = '';
+      }
+      return;
+    }
+
+    const p = snap.profile;
+    const key = `inrun|${p.selectedMechId}|${snap.evolutionTier}|${snap.level}|${this.armoryFilter}|${(p.ownedEquipmentIds ?? []).join(',')}|${JSON.stringify(p.equippedGear ?? {})}`;
+    if (key === this.lastInRunArmoryKey) return;
+
+    const prevScrollTop =
+      this.lastInRunArmoryKey !== ''
+        ? (this.inRunArmoryPanel.querySelector<HTMLElement>('.modal-body')?.scrollTop ?? 0)
+        : 0;
+
+    this.lastInRunArmoryKey = key;
+    this.inRunArmoryPanel.innerHTML = renderArmoryModalContent(p, {
+      mode: 'inrun',
+      activeFilter: this.armoryFilter,
+      currentEvolutionTier: snap.evolutionTier,
+      currentLevel: snap.level,
+    });
+
+    if (prevScrollTop > 0) {
+      const body = this.inRunArmoryPanel.querySelector<HTMLElement>('.modal-body');
+      if (body) body.scrollTop = prevScrollTop;
     }
   }
 
@@ -1282,7 +1814,42 @@ export class UIController {
   }
 
   private renderHud(snapshot: GameStateSnapshot): void {
-    // 1. Top-Left: Survivor Status
+    // 1. Top-Left: Survivor Status (Dynamic Active Mech + Evolution Tier Badge)
+    const activeMechId: MechId = snapshot.selectedMechId in MECHS ? snapshot.selectedMechId : 'echo7';
+    const activeMech = MECHS[activeMechId];
+    const hudMechKey = `${activeMechId}|${snapshot.evolutionTier}`;
+    if (hudMechKey !== this.lastHudMechKey) {
+      this.lastHudMechKey = hudMechKey;
+      this.hudMechCallsignEl.textContent = activeMech.callsign;
+      this.hudMechCallsignEl.style.color = activeMech.accentColor;
+      this.hudMechNameEl.textContent = MECH_SHORT_NAMES[activeMechId];
+
+      const evoTier = snapshot.evolutionTier;
+      const showEvo = evoTier >= 1;
+      this.hudEvoBadgeEl.classList.toggle('hidden', !showEvo);
+      this.hudEvoBadgeEl.classList.remove('tier-1', 'tier-2', 'tier-3');
+      if (showEvo) {
+        this.hudEvoBadgeEl.classList.add(`tier-${evoTier}`);
+        this.hudEvoBadgeEl.textContent = EVOLUTION_TIER_BADGES[evoTier];
+        const stage = activeMech.evolutions[evoTier];
+        this.hudEvoBadgeEl.title = `${stage.title}：${stage.skillEvolutionNote}`;
+      }
+
+      // Sync concise 4-char Q / E skill labels & full descriptions in tooltips
+      const shortSkillLabel: Record<string, string> = {
+        天基轨道打击: '轨道打击',
+        脉冲超频: '脉冲超频',
+        震地磁暴重锤: '震地重锤',
+        铁壁能量穹顶: '铁壁穹顶',
+        光子刃风暴: '光子风暴',
+        量子超频幻影: '量子幻影',
+      };
+      this.skillOrbitalNameEl.textContent = shortSkillLabel[activeMech.qSkillName] ?? activeMech.qSkillName;
+      this.skillOrbitalBtn.title = `${activeMech.qSkillName} (Q)：${activeMech.qSkillDesc}`;
+      this.skillOverclockNameEl.textContent = shortSkillLabel[activeMech.eSkillName] ?? activeMech.eSkillName;
+      this.skillOverclockBtn.title = `${activeMech.eSkillName} (E)：${activeMech.eSkillDesc}`;
+    }
+
     const hpPct = snapshot.playerMaxHp > 0 ? Math.max(0, Math.min(100, (snapshot.playerHp / snapshot.playerMaxHp) * 100)) : 0;
     this.playerHpBar.style.width = `${hpPct.toFixed(1)}%`;
     this.playerHpText.textContent = `${Math.ceil(snapshot.playerHp)} / ${Math.round(snapshot.playerMaxHp)}`;
@@ -1303,11 +1870,17 @@ export class UIController {
       this.biomeBadge.style.setProperty('--biome-accent', '#38bdf8');
       this.biomeNameEl.textContent = '曙光前哨';
       this.biomeHazardEl.textContent = '安全防区';
+      this.biomeGuardiansEl.classList.add('hidden');
     } else {
       const biome = BIOMES[snapshot.currentBiome];
       this.biomeBadge.style.setProperty('--biome-accent', biome.accentColor);
       this.biomeNameEl.textContent = biome.name;
       this.biomeHazardEl.textContent = BIOME_HAZARD_TEXT[snapshot.currentBiome];
+      const showGuardians = snapshot.guardiansRemaining > 0;
+      this.biomeGuardiansEl.classList.toggle('hidden', !showGuardians);
+      if (showGuardians) {
+        this.biomeGuardiansEl.textContent = `废土守卫 ${snapshot.guardiansRemaining}`;
+      }
     }
 
     // Active Synergies (diffed)
@@ -1363,6 +1936,22 @@ export class UIController {
       this.spawnDirEl.textContent = dirs ? `来袭：${dirs}` : '';
     }
 
+    // Kill-Streak Combo Counter Badge (hidden when comboCount < 3)
+    const showCombo = snapshot.comboCount >= 3;
+    this.comboBadgeEl.classList.toggle('hidden', !showCombo);
+    if (showCombo) {
+      this.comboCountEl.textContent = `${snapshot.comboCount}× COMBO`;
+      const tier = snapshot.comboTierLabel;
+      this.comboTierEl.classList.toggle('hidden', !tier);
+      if (tier) {
+        this.comboTierEl.textContent = tier;
+      }
+      this.comboBadgeEl.classList.toggle('is-tier', Boolean(tier));
+      this.comboBadgeEl.classList.toggle('is-crimson', snapshot.comboCount >= 10);
+      const comboPct = Math.max(0, Math.min(100, snapshot.comboTimerRatio * 100));
+      this.comboBarFillEl.style.width = `${comboPct.toFixed(1)}%`;
+    }
+
     // Boss Health Bar
     const boss = snapshot.activeBoss;
     this.bossBarWrap.classList.toggle('hidden', !boss);
@@ -1394,15 +1983,65 @@ export class UIController {
     this.repairBeaconBtn.disabled = !canRepairBeacon;
     this.repairBeaconCostEl.textContent = `-${snapshot.beaconRepairCost}`;
 
+    const hasDamagedTowers = snapshot.damagedTowerCount > 0;
+    this.repairAllBtn.classList.toggle('hidden', !hasDamagedTowers);
+    if (hasDamagedTowers) {
+      this.repairAllBtn.disabled = snapshot.scrap < snapshot.repairAllTowersCost;
+      this.repairAllTextEl.textContent = `修塔×${snapshot.damagedTowerCount} -${snapshot.repairAllTowersCost}`;
+    }
+
     const isMuted = snapshot.profile.audio.muted;
     this.muteBtn.innerHTML = isMuted ? UI_ICONS.soundOff : UI_ICONS.soundOn;
     this.muteBtn.classList.toggle('is-muted', isMuted);
 
+    // Dyson Power Grid & Orbital Ark Megastructure Strip
+    const producedMw = Math.round(snapshot.powerProducedMw);
+    const consumedMw = Math.round(snapshot.powerConsumedMw);
+    this.powerMwEl.textContent = `${producedMw}/${consumedMw} MW`;
+
+    const isLowPower = !snapshot.powerOverdrive && snapshot.powerEfficiency < 0.99;
+    this.powerStatusEl.classList.toggle('is-overdrive', snapshot.powerOverdrive);
+    this.powerStatusEl.classList.toggle('is-low', isLowPower);
+    this.powerStateEl.classList.toggle('is-overdrive', snapshot.powerOverdrive);
+    this.powerStateEl.classList.toggle('is-low', isLowPower);
+    this.powerStateEl.classList.toggle('is-normal', !snapshot.powerOverdrive && !isLowPower);
+    if (snapshot.powerOverdrive) {
+      this.powerStateEl.textContent = '超载 +15%';
+    } else if (isLowPower) {
+      this.powerStateEl.textContent = `电力不足 ${Math.round(snapshot.powerEfficiency * 100)}%`;
+    } else {
+      this.powerStateEl.textContent = '正常';
+    }
+
+    const arkPct = Math.max(0, Math.min(100, Math.round(snapshot.arkMegastructurePct)));
+    this.arkFillEl.style.width = `${arkPct}%`;
+    this.arkPctEl.textContent = `${arkPct}%`;
+
+    this.dronesCountEl.textContent = `无人机 ${snapshot.activeDronesCount}`;
+    this.dronesCountEl.classList.toggle('is-active', snapshot.activeDronesCount > 0);
+
     // 4. Bottom-Left: Live Minimap
     this.minimap?.render(snapshot);
 
-    // 5. Bottom-Center: Skills & 6-Tower Hotbar
+    // 5. Bottom-Center: Relay Capture Bar, Weapons, Skills & 8-Tower Hotbar
+    const relay = snapshot.capturingRelay;
+    if (relay) {
+      const pct = Math.max(0, Math.min(100, Math.round(relay.progress <= 1 ? relay.progress * 100 : relay.progress)));
+      this.relayCaptureTextEl.textContent = `正在同步能源中继站：${relay.name} — ${pct}%`;
+      this.relayCaptureFillEl.style.width = `${pct}%`;
+      this.relayCaptureBarEl.setAttribute('aria-valuenow', String(pct));
+      this.relayCaptureBarEl.classList.remove('hidden');
+    } else {
+      this.relayCaptureBarEl.classList.add('hidden');
+    }
+
+    for (const [modeId, btn] of this.weaponButtons.entries()) {
+      const active = modeId === snapshot.weaponMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
     this.updateSkillCooldown(this.skillDashFill, this.skillDashCd, snapshot.dashCooldownRemaining, snapshot.dashCooldownMax);
+    this.skillDashBtn.classList.toggle('is-ready', snapshot.dashCooldownRemaining <= 0.05);
     this.updateSkillCooldown(this.skillOrbitalFill, this.skillOrbitalCd, snapshot.orbitalCooldownRemaining, snapshot.orbitalCooldownMax);
     this.skillOrbitalBtn.classList.toggle('is-aiming', snapshot.orbitalAiming);
     this.skillOrbitalBtn.classList.toggle('is-ready', snapshot.orbitalCooldownRemaining <= 0.05);
@@ -1417,7 +2056,7 @@ export class UIController {
     if (snapshot.orbitalAiming) {
       this.modeBannerEl.classList.remove('hidden');
       this.modeBannerEl.className = 'mode-banner mode-orbital mono';
-      this.modeBannerEl.textContent = '轨道打击瞄准中：左键锁定打击坐标 · 右键 / ESC 取消';
+      this.modeBannerEl.textContent = `${activeMech.qSkillName}瞄准中：左键锁定打击坐标 · 右键 / ESC 取消`;
     } else if (snapshot.buildModeTowerId) {
       const cfg = TOWERS[snapshot.buildModeTowerId];
       this.modeBannerEl.classList.remove('hidden');
@@ -1499,12 +2138,24 @@ export class UIController {
     if (lv1.splashRadius) statBits.push(`溅射 ${lv1.splashRadius}m`);
     if (lv1.chainCount) statBits.push(`连锁 ${lv1.chainCount}`);
     if (lv1.slowFactor) statBits.push(`减速 ${Math.round(lv1.slowFactor * 100)}%`);
+    if (lv1.pierceCount) statBits.push(`贯穿 ${lv1.pierceCount}`);
+    if (lv1.armorIgnore) statBits.push(`破甲 ${Math.round(lv1.armorIgnore * 100)}%`);
+    if (lv1.droneCount) statBits.push(`无人机 ×${lv1.droneCount}`);
+    if (lv1.droneRepairPerSec) statBits.push(`抢修 ${lv1.droneRepairPerSec}/s`);
     if (lv1.waveScrapIncome) statBits.push(`每波 +${lv1.waveScrapIncome}废料`);
+
+    const powerBadgeHtml =
+      lv1.powerMw > 0
+        ? `<span class="tt-power is-gen mono">+${lv1.powerMw} MW 发电</span>`
+        : lv1.powerMw < 0
+          ? `<span class="tt-power is-draw mono">${lv1.powerMw} MW 耗电</span>`
+          : `<span class="tt-power is-neutral mono">0 MW 零耗电</span>`;
 
     this.towerTooltipEl.innerHTML = `
       <div class="tt-head">
         <span class="tt-name" style="color: ${cfg.accentColor}">${escapeHtml(cfg.name)}</span>
         <span class="tt-role">${TOWER_ROLE_LABELS[cfg.role]}</span>
+        ${powerBadgeHtml}
         <span class="tt-cost mono">${cost.scrap}废料${cost.crystal > 0 ? ` + ${cost.crystal}晶核` : ''}</span>
       </div>
       <div class="tt-desc">${escapeHtml(cfg.description)}</div>
@@ -1560,23 +2211,50 @@ export class UIController {
 
     this.inspOverclockBadge.classList.toggle('hidden', !selected.overclocked);
 
+    // Compact Power Badge inside Inspector
+    if (selected.powerMw > 0) {
+      this.inspPowerBadge.classList.remove('hidden', 'is-powered', 'is-unpowered');
+      this.inspPowerBadge.classList.add('is-gen');
+      this.inspPowerBadge.textContent = `发电 +${selected.powerMw}MW`;
+    } else if (selected.powerMw < 0) {
+      this.inspPowerBadge.classList.remove('hidden', 'is-gen');
+      this.inspPowerBadge.classList.toggle('is-powered', selected.isPowered);
+      this.inspPowerBadge.classList.toggle('is-unpowered', !selected.isPowered);
+      this.inspPowerBadge.textContent = selected.isPowered
+        ? `已供电 ${selected.powerMw}MW`
+        : '低电降频';
+    } else {
+      this.inspPowerBadge.classList.add('hidden');
+    }
+
+    // Target Priority Segmented Selector (Combat towers only: all except alloy_wall & solar_collector)
+    const isCombatTower = selected.towerId !== 'alloy_wall' && selected.towerId !== 'solar_collector';
+    this.inspPriorityWrap.classList.toggle('hidden', !isCombatTower);
+    if (isCombatTower) {
+      for (const [p, btn] of this.priorityButtons.entries()) {
+        const active = p === selected.targetPriority;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
+
     const hpPct = selected.maxHp > 0 ? Math.max(0, Math.min(100, (selected.hp / selected.maxHp) * 100)) : 0;
     this.inspHpBar.style.width = `${hpPct.toFixed(1)}%`;
     this.inspHpText.textContent = `${Math.ceil(selected.hp)} / ${Math.round(selected.maxHp)}`;
     this.inspKillsEl.textContent = formatNum(selected.kills);
     this.inspDamageEl.textContent = formatNum(selected.totalDamage);
 
-    // Action button states (mutated in-place so clicks never drop!)
+    // Action button states (mutated in-place on label spans so clicks & hotkey kbd badges never drop!)
     if (selected.level >= 3) {
       this.inspUpgradeBtn.disabled = true;
-      this.inspUpgradeBtn.textContent = '已满级 MAX';
+      this.inspUpgradeLabelEl.textContent = '已满级 MAX';
     } else {
       const canAffordUpgrade =
         selected.canUpgrade &&
         scrap >= selected.upgradeScrapCost &&
         crystal >= selected.upgradeCrystalCost;
       this.inspUpgradeBtn.disabled = !canAffordUpgrade;
-      this.inspUpgradeBtn.textContent =
+      this.inspUpgradeLabelEl.textContent =
         selected.upgradeCrystalCost > 0
           ? `升级 (${selected.upgradeScrapCost}废/${selected.upgradeCrystalCost}晶)`
           : `升级 (${selected.upgradeScrapCost}废料)`;
@@ -1584,13 +2262,13 @@ export class UIController {
 
     const needsRepair = selected.hp < selected.maxHp - 0.5 && selected.repairScrapCost > 0;
     this.inspRepairBtn.disabled = !needsRepair || scrap < selected.repairScrapCost;
-    this.inspRepairBtn.textContent = needsRepair ? `维修 (${selected.repairScrapCost})` : '完好';
+    this.inspRepairLabelEl.textContent = needsRepair ? `维修 (${selected.repairScrapCost})` : '完好';
 
     const sellRefundLabel =
       selected.sellCrystalRefund > 0
         ? `拆除 (+${selected.sellScrapRefund}/${selected.sellCrystalRefund}晶)`
         : `拆除 (+${selected.sellScrapRefund})`;
-    this.inspSellBtn.textContent = sellRefundLabel;
+    this.inspSellLabelEl.textContent = sellRefundLabel;
   }
 
   private renderToastsAndBanner(snapshot: GameStateSnapshot): void {
@@ -1626,6 +2304,44 @@ export class UIController {
       this.logToastTitleEl.textContent = `《${log.title}》`;
       this.logToastRewardsEl.textContent = `+${log.rewardScrap}废料 · +${log.rewardCrystal}晶核 · +${log.rewardChronoShards}时空碎片`;
       this.logToastEl.classList.remove('hidden');
+    }
+
+    // Achievement Medal Unlocked Toast
+    const ach = snapshot.activeAchievementToast;
+    if (!ach) {
+      if (this.lastAchievementToastId !== '') {
+        this.lastAchievementToastId = '';
+        this.achToastEl.classList.add('hidden');
+      }
+    } else if (ach.id !== this.lastAchievementToastId) {
+      this.lastAchievementToastId = ach.id;
+      this.achToastEl.style.setProperty('--ach-accent', ach.accentColor);
+      this.achToastGlyphEl.textContent = ach.iconGlyph;
+      this.achToastKickerEl.textContent = `战地勋章解锁 · ${ach.callsign}`;
+      this.achToastTitleEl.textContent = `《${ach.name}》`;
+      this.achToastRewardEl.textContent = `奖励 +${ach.rewardChronoShards} 时空碎片`;
+      this.achToastEl.classList.remove('hidden');
+    }
+
+    // Gear Drop Celebratory Toast (Top-Right, clickable 1-click equip)
+    const drop = snapshot.activeGearDropToast;
+    if (!drop) {
+      if (this.lastGearDropToastId !== '') {
+        this.lastGearDropToastId = '';
+        this.gearDropToastEl.classList.add('hidden');
+      }
+    } else if (drop.id !== this.lastGearDropToastId) {
+      this.lastGearDropToastId = drop.id;
+      this.gearDropToastEl.classList.remove('rarity-common', 'rarity-rare', 'rarity-epic', 'rarity-legendary');
+      this.gearDropToastEl.classList.add(`rarity-${drop.rarity}`);
+      this.gearDropToastEl.style.setProperty('--gear-accent', drop.accentColor);
+      this.gearDropIconEl.innerHTML = GEAR_SLOT_ICONS[drop.slot];
+      this.gearDropKickerEl.textContent = `空投装备获取 · ${ARMORY_SLOT_LABELS[drop.slot]}`;
+      this.gearDropRarityEl.className = `gear-rarity-pill rarity-${drop.rarity}`;
+      this.gearDropRarityEl.textContent = RARITY_LABELS[drop.rarity];
+      this.gearDropNameEl.textContent = drop.name;
+      this.gearDropDescEl.textContent = drop.description;
+      this.gearDropToastEl.classList.remove('hidden');
     }
 
     // Center Wave / Boss Alert Banner (hidden when modals cover the screen)

@@ -9,7 +9,9 @@ export type TowerId =
   | 'cryo_pylon'
   | 'arc_tesla'
   | 'alloy_wall'
-  | 'solar_collector';
+  | 'solar_collector'
+  | 'railgun_spire'
+  | 'drone_hub';
 
 export type EnemyId =
   | 'skitterling'
@@ -155,6 +157,18 @@ export interface TowerLevelStats {
   auraFireRateBonus?: number;
   /** HP/s nanite repair aura granted to nearby towers */
   auraRepairPerSec?: number;
+  /** Grid power balance in MW (positive = generated, negative = consumed, 0 = passive) */
+  powerMw: number;
+  /** Number of enemies a piercing rail beam can pass through */
+  pierceCount?: number;
+  /** Fraction of target armor ignored (0..1) */
+  armorIgnore?: number;
+  /** Active autonomous drones deployed by a drone hub */
+  droneCount?: number;
+  /** Per-shot damage dealt by each deployed drone */
+  droneDamage?: number;
+  /** HP/s autonomous repair rate performed by hub drones on nearby structures */
+  droneRepairPerSec?: number;
   /** Concise Chinese upgrade highlight note */
   tierNote: string;
 }
@@ -163,13 +177,49 @@ export interface TowerConfig {
   id: TowerId;
   name: string;
   callsign: string;
-  hotkey: '1' | '2' | '3' | '4' | '5' | '6';
-  role: 'dps' | 'aoe' | 'control' | 'chain' | 'defense' | 'economy';
+  hotkey: '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8';
+  role: 'dps' | 'aoe' | 'control' | 'chain' | 'defense' | 'economy' | 'sniper' | 'drone';
   description: string;
   accentColor: string;
   secondaryColor: string;
   footprintRadius: number;
   levels: readonly [TowerLevelStats, TowerLevelStats, TowerLevelStats];
+}
+
+export type WeaponModeId = 'carbine' | 'shotgun' | 'beam';
+
+export interface WeaponModeConfig {
+  id: WeaponModeId;
+  name: string;
+  callsign: string;
+  hotkey: string;
+  description: string;
+  accentColor: string;
+  damageMult: number;
+  fireRateMult: number;
+  range: number;
+  pelletCount: number;
+  spreadRad: number;
+  armorIgnore: number;
+  miningMult: number;
+  isContinuousBeam: boolean;
+  knockback: number;
+}
+
+export type TowerTargetPriority = 'nearest' | 'strongest' | 'weakest' | 'air_first';
+
+export interface WorldRelayConfig {
+  id: string;
+  name: string;
+  callsign: string;
+  biomeId: BiomeId;
+  worldPos: readonly [number, number];
+  captureSeconds: number;
+  powerBonusMw: number;
+  waveScrapBonus: number;
+  waveCrystalBonus: number;
+  accentColor: string;
+  description: string;
 }
 
 // ----------------------------------------------------------------------------

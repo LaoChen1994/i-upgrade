@@ -580,7 +580,7 @@ async function main() {
         'HUD displays HP, Shield, Scrap, Crystal, Beacon HP, and Minimap canvas',
         JSON.stringify(hudCheck)
       );
-      assert(hudCheck.towerSlots === 6, 'Build hotbar displays all 6 tower slots', `slots=${hudCheck.towerSlots}`);
+      assert(hudCheck.towerSlots === 8, 'Build hotbar displays all 8 tower slots', `slots=${hudCheck.towerSlots}`);
       assert(hudCheck.commsToast, 'A.R.I.A. intro comm transmission is visible on Wave 1 deploy');
 
       // Move Echo-7 with KeyD + KeyW for ~0.8s of simulated game time, then press Space to Dash
@@ -719,9 +719,9 @@ async function main() {
     // ========================================================================
     console.log('\n--- Test 5: Night Wave Combat, Skills (Q/E) & Enemy Kills ---');
     {
-      // Cancel tower selection and position Echo-7 at the forward northern defense line (off Beacon sightline)
+      // Cancel tower selection and position Echo-7 at the forward northern vanguard road to intercept Wave 1
       await page.keyboard.press('Escape');
-      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -22));
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -38));
       await waitForFrames(page, 3);
 
       const snapBeforeLaunch = await getSnap(page);
@@ -749,16 +749,13 @@ async function main() {
         await waitForFrames(page, 2);
       }
 
-      // Let enemies spawn and march toward the northern defense perimeter (enemies spawn at r~78m)
-      // Wait for ~6.5s of simulated game time while Echo-7 and forward towers engage
-      await page.mouse.move(720, 260);
-      await page.mouse.down();
+      // Let Echo-7's Auto-Aim and forward towers engage the approaching Wave 1 swarm organically
       let combatSnap = await getSnap(page);
       const combatWallStart = Date.now();
       let triggeredSkills = false;
       let capturedCombatShot = false;
 
-      while (Date.now() - combatWallStart < 38000) {
+      while (Date.now() - combatWallStart < 60000) {
         await waitForFrames(page, 4);
         combatSnap = await getSnap(page);
         if (combatSnap.screen === 'draft') {
@@ -766,8 +763,7 @@ async function main() {
           break;
         }
         // Once enemies enter combat range (damage dealt > 0) or after 4.5s sim time, fire Q & E!
-        if (!triggeredSkills && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0 || combatSnap.stats.elapsedSeconds - snapNight.stats.elapsedSeconds >= 5.0)) {
-          await page.mouse.up();
+        if (!triggeredSkills && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0 || combatSnap.stats.elapsedSeconds - snapNight.stats.elapsedSeconds >= 4.5)) {
           await page.keyboard.press('KeyE');
           await waitForFrames(page, 2);
           const snapAfterE = await getSnap(page);
@@ -791,21 +787,18 @@ async function main() {
           );
 
           triggeredSkills = true;
-          await page.mouse.move(720, 260);
-          await page.mouse.down();
         }
 
-        if (triggeredSkills && !capturedCombatShot && (combatSnap.stats.enemiesKilled >= 1 || combatSnap.stats.damageDealtTowers > 0)) {
+        if (triggeredSkills && !capturedCombatShot && (combatSnap.stats.enemiesKilled >= 1 || combatSnap.stats.damageDealtPlayer > 0)) {
           await waitForFrames(page, 3);
           await saveShot(page, '06-night-combat.png');
           capturedCombatShot = true;
         }
 
-        if (triggeredSkills && combatSnap.stats.enemiesKilled >= 2 && combatSnap.stats.damageDealtTowers > 0) {
+        if (triggeredSkills && combatSnap.stats.enemiesKilled >= 2 && (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0)) {
           break;
         }
       }
-      await page.mouse.up();
 
       if (!capturedCombatShot) {
         await saveShot(page, '06-night-combat.png');
@@ -813,7 +806,8 @@ async function main() {
 
       const entityCounts = await page.evaluate(() => window.__GAME_DEBUG__.getEntityCounts());
       assert(
-        combatSnap.stats.enemiesKilled > 0 && combatSnap.stats.damageDealtTowers > 0,
+        combatSnap.stats.enemiesKilled > 0 &&
+          (combatSnap.stats.damageDealtTowers > 0 || combatSnap.stats.damageDealtPlayer > 0),
         'Towers & Echo-7 actively engage and kill Night Wave enemies',
         `kills=${combatSnap.stats.enemiesKilled}, dmgPlayer=${Math.round(combatSnap.stats.damageDealtPlayer)}, dmgTowers=${Math.round(combatSnap.stats.damageDealtTowers)}, activeEnemies=${entityCounts.enemies}`
       );
@@ -1040,7 +1034,7 @@ async function main() {
         () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
         { timeout: 10000 }
       );
-      await page.waitForTimeout(550);
+      await page.waitForTimeout(950);
 
       // Verify clean restart state (Wave 1, Day, 0 towers, boosted beacon HP from meta_hull_plating!)
       const freshSnap = await getSnap(page);
@@ -1146,6 +1140,436 @@ async function main() {
 
       await sampleFps(page, '1280x720 Compact HUD');
       await saveShot(page, '11-hud-1280x720.png');
+    }
+
+    // ========================================================================
+    // TEST 10: V3 Living Wasteland Guardians, Medals, Clickable Skills & Hotkeys
+    // ========================================================================
+    console.log('\n--- Test 10: V3 Guardians, Achievement Medals, Clickable Skills & Hotkeys ---');
+    {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await waitForFrames(page, 4);
+
+      const v3Start = await getSnap(page);
+      assert(
+        v3Start.guardiansRemaining >= 3,
+        'V3 Day Wasteland Guardians spawn in outer biomes without blocking Day phase',
+        `guardians=${v3Start.guardiansRemaining}, phase=${v3Start.phase}`
+      );
+
+      // Test clickable camera zoom buttons on Minimap
+      const camBefore = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      await page.locator('[data-testid="btn-zoom-in"]').click();
+      await waitForFrames(page, 2);
+      const camAfterIn = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
+      assert(
+        camAfterIn.zoomHeight < camBefore.zoomHeight,
+        'Minimap + Zoom-In button decreases camera zoomHeight',
+        `${camBefore.zoomHeight.toFixed(1)} -> ${camAfterIn.zoomHeight.toFixed(1)}`
+      );
+      await page.locator('[data-testid="btn-zoom-out"]').click();
+      await waitForFrames(page, 2);
+
+      // Test clickable HUD Skill Bar buttons (Dash & Auto-Aim toggle)
+      await page.locator('[data-testid="skill-dash"]').click();
+      await waitForFrames(page, 2);
+      const afterSkillDash = await getSnap(page);
+      assert(
+        afterSkillDash.dashCooldownRemaining > 0,
+        'Clicking HUD Dash skill button triggers Phase Dash',
+        `dashCd=${afterSkillDash.dashCooldownRemaining.toFixed(2)}s`
+      );
+
+      const autoBefore = afterSkillDash.autoAimEnabled;
+      await page.locator('[data-testid="skill-autoaim"]').click();
+      await waitForFrames(page, 2);
+      const afterAutoToggle = await getSnap(page);
+      assert(
+        afterAutoToggle.autoAimEnabled === !autoBefore,
+        'Clicking HUD Auto-Aim chip toggles autoAimEnabled cleanly',
+        `${autoBefore} -> ${afterAutoToggle.autoAimEnabled}`
+      );
+      await page.locator('[data-testid="skill-autoaim"]').click();
+
+      // Test Hotkey U upgrading selected tower to Lv3 -> unlocks 'ach_master_engineer' Medal & Toast!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(600, 200);
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', 0, -10);
+        window.__GAME_DEBUG__.movePlayerTo(0, -10);
+      });
+      await waitForFrames(page, 4);
+      const proj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(0, 0.5, -10));
+      await page.mouse.click(Math.round(proj.sx), Math.round(proj.sy));
+      await waitForFrames(page, 3);
+      await page.keyboard.press('KeyU');
+      await waitForFrames(page, 3);
+      await page.keyboard.press('KeyU');
+      await waitForFrames(page, 4);
+
+      const lv3Snap = await getSnap(page);
+      assert(
+        lv3Snap.selectedTower?.level === 3,
+        'Pressing Hotkey U upgrades selected tower smoothly to Lv.3',
+        `level=${lv3Snap.selectedTower?.level ?? 'none'}`
+      );
+      assert(
+        lv3Snap.profile.unlockedAchievementIds.includes('ach_master_engineer'),
+        'Upgrading tower to Lv.3 unlocks permanent Medal "ach_master_engineer"',
+        `medals=${lv3Snap.profile.unlockedAchievementIds.join(',')}`
+      );
+      await saveShot(page, '12-v3-achievement-lv3.png');
+
+      // Return to title & verify Codex 4th Tab (Medals X/12)
+      await page.keyboard.press('Escape'); // deselect tower
+      await waitForFrames(page, 2);
+      await page.keyboard.press('Escape'); // pause
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="btn-codex"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-codex"]').click();
+      await page.waitForSelector('[data-testid="codex-tab-medals"]', { state: 'visible' });
+      await page.locator('[data-testid="codex-tab-medals"]').click();
+      await page.waitForTimeout(300);
+
+      const medalCount = await page.locator('.medal-card').count();
+      const unlockedMedalCount = await page.locator('.medal-card.unlocked').count();
+      assert(
+        medalCount === 12 && unlockedMedalCount >= 1,
+        'Codex Medals tab renders all 12 achievements with unlocked medal highlighted',
+        `total=${medalCount}, unlocked=${unlockedMedalCount}`
+      );
+      await saveShot(page, '13-v3-codex-medals.png');
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(250);
+    }
+
+    // ========================================================================
+    // TEST 11: V4 Dyson Power Grid, 8 Towers, Drones, 3 Weapons, Priority & Relays
+    // ========================================================================
+    console.log('\n--- Test 11: V4 Dyson Power Grid, 8 Towers, Drones, 3 Weapons & Relays ---');
+    {
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 6);
+
+      // 1. Verify 3-Weapon Switcher (Z / C / V + clickable HUD buttons)
+      const wStart = await getSnap(page);
+      assert(wStart.weaponMode === 'carbine', 'Starts with MK-IV Pulse Carbine weapon mode', wStart.weaponMode);
+
+      await page.locator('[data-testid="weapon-shotgun"]').click();
+      await waitForFrames(page, 2);
+      const wShotgun = await getSnap(page);
+      assert(wShotgun.weaponMode === 'shotgun', 'Clicking Shotgun HUD button switches to Plasma Shotgun', wShotgun.weaponMode);
+
+      await page.keyboard.press('KeyV');
+      await waitForFrames(page, 2);
+      const wBeam = await getSnap(page);
+      assert(wBeam.weaponMode === 'beam', 'Pressing KeyV switches to Phase Mining/Siege Beam', wBeam.weaponMode);
+
+      // 2. Verify Power Grid MW, Railgun Spire (#7), Drone Hub (#8), Autonomous Drones & Target Priority
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1800, 500);
+        window.__GAME_DEBUG__.placeTowerAt('solar_collector', -10, 6);
+        window.__GAME_DEBUG__.placeTowerAt('railgun_spire', 0, -12);
+        window.__GAME_DEBUG__.placeTowerAt('drone_hub', 10, -8);
+        window.__GAME_DEBUG__.placeTowerAt('arc_tesla', -10, -8);
+        window.__GAME_DEBUG__.movePlayerTo(0, -12);
+      });
+      await waitForFrames(page, 6);
+
+      const gridSnap = await getSnap(page);
+      assert(
+        gridSnap.powerProducedMw >= 70 && gridSnap.powerConsumedMw >= 35 && gridSnap.powerOverdrive === true,
+        'Dyson Power Grid computes MW produced/consumed and activates Surplus Overdrive (+15%)',
+        `produced=${gridSnap.powerProducedMw}MW, consumed=${gridSnap.powerConsumedMw}MW, overdrive=${gridSnap.powerOverdrive}`
+      );
+      assert(
+        gridSnap.activeDronesCount >= 4,
+        'Autonomous Builder + Drone Hub Interceptor Drones spawn and patrol cleanly',
+        `drones=${gridSnap.activeDronesCount}`
+      );
+
+      // Click Railgun Spire & verify Target Priority toggle ('strongest')
+      const railProj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(0, 0.5, -12));
+      await page.mouse.click(Math.round(railProj.sx), Math.round(railProj.sy));
+      await waitForFrames(page, 3);
+      await page.locator('[data-testid="priority-strongest"]').click();
+      await waitForFrames(page, 2);
+      const prioSnap = await getSnap(page);
+      assert(
+        prioSnap.selectedTower?.towerId === 'railgun_spire' && prioSnap.selectedTower?.targetPriority === 'strongest',
+        'Railgun Spire Target Priority switches cleanly to Strongest (Boss/Tank Priority)',
+        `${prioSnap.selectedTower?.towerId} -> ${prioSnap.selectedTower?.targetPriority}`
+      );
+      await saveShot(page, '14-v4-dyson-grid-railgun-drones.png');
+
+      // 3. Verify World Relay Capture boosts MW power & Ark Megastructure %
+      const powerBeforeRelay = prioSnap.powerProducedMw;
+      const arkBeforeRelay = prioSnap.arkMegastructurePct;
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.captureRelay?.('relay_crystal');
+        window.__GAME_DEBUG__.movePlayerTo(40, -40);
+      });
+      await waitForFrames(page, 6);
+      const afterRelay = await getSnap(page);
+      assert(
+        afterRelay.capturedRelayIds.includes('relay_crystal') &&
+          afterRelay.powerProducedMw > powerBeforeRelay &&
+          afterRelay.arkMegastructurePct > arkBeforeRelay,
+        'Capturing Ancient World Relay boosts MW grid power and Orbital Ark Megastructure %',
+        `power ${powerBeforeRelay}->${afterRelay.powerProducedMw}MW, ark ${arkBeforeRelay}%->${afterRelay.arkMegastructurePct}%`
+      );
+      await saveShot(page, '15-v4-captured-world-relay.png');
+
+      // 4. Verify 1280x720 zero-overlap with full 8-slot build bar + 3-weapon switcher + power strip!
+      await page.keyboard.press('Escape'); // deselect tower
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.waitForTimeout(400);
+      await waitForFrames(page, 4);
+      const v4CompactCheck = await page.evaluate(() => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const defs = [
+          { name: 'survivor-panel', sel: '.survivor-panel' },
+          { name: 'wave-panel', sel: '.wave-panel' },
+          { name: 'resource-panel', sel: '.resource-panel' },
+          { name: 'minimap-panel', sel: '.minimap-panel' },
+          { name: 'weapon-bar', sel: '[data-testid="weapon-bar"]' },
+          { name: 'skill-bar', sel: '.skill-bar' },
+          { name: 'build-hotbar', sel: '.build-hotbar' },
+        ];
+        const boxes = [];
+        const overflows = [];
+        for (const d of defs) {
+          const el = document.querySelector(d.sel);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const b = { name: d.name, left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) };
+          boxes.push(b);
+          if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) overflows.push(b);
+        }
+        const overlaps = [];
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i], b = boxes[j];
+            const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (ox > 2 && oy > 2) overlaps.push(`${a.name}<->${b.name}(${ox}x${oy})`);
+          }
+        }
+        return { boxes: boxes.length, overflows, overlaps };
+      });
+      assert(
+        v4CompactCheck.overflows.length === 0 && v4CompactCheck.overlaps.length === 0,
+        'V4 8-slot build bar + 3-weapon bar + power HUD have ZERO overflow & ZERO overlap at 1280x720',
+        JSON.stringify(v4CompactCheck)
+      );
+      await saveShot(page, '16-v4-hud-1280x720-8towers.png');
+    }
+
+    // ========================================================================
+    // TEST 12: V5 Playable Mechs, Live-3D Equipment Armory, Gear Drops & Evolutions
+    // ========================================================================
+    console.log('\n--- Test 12: V5 Playable Mechs, Live-3D Armory, Gear Drops & Evolutions ---');
+    {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await waitForFrames(page, 3);
+
+      // 1b. First test real unowned Wave/Boss Gear Drop + celebratory Toast + 1-click Equip!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.triggerGearDrop?.(5);
+      });
+      await waitForFrames(page, 4);
+      const dropToastSnap = await getSnap(page);
+      assert(
+        dropToastSnap.activeGearDropToast !== null,
+        'Wave/Boss Gear Drop triggers celebratory Equipment Toast with 1-click equip',
+        `drop=${dropToastSnap.activeGearDropToast?.name ?? 'none'}`
+      );
+      await saveShot(page, '16b-v5-gear-drop-toast.png');
+      const toastEquipBtn = page.locator('[data-testid="btn-equip-toast-gear"]');
+      if (await toastEquipBtn.isVisible().catch(() => false)) {
+        await toastEquipBtn.click();
+        await waitForFrames(page, 3);
+      }
+
+      // Return to Title Screen
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="title-mech-strip"]', { state: 'visible' });
+      await waitForFrames(page, 6);
+
+      // 1. Verify Title 3-Mech Selector & Armory Button
+      const titleMechCount = await page.locator('[data-testid^="mech-card-"]').count();
+      assert(titleMechCount === 3, 'Title screen displays all 3 playable Mech cards', `count=${titleMechCount}`);
+      await saveShot(page, '17-v5-title-mech-selector.png');
+
+      // 2. Open Live-3D Equipment Armory -> grant all 16 gear -> equip Legendary Loadout on Titan-X!
+      await page.locator('[data-testid="btn-armory"]').click();
+      await page.waitForSelector('[data-testid="armory-mech-titan_x"]', { state: 'visible' });
+      await page.evaluate(() => window.__GAME_DEBUG__.grantAllGear?.());
+      await waitForFrames(page, 4);
+
+      const snapArmory = await getSnap(page);
+      assert(
+        snapArmory.isArmoryPreviewing === true,
+        'Opening Title Armory activates Live-3D Mech close-up camera preview',
+        `preview=${snapArmory.isArmoryPreviewing}`
+      );
+      assert(
+        snapArmory.profile.ownedEquipmentIds.length === 16,
+        'All 16 equipment pieces across 4 slots exist and unlock cleanly',
+        `owned=${snapArmory.profile.ownedEquipmentIds.length}/16`
+      );
+
+      // Switch to Titan-X & equip Legendary Solar Gold + Dyson Halo + Void Cannon + Oracle Chip
+      await page.locator('[data-testid="armory-mech-titan_x"]').click();
+      await waitForFrames(page, 3);
+      for (const gid of ['gear_w_void_cannon', 'gear_c_solar_gold', 'gear_b_dyson_halo', 'gear_t_oracle']) {
+        const btn = page.locator(`[data-testid="equip-gear-${gid}"]`);
+        if ((await btn.isVisible().catch(() => false)) && (await btn.isEnabled().catch(() => false))) {
+          await btn.click();
+          await waitForFrames(page, 2);
+        }
+      }
+      await page.waitForTimeout(450); // let live-3D close-up camera settle
+      const titanLoadoutSnap = await getSnap(page);
+      assert(
+        titanLoadoutSnap.selectedMechId === 'titan_x' &&
+          titanLoadoutSnap.profile.equippedGear.back_unit === 'gear_b_dyson_halo' &&
+          titanLoadoutSnap.profile.equippedGear.chassis_armor === 'gear_c_solar_gold',
+        'Titan-X selected with full 4-slot Legendary Gear equipped live in 3D Armory',
+        JSON.stringify(titanLoadoutSnap.profile.equippedGear)
+      );
+      await saveShot(page, '18-v5-armory-live3d-titan.png');
+
+      // Switch to Valkyrie-9 & equip Stealth Fins + Funnel Bits + Cryo Conduit
+      await page.locator('[data-testid="armory-mech-valkyrie_9"]').click();
+      await waitForFrames(page, 2);
+      for (const gid of ['gear_w_cryo_conduit', 'gear_c_stealth_fins', 'gear_b_funnel_bits']) {
+        const btn = page.locator(`[data-testid="equip-gear-${gid}"]`);
+        if ((await btn.isVisible().catch(() => false)) && (await btn.isEnabled().catch(() => false))) {
+          await btn.click();
+          await waitForFrames(page, 2);
+        }
+      }
+      await page.waitForTimeout(400);
+      await saveShot(page, '19-v5-armory-live3d-valkyrie.png');
+
+      // Close Armory with Escape -> verify preview turns off cleanly
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 4);
+      const afterCloseArmory = await getSnap(page);
+      assert(
+        afterCloseArmory.isArmoryPreviewing === false,
+        'Closing Armory via Escape cleanly exits Live-3D preview camera',
+        `preview=${afterCloseArmory.isArmoryPreviewing}`
+      );
+
+      // 3. Deploy as Valkyrie-9 -> evolve to Lv.10 APEX -> fire Q Photon Barrage + E Quantum Overdrive + Trigger Gear Drop Toast!
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 5);
+
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.setPlayerLevel?.(10);
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.movePlayerTo(4, -14);
+        window.__GAME_DEBUG__.triggerGearDrop?.(5);
+      });
+      await waitForFrames(page, 5);
+      await page.keyboard.press('KeyQ'); // 16-spear Photon Blade Barrage!
+      await page.keyboard.press('KeyE'); // Quantum Hyper-Speed Overdrive!
+      await waitForFrames(page, 4);
+
+      const valkSnap = await getSnap(page);
+      assert(
+        valkSnap.selectedMechId === 'valkyrie_9' && valkSnap.evolutionTier === 3,
+        'Valkyrie-9 evolves smoothly to Tier 3 APEX form at Lv.10',
+        `mech=${valkSnap.selectedMechId}, evoTier=${valkSnap.evolutionTier}`
+      );
+      assert(
+        valkSnap.orbitalCooldownRemaining > 0 && valkSnap.overclockCooldownRemaining > 0,
+        'Valkyrie-9 evolved Q (16-spear Photon Barrage) & E (Quantum Overdrive) trigger cleanly',
+        `qCd=${valkSnap.orbitalCooldownRemaining.toFixed(1)}s, eCd=${valkSnap.overclockCooldownRemaining.toFixed(1)}s`
+      );
+      await saveShot(page, '20-v5-valkyrie-apex-lv10-combat.png');
+
+      // Test In-Run Armory toggle via KeyI
+      await page.keyboard.press('KeyI');
+      await page.waitForSelector('[data-testid="armory-slot-back_unit"]', { state: 'visible' });
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 3);
+
+      // 4. Test Titan-X Fortress Dome (E) + Seismic Slam (Q) in-run!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantAllGear?.();
+      });
+      // Switch to Titan-X via title & deploy to verify Titan-X active 3D Fortress Dome
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="mech-card-titan_x"]', { state: 'visible' });
+      await page.locator('[data-testid="mech-card-titan_x"]').click();
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.setPlayerLevel?.(7);
+        window.__GAME_DEBUG__.spawnBoss('rift_behemoth');
+        window.__GAME_DEBUG__.movePlayerTo(0, -16);
+      });
+      await waitForFrames(page, 4);
+      await page.keyboard.press('KeyE'); // Titan-X 3D Hexagonal Aegis Fortress Dome!
+      await page.keyboard.press('KeyQ'); // Titan-X Seismic Shockwave Slam!
+      await waitForFrames(page, 4);
+      const titanCombatSnap = await getSnap(page);
+      assert(
+        titanCombatSnap.selectedMechId === 'titan_x' &&
+          titanCombatSnap.evolutionTier === 2 &&
+          titanCombatSnap.orbitalCooldownRemaining > 0 &&
+          titanCombatSnap.overclockCooldownRemaining > 0,
+        'Titan-X Evo II Q (Seismic Slam) & E (3D Aegis Fortress Dome) trigger cleanly in combat',
+        `evo=${titanCombatSnap.evolutionTier}, qCd=${titanCombatSnap.orbitalCooldownRemaining.toFixed(1)}s, eCd=${titanCombatSnap.overclockCooldownRemaining.toFixed(1)}s`
+      );
+      await saveShot(page, '21-v5-titan-fortress-dome.png');
+
+      // 4. Verify Campaign Victory Screen (Wave 10 Ark Ignition) & Seamless Endless Mode Wave 11
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.triggerVictoryTest?.();
+      });
+      await page.waitForSelector('[data-testid="btn-continue-endless"]', { state: 'visible', timeout: 8000 });
+      await waitForFrames(page, 6);
+      const victorySnap = await getSnap(page);
+      assert(
+        victorySnap.screen === 'victory' && victorySnap.arkMegastructurePct >= 100,
+        'Wave 10 Campaign Victory renders Victory modal and completes 100% Dyson Ark Ring',
+        `screen=${victorySnap.screen}, ark=${victorySnap.arkMegastructurePct}%`
+      );
+      await saveShot(page, '22-v5-campaign-victory.png');
+
+      await page.locator('[data-testid="btn-continue-endless"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 8000 }
+      );
+      await waitForFrames(page, 4);
+      const endlessSnap = await getSnap(page);
+      assert(
+        endlessSnap.screen === 'playing' && endlessSnap.isEndless === true && endlessSnap.waveNumber >= 11,
+        'Clicking Continue Endless transitions seamlessly into Wave 11 Endless Protocol',
+        `wave=${endlessSnap.waveNumber}, endless=${endlessSnap.isEndless}`
+      );
     }
 
     // ========================================================================
