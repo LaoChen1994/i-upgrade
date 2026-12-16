@@ -16,6 +16,7 @@ import type {
   GearSlot,
   MechId,
   MetaUpgradeId,
+  MutatorId,
   NarrativeTransmission,
   SpawnDirection,
   SynergyId,
@@ -49,6 +50,12 @@ export interface HighScoreEntry {
   dateIso: string;
 }
 
+export interface LoadoutPreset {
+  name: string;
+  mechId: MechId;
+  equippedGear: Partial<Record<GearSlot, GearId>>;
+}
+
 export interface SaveProfile {
   version: 1;
   chronoShards: number;
@@ -67,6 +74,9 @@ export interface SaveProfile {
   ownedEquipmentIds: GearId[];
   equippedGear: Partial<Record<GearSlot, GearId>>;
   equipmentRanks: Partial<Record<GearId, number>>;
+  loadoutPresets: Array<LoadoutPreset | null>;
+  selectedMutators: MutatorId[];
+  completedDailyDates: string[];
 }
 
 // ----------------------------------------------------------------------------
@@ -321,6 +331,13 @@ export interface GameStateSnapshot {
   superweaponActive: boolean;
   capturedBastionCount: number;
   telemetry: TelemetrySnapshot;
+
+  // V8: Tactical Mutators, Daily Protocol & Ancient Vault Challenges
+  activeMutators: MutatorId[];
+  isDailyTrial: boolean;
+  mutatorChronoMult: number;
+  openedVaultIds: string[];
+  activeVaultEvent: { id: string; name: string; wardensRemaining: number } | null;
 
   // Building & Selection
   buildModeTowerId: TowerId | null;

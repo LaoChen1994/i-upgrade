@@ -1584,6 +1584,141 @@ export class AudioEngine {
   }
 
   // --------------------------------------------------------------------------
+  // V8.0 Ancient Star-Vault Monolith Audio (Awaken & Unlock)
+  // --------------------------------------------------------------------------
+
+  public playVaultAwaken(): void {
+    const ctx = this.canPlay('vault_awaken', 360);
+    if (!ctx) return;
+
+    // 1. Deep mysterious resonant monolith bass pulse (sub-drop + dark tectonic saw)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 98.0,
+      endFreq: 49.0,
+      duration: 1.25,
+      volume: 0.36,
+      attack: 0.045,
+    });
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 73.42,
+      endFreq: 55.0,
+      duration: 1.1,
+      volume: 0.17,
+      delay: 0.02,
+      attack: 0.06,
+      filterType: 'lowpass',
+      filterFreq: 260,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 73.42,
+      endFreq: 46.25,
+      duration: 0.85,
+      volume: 0.2,
+      delay: 0.28,
+      attack: 0.05,
+    });
+
+    // 2. Ancient obsidian seal resonance sweep
+    this.playNoise(ctx, {
+      duration: 0.68,
+      volume: 0.13,
+      delay: 0.04,
+      filterType: 'bandpass',
+      startFreq: 420,
+      endFreq: 1480,
+      q: 2.6,
+    });
+
+    // 3. Minor-fifth metallic shimmer (D minor / perfect fifth + glassy upper overtones)
+    const shimmerNotes: ReadonlyArray<{ freq: number; delay: number; vol: number; type: OscillatorType }> = [
+      { freq: 293.66, delay: 0.08, vol: 0.11, type: 'triangle' }, // D4
+      { freq: 349.23, delay: 0.15, vol: 0.1, type: 'triangle' },  // F4 (minor 3rd)
+      { freq: 440.0, delay: 0.22, vol: 0.12, type: 'sine' },      // A4 (perfect 5th)
+      { freq: 880.0, delay: 0.28, vol: 0.075, type: 'sine' },     // A5 metallic shimmer
+      { freq: 1318.51, delay: 0.35, vol: 0.055, type: 'triangle' }, // E6 fifth overtone
+    ];
+    for (const note of shimmerNotes) {
+      this.playTone(ctx, {
+        type: note.type,
+        startFreq: note.freq,
+        endFreq: note.freq * 1.008,
+        duration: 0.96,
+        volume: note.vol,
+        delay: note.delay,
+        attack: 0.03,
+        filterType: 'bandpass',
+        filterFreq: Math.min(3400, note.freq * 2.2),
+      });
+    }
+  }
+
+  public playVaultUnlock(): void {
+    const ctx = this.canPlay('vault_unlock', 380);
+    if (!ctx) return;
+
+    // 1. Warm harmonic burst foundation (D3 + A3 golden swell + airy crystalline shimmer)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 146.83,
+      endFreq: 146.83,
+      duration: 1.2,
+      volume: 0.24,
+      attack: 0.03,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 220.0,
+      endFreq: 220.0,
+      duration: 1.08,
+      volume: 0.16,
+      delay: 0.02,
+      attack: 0.035,
+      filterType: 'lowpass',
+      filterFreq: 1150,
+    });
+    this.playNoise(ctx, {
+      duration: 0.56,
+      volume: 0.12,
+      delay: 0.02,
+      filterType: 'bandpass',
+      startFreq: 1650,
+      endFreq: 5200,
+      q: 1.4,
+    });
+
+    // 2. Triumphant radiant golden crystalline chord arpeggio (D Major 9th ascending fanfare)
+    const arpeggio = [293.66, 369.99, 440.0, 587.33, 739.99, 1174.66];
+    arpeggio.forEach((freq, idx) => {
+      const delay = 0.035 + idx * 0.058;
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.005,
+        duration: 0.88 - idx * 0.04,
+        volume: 0.135 - idx * 0.008,
+        delay,
+        attack: 0.014,
+        filterType: 'lowpass',
+        filterFreq: 3600,
+      });
+      if (idx >= 2) {
+        this.playTone(ctx, {
+          type: 'sine',
+          startFreq: freq * 2,
+          endFreq: freq * 2.01,
+          duration: 0.72,
+          volume: 0.055,
+          delay: delay + 0.02,
+          attack: 0.018,
+        });
+      }
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Clean Shutdown / Disposal
   // --------------------------------------------------------------------------
 

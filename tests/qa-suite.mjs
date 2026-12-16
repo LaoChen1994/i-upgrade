@@ -1234,8 +1234,8 @@ async function main() {
       const medalCount = await page.locator('.medal-card').count();
       const unlockedMedalCount = await page.locator('.medal-card.unlocked').count();
       assert(
-        medalCount === 18 && unlockedMedalCount >= 1,
-        'Codex Medals tab renders all 18 achievements with unlocked medal highlighted',
+        medalCount === 21 && unlockedMedalCount >= 1,
+        'Codex Medals tab renders all 21 achievements with unlocked medal highlighted',
         `total=${medalCount}, unlocked=${unlockedMedalCount}`
       );
       await saveShot(page, '13-v3-codex-medals.png');
@@ -1818,6 +1818,133 @@ async function main() {
       // Restore HUD via KeyH
       await page.keyboard.press('KeyH');
       await waitForFrames(page, 3);
+    }
+
+    // ========================================================================
+    // TEST 15: V8 TRIALS MUTATORS, DAILY PROTOCOL, LOADOUT PRESETS, SAVE BACKUP, BLUEPRINT & STAR-VAULTS
+    // ========================================================================
+    console.log('\n--- Test 15: V8 Trials Mutators, Daily Protocol, Presets, Save Backup, Blueprint & Star-Vaults ---');
+    {
+      // Return to Title
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-return-title-pause"]').click();
+      await page.waitForSelector('[data-testid="btn-trials"]', { state: 'visible' });
+      await waitForFrames(page, 4);
+
+      // 1. Test Save Code Export & Import in Settings Modal
+      await page.locator('[data-testid="btn-settings"]').click();
+      await page.waitForSelector('[data-testid="btn-export-save"]', { state: 'visible' });
+      await page.locator('[data-testid="btn-export-save"]').click();
+      await waitForFrames(page, 2);
+      const exportedCode = await page.locator('[data-testid="input-save-code"]').inputValue();
+      assert(
+        exportedCode.startsWith('LB8:') && exportedCode.length > 40,
+        'Settings Save Backup exports a valid LB8: Base64 save code',
+        `len=${exportedCode.length}`
+      );
+      await page.locator('[data-testid="btn-import-save"]').click();
+      await waitForFrames(page, 2);
+      const importFeedback = await page.locator('[data-testid="save-code-feedback"]').innerText();
+      assert(
+        importFeedback.includes('恢复成功') || importFeedback.includes('✓'),
+        'Importing LB8: save code validates & restores profile cleanly',
+        `feedback=${importFeedback}`
+      );
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 3);
+
+      // 2. Test 3-Slot Quick Loadout Presets in Live-3D Armory
+      await page.locator('[data-testid="btn-armory"]').click();
+      await page.waitForSelector('[data-testid="save-preset-0"]', { state: 'visible' });
+      await page.locator('[data-testid="save-preset-0"]').click();
+      await waitForFrames(page, 3);
+      // Switch to Echo-7, then restore Preset 0 (SOLARIS-0)!
+      await page.locator('[data-testid="armory-mech-echo7"]').click();
+      await waitForFrames(page, 2);
+      await page.locator('[data-testid="apply-preset-0"]').click();
+      await waitForFrames(page, 3);
+      const afterPresetSnap = await getSnap(page);
+      assert(
+        afterPresetSnap.selectedMechId === 'solaris_0' &&
+          afterPresetSnap.profile.loadoutPresets?.[0]?.mechId === 'solaris_0',
+        '3-Slot Armory Loadout Preset saves and 1-click restores Mech + 4-slot Gear',
+        `mech=${afterPresetSnap.selectedMechId}, preset0=${afterPresetSnap.profile.loadoutPresets?.[0]?.name}`
+      );
+      await saveShot(page, '32-v8-armory-presets.png');
+      await page.keyboard.press('Escape');
+      await waitForFrames(page, 3);
+
+      // 3. Open Endgame Trials Modal -> toggle 2 Mutators -> capture -> launch Daily Seeded Protocol!
+      await page.locator('[data-testid="btn-trials"]').click();
+      await page.waitForSelector('[data-testid="mutator-mut_swarm_surge"]', { state: 'visible' });
+      await page.locator('[data-testid="mutator-mut_swarm_surge"]').click();
+      await page.locator('[data-testid="mutator-mut_dyson_overload"]').click();
+      await waitForFrames(page, 3);
+      const mutSnap = await getSnap(page);
+      assert(
+        mutSnap.profile.selectedMutators.length === 2,
+        'Endgame Trials modal toggles stackable Tactical Mutators cleanly',
+        `selected=${mutSnap.profile.selectedMutators.join(',')}`
+      );
+      await saveShot(page, '31-v8-trials-mutators-modal.png');
+
+      // Launch Today's Daily Seeded Trial!
+      await page.locator('[data-testid="btn-start-daily"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 5);
+
+      const dailySnap = await getSnap(page);
+      assert(
+        dailySnap.isDailyTrial === true &&
+          dailySnap.activeMutators.length === 2 &&
+          dailySnap.mutatorChronoMult > 1.0,
+        'Daily Seeded Trial deploys with 2 deterministic mutators & boosted Chrono multiplier',
+        `muts=${dailySnap.activeMutators.join(',')}, mult=${dailySnap.mutatorChronoMult}x`
+      );
+
+      // 4. Test Factorio-style Quick Perimeter Blueprint (KeyB / HUD button)
+      await page.evaluate(() => window.__GAME_DEBUG__.grantResources(600, 100));
+      await waitForFrames(page, 2);
+      await page.locator('[data-testid="btn-quick-blueprint"]').click();
+      await waitForFrames(page, 5);
+      const bpSnap = await getSnap(page);
+      assert(
+        bpSnap.towerCount >= 6,
+        'Quick Perimeter Blueprint (B) deploys full 6-node Outpost Dawn formation in 1 click',
+        `towers=${bpSnap.towerCount}`
+      );
+      await saveShot(page, '33-v8-quick-blueprint-daily-hud.png');
+
+      // 5. Test Interactive Ancient Star-Vault Challenge (Awaken -> 2 Elite Wardens -> Crack Open -> Medal!)
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(56, -20);
+        window.__GAME_DEBUG__.awakenVault?.('vault_crystal');
+      });
+      await waitForFrames(page, 6);
+      const vaultAwakeSnap = await getSnap(page);
+      assert(
+        vaultAwakeSnap.activeVaultEvent !== null &&
+          vaultAwakeSnap.activeVaultEvent.wardensRemaining === 2,
+        'Awakening Ancient Star-Vault spawns 2 Elite Vault Wardens & activates Vault HUD tracker',
+        JSON.stringify(vaultAwakeSnap.activeVaultEvent)
+      );
+      await saveShot(page, '34-v8-ancient-star-vault-awakened.png');
+
+      // Defeat both Vault Wardens -> verify Vault cracks open + ach_vault_breaker + Relic Draft!
+      await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
+      await waitForFrames(page, 5);
+      const vaultOpenedSnap = await getSnap(page);
+      assert(
+        vaultOpenedSnap.openedVaultIds.includes('vault_crystal') &&
+          vaultOpenedSnap.profile.unlockedAchievementIds.includes('ach_vault_breaker') &&
+          vaultOpenedSnap.screen === 'draft',
+        'Slaying Vault Wardens cracks open Star-Vault, triggers Relic Draft & unlocks Medal "ach_vault_breaker"',
+        `opened=${vaultOpenedSnap.openedVaultIds.join(',')}, screen=${vaultOpenedSnap.screen}`
+      );
     }
 
     // ========================================================================

@@ -6,7 +6,7 @@
 // ============================================================================
 
 import * as THREE from 'three';
-import type { WorldRelayConfig } from '../data';
+import type { WorldRelayConfig, WorldVaultConfig } from '../data';
 import type {
   AutonomousDroneRig,
   CosmicSkyDomeRig,
@@ -17,6 +17,8 @@ import type {
   PowerLinkEndpoint,
   WeatherState,
   WorldRelayRig,
+  WorldVaultRig,
+  WorldVaultState,
 } from './dysonTypes';
 import { enableShadows } from './rigTypes';
 import {
@@ -2464,4 +2466,661 @@ export class WastelandWeatherSystem implements IWastelandWeatherSystem {
     this.emberGeo.dispose();
     this.emberMat.dispose();
   }
+}
+
+// ============================================================================
+// 8. V8.0 Ancient Star-Vault Monolith (秘境挑战密室)
+// ============================================================================
+
+export function createWorldVaultMesh(config: WorldVaultConfig): WorldVaultRig {
+  const group = new THREE.Group();
+  group.name = `WorldVault_${config.id}`;
+
+  const accentColor = new THREE.Color(config.accentColor || '#c084fc');
+  const crimsonColor = new THREE.Color('#f43f5e');
+  const violetColor = new THREE.Color('#a855f7');
+  const goldColor = new THREE.Color('#facc15');
+  const cyanColor = new THREE.Color('#38bdf8');
+  const workingPrimary = new THREE.Color();
+  const workingSecondary = new THREE.Color();
+
+  // --------------------------------------------------------------------------
+  // PBR Materials (Dark Basalt-Slate, Obsidian, Gilded Alloy & Selective HDR)
+  // --------------------------------------------------------------------------
+  const concretePBR = getConcreteDeckPBR();
+  const basaltMat = new THREE.MeshStandardMaterial({
+    color: '#2d3442',
+    map: concretePBR.map,
+    bumpMap: concretePBR.bumpMap,
+    bumpScale: 0.065,
+    roughnessMap: concretePBR.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.14,
+  });
+
+  const slatePlinthMat = new THREE.MeshStandardMaterial({
+    color: '#202633',
+    map: concretePBR.map,
+    bumpMap: concretePBR.bumpMap,
+    bumpScale: 0.05,
+    roughnessMap: concretePBR.roughnessMap,
+    roughness: 0.78,
+    metalness: 0.26,
+  });
+
+  const obsidianPBR = getSciFiArmorPBR('#1a202e', config.accentColor || '#c084fc', true);
+  const obsidianMat = new THREE.MeshStandardMaterial({
+    color: '#343d4f',
+    map: obsidianPBR.map,
+    bumpMap: obsidianPBR.bumpMap,
+    bumpScale: 0.048,
+    roughnessMap: obsidianPBR.roughnessMap,
+    roughness: 0.34,
+    metalness: 0.82,
+  });
+
+  const gildedObsidianMat = new THREE.MeshStandardMaterial({
+    color: '#c8a35a',
+    roughness: 0.26,
+    metalness: 0.88,
+  });
+
+  // Selective HDR emissive materials (strictly <= 1.35 to avoid blowing out UnrealBloom)
+  const runeGlowMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    emissive: accentColor.clone(),
+    emissiveIntensity: 1.05,
+    roughness: 0.18,
+    metalness: 0.22,
+  });
+
+  const ringGlowMat = new THREE.MeshStandardMaterial({
+    color: '#f8fafc',
+    emissive: accentColor.clone(),
+    emissiveIntensity: 1.12,
+    roughness: 0.16,
+    metalness: 0.28,
+  });
+
+  const prismMat = new THREE.MeshStandardMaterial({
+    color: accentColor.clone().multiplyScalar(0.52),
+    emissive: accentColor.clone(),
+    emissiveIntensity: 1.08,
+    roughness: 0.16,
+    metalness: 0.44,
+    flatShading: true,
+  });
+
+  const petalMat = new THREE.MeshStandardMaterial({
+    color: '#252c3c',
+    emissive: accentColor.clone(),
+    emissiveIntensity: 0.42,
+    roughness: 0.28,
+    metalness: 0.84,
+    flatShading: true,
+  });
+
+  // --------------------------------------------------------------------------
+  // Heavy Octagonal Dark Basalt-Slate Pedestal Base (radius ~2.4m)
+  // --------------------------------------------------------------------------
+  const baseSlab = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.34, 2.58, 0.56, 8),
+    basaltMat
+  );
+  baseSlab.position.y = 0.28;
+  group.add(baseSlab);
+
+  const upperPlinth = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.88, 2.18, 0.42, 8),
+    slatePlinthMat
+  );
+  upperPlinth.position.y = 0.76;
+  group.add(upperPlinth);
+
+  const altarCollar = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.38, 1.56, 0.22, 8),
+    obsidianMat
+  );
+  altarCollar.position.y = 1.06;
+  group.add(altarCollar);
+
+  const pedestalRuneRim = new THREE.Mesh(
+    new THREE.TorusGeometry(2.02, 0.055, 6, 8),
+    runeGlowMat
+  );
+  pedestalRuneRim.rotation.x = Math.PI / 2;
+  pedestalRuneRim.rotation.z = Math.PI / 8;
+  pedestalRuneRim.position.y = 0.98;
+  group.add(pedestalRuneRim);
+
+  const basinCore = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.86, 0.98, 0.12, 8),
+    runeGlowMat
+  );
+  basinCore.position.y = 1.15;
+  group.add(basinCore);
+
+  // --------------------------------------------------------------------------
+  // 4 Angled Obsidian Obelisk Pillars Curving Inward
+  // --------------------------------------------------------------------------
+  const footingGeo = new THREE.CylinderGeometry(0.52, 0.72, 0.74, 6);
+  const lowerShaftGeo = new THREE.BoxGeometry(0.62, 2.85, 0.58);
+  const elbowCollarGeo = new THREE.BoxGeometry(0.74, 0.26, 0.7);
+  const upperSpireGeo = new THREE.CylinderGeometry(0.14, 0.39, 2.85, 4);
+  upperSpireGeo.rotateY(Math.PI / 4);
+  const lowerRuneGeo = new THREE.BoxGeometry(0.1, 2.2, 0.09);
+  const upperRuneGeo = new THREE.BoxGeometry(0.08, 2.0, 0.08);
+  const finialTipGeo = new THREE.OctahedronGeometry(0.2, 0);
+
+  for (let i = 0; i < 4; i++) {
+    const angle = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const pillarHolder = new THREE.Group();
+    pillarHolder.rotation.y = angle;
+
+    const footing = new THREE.Mesh(footingGeo, basaltMat);
+    footing.position.set(0, 0.37, 2.34);
+    pillarHolder.add(footing);
+
+    const lowerShaft = new THREE.Mesh(lowerShaftGeo, obsidianMat);
+    lowerShaft.position.set(0, 1.72, 2.02);
+    lowerShaft.rotation.x = -0.18;
+    pillarHolder.add(lowerShaft);
+
+    const lowerRune = new THREE.Mesh(lowerRuneGeo, runeGlowMat);
+    lowerRune.position.set(0, 1.76, 1.73);
+    lowerRune.rotation.x = -0.18;
+    pillarHolder.add(lowerRune);
+
+    const elbowCollar = new THREE.Mesh(elbowCollarGeo, gildedObsidianMat);
+    elbowCollar.position.set(0, 3.04, 1.76);
+    elbowCollar.rotation.x = -0.32;
+    pillarHolder.add(elbowCollar);
+
+    const upperSpire = new THREE.Mesh(upperSpireGeo, obsidianMat);
+    upperSpire.position.set(0, 4.24, 1.24);
+    upperSpire.rotation.x = -0.45;
+    pillarHolder.add(upperSpire);
+
+    const upperRune = new THREE.Mesh(upperRuneGeo, runeGlowMat);
+    upperRune.position.set(0, 4.18, 1.0);
+    upperRune.rotation.x = -0.45;
+    pillarHolder.add(upperRune);
+
+    const finialTip = new THREE.Mesh(finialTipGeo, runeGlowMat);
+    finialTip.position.set(0, 5.56, 0.62);
+    pillarHolder.add(finialTip);
+
+    group.add(pillarHolder);
+  }
+
+  // --------------------------------------------------------------------------
+  // Levitating Central Faceted Star-Vault Prism (OctahedronGeometry(1.15, 0))
+  // --------------------------------------------------------------------------
+  const prismPivot = new THREE.Group();
+  prismPivot.name = 'StarVaultPrismPivot';
+  prismPivot.position.y = 3.55;
+  group.add(prismPivot);
+
+  const prismGeo = new THREE.OctahedronGeometry(1.15, 0);
+  const prismMesh = new THREE.Mesh(prismGeo, prismMat);
+  prismMesh.scale.set(0.92, 1.18, 0.92);
+  prismPivot.add(prismMesh);
+
+  // 4 Articulated Outer Seal Petals that hug the prism while sealed and bloom open when opened
+  const petalGeo = new THREE.OctahedronGeometry(0.46, 0);
+  petalGeo.scale(0.65, 1.55, 0.24);
+  const petalPivots: THREE.Group[] = [];
+  for (let i = 0; i < 4; i++) {
+    const pHolder = new THREE.Group();
+    pHolder.rotation.y = (i / 4) * Math.PI * 2;
+    const petal = new THREE.Mesh(petalGeo, petalMat);
+    petal.position.set(0, 0, 1.05);
+    pHolder.add(petal);
+    prismPivot.add(pHolder);
+    petalPivots.push(pHolder);
+  }
+
+  // --------------------------------------------------------------------------
+  // 2 Counter-Rotating Tilted Seal Rings (TorusGeometry) Orbiting the Prism
+  // --------------------------------------------------------------------------
+  const ringOrbitPivot = new THREE.Group();
+  ringOrbitPivot.name = 'StarVaultSealRings';
+  ringOrbitPivot.position.y = 3.55;
+  group.add(ringOrbitPivot);
+
+  const outerRingTilt = new THREE.Group();
+  outerRingTilt.rotation.set(0.48, 0, 0.24);
+  ringOrbitPivot.add(outerRingTilt);
+
+  const outerSealRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.9, 0.075, 10, 48),
+    gildedObsidianMat
+  );
+  outerRingTilt.add(outerSealRing);
+
+  const ringNodeGeo = new THREE.OctahedronGeometry(0.14, 0);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const node = new THREE.Mesh(ringNodeGeo, runeGlowMat);
+    node.position.set(Math.cos(a) * 1.9, Math.sin(a) * 1.9, 0);
+    outerSealRing.add(node);
+  }
+
+  const innerRingTilt = new THREE.Group();
+  innerRingTilt.rotation.set(-0.56, 0, -0.34);
+  ringOrbitPivot.add(innerRingTilt);
+
+  const innerSealRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.52, 0.052, 8, 40),
+    ringGlowMat
+  );
+  innerRingTilt.add(innerSealRing);
+
+  // Enable shadows on opaque structural parts before adding additive holograms, sprites & sky beams
+  enableShadows(group, true, true);
+
+  // Subtle crystalline facet edge wireframe around the prism
+  const prismEdgeMat = new THREE.LineBasicMaterial({
+    color: accentColor.clone(),
+    transparent: true,
+    opacity: 0.55,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const prismWireframe = new THREE.LineSegments(
+    new THREE.EdgesGeometry(prismGeo),
+    prismEdgeMat
+  );
+  prismWireframe.scale.set(0.95, 1.21, 0.95);
+  prismPivot.add(prismWireframe);
+
+  // Translucent Combat-Seal / Golden-Aura Holographic Shell around the prism
+  const prismAuraMat = createHoloShieldMaterial(config.accentColor || '#c084fc', 0.0);
+  prismAuraMat.uniforms.uHexScale.value = 7.5;
+  const prismAuraShell = new THREE.Mesh(
+    new THREE.OctahedronGeometry(1.52, 0),
+    prismAuraMat
+  );
+  prismAuraShell.scale.set(0.96, 1.2, 0.96);
+  prismAuraShell.castShadow = false;
+  prismAuraShell.receiveShadow = false;
+  prismAuraShell.visible = false;
+  prismPivot.add(prismAuraShell);
+
+  // Soft radiant halo sprite behind the prism
+  const haloSpriteMat = new THREE.SpriteMaterial({
+    map: getGlowSpriteTexture(),
+    color: accentColor.clone(),
+    transparent: true,
+    opacity: 0.36,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const haloSprite = new THREE.Sprite(haloSpriteMat);
+  haloSprite.scale.set(3.4, 3.4, 1);
+  prismPivot.add(haloSprite);
+
+  // --------------------------------------------------------------------------
+  // Ground 5.8m Holographic Activation Ring + Inner Radial Progress Ring
+  // --------------------------------------------------------------------------
+  const outerRingDecalMat = new THREE.MeshBasicMaterial({
+    map: getRingDecalTexture(),
+    color: accentColor.clone(),
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const outerRingDecalGeo = new THREE.PlaneGeometry(11.6, 11.6);
+  outerRingDecalGeo.rotateX(-Math.PI / 2);
+  const outerRingDecal = new THREE.Mesh(outerRingDecalGeo, outerRingDecalMat);
+  outerRingDecal.position.y = 0.07;
+  outerRingDecal.castShadow = false;
+  outerRingDecal.receiveShadow = false;
+  group.add(outerRingDecal);
+
+  const outerPerimeterMat = new THREE.MeshBasicMaterial({
+    color: accentColor.clone(),
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const outerPerimeterRing = new THREE.Mesh(
+    new THREE.TorusGeometry(5.8, 0.055, 8, 64),
+    outerPerimeterMat
+  );
+  outerPerimeterRing.rotation.x = Math.PI / 2;
+  outerPerimeterRing.position.y = 0.09;
+  outerPerimeterRing.castShadow = false;
+  outerPerimeterRing.receiveShadow = false;
+  group.add(outerPerimeterRing);
+
+  // Inner radial progress sweep shader (0..1 clockwise fill)
+  const progressSweepMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uProgress: { value: 0 },
+      uTime: { value: 0 },
+      uColor: { value: accentColor.clone() },
+      uBoost: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uProgress;
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uBoost;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float ringMask = smoothstep(0.76, 0.80, r) * (1.0 - smoothstep(0.92, 0.96, r));
+        if (ringMask < 0.01) discard;
+
+        float ang = fract(atan(p.x, -p.y) / 6.2831853 + 1.0);
+        float fill = step(ang, clamp(uProgress, 0.0, 1.0));
+        float pulse = 0.86 + 0.14 * sin(uTime * 5.2);
+        float alpha = ringMask * mix(0.16, 0.88 * pulse, fill);
+        vec3 col = mix(uColor * 0.48, uColor * (1.18 + uBoost * 0.22), fill);
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  const progressSweepGeo = new THREE.PlaneGeometry(10.6, 10.6);
+  progressSweepGeo.rotateX(-Math.PI / 2);
+  const progressSweepMesh = new THREE.Mesh(progressSweepGeo, progressSweepMat);
+  progressSweepMesh.position.y = 0.11;
+  progressSweepMesh.castShadow = false;
+  progressSweepMesh.receiveShadow = false;
+  group.add(progressSweepMesh);
+
+  // Inner expanding scale progress ring (scales smoothly from pedestal edge to outer perimeter)
+  const scaleProgressMat = new THREE.MeshBasicMaterial({
+    color: accentColor.clone(),
+    transparent: true,
+    opacity: 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const scaleProgressGeo = new THREE.RingGeometry(4.85, 5.18, 64);
+  scaleProgressGeo.rotateX(-Math.PI / 2);
+  const scaleProgressMesh = new THREE.Mesh(scaleProgressGeo, scaleProgressMat);
+  scaleProgressMesh.position.y = 0.12;
+  scaleProgressMesh.scale.setScalar(0.48);
+  scaleProgressMesh.castShadow = false;
+  scaleProgressMesh.receiveShadow = false;
+  group.add(scaleProgressMesh);
+
+  // --------------------------------------------------------------------------
+  // Vertical Sky Light Pillar (Dual Volumetric Outer + Core Column)
+  // --------------------------------------------------------------------------
+  const outerBeamMat = createVolumetricBeamMaterial(config.accentColor || '#c084fc', 0.0);
+  const outerBeamMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.18, 0.64, 42.0, 20, 1, true),
+    outerBeamMat
+  );
+  outerBeamMesh.position.y = 23.4;
+  outerBeamMesh.castShadow = false;
+  outerBeamMesh.receiveShadow = false;
+  outerBeamMesh.frustumCulled = false;
+  outerBeamMesh.visible = false;
+  group.add(outerBeamMesh);
+
+  const innerBeamMat = createVolumetricBeamMaterial('#38bdf8', 0.0);
+  const innerBeamMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.42, 0.24, 42.0, 14, 1, true),
+    innerBeamMat
+  );
+  innerBeamMesh.position.y = 23.4;
+  innerBeamMesh.castShadow = false;
+  innerBeamMesh.receiveShadow = false;
+  innerBeamMesh.frustumCulled = false;
+  innerBeamMesh.visible = false;
+  group.add(innerBeamMesh);
+
+  // --------------------------------------------------------------------------
+  // Animation & State Transition Accumulators
+  // --------------------------------------------------------------------------
+  let smoothProgress = 0;
+  let currentPrismY = 3.55;
+  let currentRingScale = 1.0;
+  let currentPetalOpen = 0.0;
+  let outerBeamOpacity = 0.0;
+  let innerBeamOpacity = 0.0;
+  let auraOpacity = 0.0;
+  let openedElapsed = 0.0;
+
+  const update = (
+    time: number,
+    dt: number,
+    state: WorldVaultState,
+    activationProgress: number
+  ): void => {
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+    const lerpRate = 1 - Math.exp(-6.5 * safeDt);
+    const clampedProg = Math.max(0, Math.min(1, activationProgress));
+
+    if (state === 'opened') {
+      openedElapsed += safeDt;
+    } else {
+      openedElapsed = 0;
+    }
+
+    const targetProg = state === 'sealed' ? clampedProg : 1.0;
+    smoothProgress += (targetProg - smoothProgress) * (1 - Math.exp(-10.0 * safeDt));
+
+    // Resolve state colors & animation parameters
+    let targetPrismY = 3.55;
+    let targetRingScale = 1.0;
+    let targetPetalOpen = 0.0;
+    let outerSpinSpeed = 0.42;
+    let innerSpinSpeed = -0.58;
+    let prismSpinSpeed = 0.48;
+    let targetOuterBeam = 0.0;
+    let targetInnerBeam = 0.0;
+    let targetAuraOpacity = 0.0;
+    let prismEmissive = 0.98;
+    let runeEmissive = 0.95;
+
+    if (state === 'sealed') {
+      const bob = Math.sin(time * 2.0) * 0.18;
+      targetPrismY = 3.55 + bob + smoothProgress * 0.24;
+      targetRingScale = 1.0 + smoothProgress * 0.04;
+      targetPetalOpen = smoothProgress * 0.14;
+      outerSpinSpeed = 0.42 + smoothProgress * 0.95;
+      innerSpinSpeed = -(0.58 + smoothProgress * 1.15);
+      prismSpinSpeed = 0.48 + smoothProgress * 1.05;
+
+      workingPrimary.copy(accentColor);
+      workingSecondary.copy(accentColor);
+
+      const pulse = Math.sin(time * 2.6) * 0.12;
+      prismEmissive = Math.min(1.32, 0.95 + smoothProgress * 0.25 + pulse);
+      runeEmissive = Math.min(1.28, 0.85 + smoothProgress * 0.3 + pulse);
+      targetAuraOpacity = smoothProgress > 0.04 ? smoothProgress * 0.24 : 0.0;
+      targetOuterBeam = 0.0;
+      targetInnerBeam = 0.0;
+    } else if (state === 'awakened') {
+      const fastPulse = 0.5 + 0.5 * Math.sin(time * 5.6);
+      targetPrismY = 3.92 + Math.sin(time * 5.2) * 0.12;
+      targetRingScale = 1.04 + fastPulse * 0.05;
+      targetPetalOpen = 0.28 + fastPulse * 0.08;
+      outerSpinSpeed = 2.65;
+      innerSpinSpeed = -3.35;
+      prismSpinSpeed = 2.45;
+
+      // Pulsing crimson-violet combat seal aura
+      workingPrimary.copy(crimsonColor).lerp(violetColor, fastPulse);
+      workingSecondary.copy(violetColor).lerp(crimsonColor, fastPulse);
+
+      prismEmissive = 1.12 + fastPulse * 0.22; // <= 1.34
+      runeEmissive = 1.06 + fastPulse * 0.26; // <= 1.32
+      targetAuraOpacity = 0.42 + fastPulse * 0.22;
+      targetOuterBeam = 0.46 + fastPulse * 0.16;
+      targetInnerBeam = 0.34 + fastPulse * 0.14;
+    } else {
+      // 'opened': prism rises higher, opens into glowing golden aura, bright victory pillar fades gently to serene glow
+      const victoryDecay = Math.exp(-openedElapsed * 0.48);
+      const sereneWave = 0.5 + 0.5 * Math.sin(time * 1.9);
+
+      targetPrismY = 5.05 + Math.sin(time * 1.8) * 0.16;
+      targetRingScale = 1.16;
+      targetPetalOpen = 1.0;
+      outerSpinSpeed = 0.92;
+      innerSpinSpeed = -1.16;
+      prismSpinSpeed = 0.85;
+
+      // Radiant golden-cyan beacon colors
+      workingPrimary.copy(goldColor);
+      workingSecondary.copy(cyanColor);
+
+      prismEmissive = 1.16 + sereneWave * 0.14 + victoryDecay * 0.05; // <= 1.35
+      runeEmissive = 1.08 + sereneWave * 0.14 + victoryDecay * 0.08; // <= 1.30
+      targetAuraOpacity = 0.32 + sereneWave * 0.12 + victoryDecay * 0.2;
+      targetOuterBeam = 0.26 + victoryDecay * 0.62;
+      targetInnerBeam = 0.2 + victoryDecay * 0.56;
+    }
+
+    // Smoothly apply prism elevation, rotation & lotus-petal opening
+    currentPrismY += (targetPrismY - currentPrismY) * lerpRate;
+    currentRingScale += (targetRingScale - currentRingScale) * lerpRate;
+    currentPetalOpen += (targetPetalOpen - currentPetalOpen) * lerpRate;
+
+    prismPivot.position.y = currentPrismY;
+    prismMesh.rotation.y += safeDt * prismSpinSpeed;
+    prismWireframe.rotation.y = prismMesh.rotation.y;
+    prismMesh.rotation.z =
+      state === 'awakened' ? Math.sin(time * 6.5) * 0.08 : Math.sin(time * 1.4) * 0.03;
+    prismWireframe.rotation.z = prismMesh.rotation.z;
+
+    for (let i = 0; i < petalPivots.length; i++) {
+      const pHolder = petalPivots[i];
+      pHolder.rotation.y = (i / 4) * Math.PI * 2 + time * (state === 'awakened' ? -1.4 : 0.35);
+      const petal = pHolder.children[0] as THREE.Mesh;
+      petal.position.z = 1.04 + currentPetalOpen * 0.72;
+      petal.position.y = currentPetalOpen * 0.16;
+      petal.rotation.x = currentPetalOpen * 0.62;
+    }
+
+    // Apply counter-rotating tilted seal rings
+    ringOrbitPivot.position.y = currentPrismY;
+    ringOrbitPivot.scale.setScalar(currentRingScale);
+    outerSealRing.rotation.z += safeDt * outerSpinSpeed;
+    innerSealRing.rotation.z += safeDt * innerSpinSpeed;
+    outerRingTilt.rotation.y += safeDt * (state === 'awakened' ? 0.95 : 0.22);
+    innerRingTilt.rotation.y -= safeDt * (state === 'awakened' ? 1.15 : 0.28);
+
+    // Update selective HDR emissive colors (strictly <= 1.35)
+    prismMat.emissive.copy(workingPrimary);
+    prismMat.emissiveIntensity = Math.min(1.35, prismEmissive);
+    prismMat.color.copy(workingPrimary).multiplyScalar(state === 'opened' ? 0.68 : 0.5);
+
+    petalMat.emissive.copy(workingPrimary);
+    petalMat.emissiveIntensity = state === 'opened' ? 0.82 : state === 'awakened' ? 0.68 : 0.38;
+
+    runeGlowMat.emissive.copy(workingPrimary);
+    runeGlowMat.emissiveIntensity = Math.min(1.35, runeEmissive);
+
+    ringGlowMat.emissive.copy(state === 'sealed' ? accentColor : workingSecondary);
+    ringGlowMat.emissiveIntensity = Math.min(1.35, runeEmissive + 0.04);
+
+    prismEdgeMat.color.copy(workingPrimary);
+    prismEdgeMat.opacity = state === 'sealed' ? 0.48 : 0.76;
+
+    // Holographic prism aura shell & soft sprite halo
+    auraOpacity += (targetAuraOpacity - auraOpacity) * lerpRate;
+    prismAuraShell.visible = auraOpacity > 0.01;
+    if (prismAuraShell.visible) {
+      prismAuraMat.uniforms.uTime.value = time * (state === 'awakened' ? 1.7 : 1.0);
+      prismAuraMat.uniforms.uOpacity.value = auraOpacity;
+      (prismAuraMat.uniforms.uColor.value as THREE.Color).copy(workingPrimary);
+      prismAuraShell.rotation.y = -prismMesh.rotation.y * 0.7;
+      const auraScale = state === 'opened' ? 1.24 : 1.02 + Math.sin(time * 5.2) * 0.04;
+      prismAuraShell.scale.set(0.96 * auraScale, 1.2 * auraScale, 0.96 * auraScale);
+    }
+
+    haloSpriteMat.color.copy(workingPrimary);
+    const haloScale =
+      state === 'opened'
+        ? 4.9 + Math.sin(time * 2.0) * 0.32
+        : state === 'awakened'
+          ? 4.1 + Math.sin(time * 5.6) * 0.38
+          : 3.1 + smoothProgress * 0.75;
+    haloSprite.scale.set(haloScale, haloScale, 1);
+    haloSpriteMat.opacity =
+      state === 'opened'
+        ? 0.52
+        : state === 'awakened'
+          ? 0.46 + Math.sin(time * 5.6) * 0.1
+          : 0.28 + smoothProgress * 0.18;
+
+    // Ground 5.8m holographic activation ring & inner radial progress ring
+    outerRingDecal.rotation.z = time * (state === 'awakened' ? 0.85 : 0.22);
+    outerRingDecalMat.color.copy(workingPrimary);
+    outerRingDecalMat.opacity =
+      state === 'opened'
+        ? 0.34
+        : state === 'awakened'
+          ? 0.62 + Math.sin(time * 5.6) * 0.14
+          : 0.46 + Math.sin(time * 2.4) * 0.08 + smoothProgress * 0.14;
+
+    outerPerimeterMat.color.copy(workingPrimary);
+    outerPerimeterMat.opacity =
+      state === 'opened' ? 0.42 : state === 'awakened' ? 0.85 : 0.64 + smoothProgress * 0.18;
+
+    progressSweepMat.uniforms.uProgress.value = smoothProgress;
+    progressSweepMat.uniforms.uTime.value = time;
+    progressSweepMat.uniforms.uBoost.value = state === 'sealed' ? 0 : 1;
+    (progressSweepMat.uniforms.uColor.value as THREE.Color).copy(workingPrimary);
+
+    // Smoothly scale inner radial progress ring with activationProgress
+    const scaleFactor = 0.46 + smoothProgress * 0.54;
+    scaleProgressMesh.scale.setScalar(scaleFactor);
+    scaleProgressMat.color.copy(state === 'opened' ? cyanColor : workingPrimary);
+    scaleProgressMat.opacity =
+      state === 'opened'
+        ? 0.24
+        : state === 'awakened'
+          ? 0.52 + Math.sin(time * 6.0) * 0.14
+          : 0.16 + smoothProgress * 0.58;
+
+    // Vertical sky light pillar (hidden while sealed, crimson-violet while awakened, golden-cyan when opened)
+    const beamRate = 1 - Math.exp(-5.0 * safeDt);
+    outerBeamOpacity += (targetOuterBeam - outerBeamOpacity) * beamRate;
+    innerBeamOpacity += (targetInnerBeam - innerBeamOpacity) * beamRate;
+
+    outerBeamMesh.visible = outerBeamOpacity > 0.008;
+    if (outerBeamMesh.visible) {
+      outerBeamMat.uniforms.uTime.value = time * (state === 'awakened' ? 1.65 : 1.0);
+      outerBeamMat.uniforms.uOpacity.value = outerBeamOpacity;
+      (outerBeamMat.uniforms.uColor.value as THREE.Color).copy(workingPrimary);
+    }
+
+    innerBeamMesh.visible = innerBeamOpacity > 0.008;
+    if (innerBeamMesh.visible) {
+      innerBeamMat.uniforms.uTime.value = time * (state === 'awakened' ? 2.1 : 1.25);
+      innerBeamMat.uniforms.uOpacity.value = innerBeamOpacity;
+      (innerBeamMat.uniforms.uColor.value as THREE.Color).copy(workingSecondary);
+    }
+  };
+
+  const dispose = (): void => {
+    disposeObjectSubtree(group);
+  };
+
+  return { group, update, dispose };
 }

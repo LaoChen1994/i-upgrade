@@ -9,6 +9,7 @@ import type {
   GearSlot,
   MechId,
   MetaUpgradeId,
+  MutatorId,
   TowerId,
   TowerTargetPriority,
   WeaponModeId,
@@ -72,6 +73,16 @@ export interface IGameController {
   setArmoryPreviewEvoTier(tier: 0 | 1 | 2 | 3): void;
   rotateArmoryPreview(deltaYaw: number): void;
   equipToastGear(): void;
+
+  // V8: Tactical Mutators, Daily Trial, Loadout Presets, Quick Blueprint & Save Backup
+  toggleMutator(id: MutatorId): void;
+  clearMutators(): void;
+  startDailyTrial(): void;
+  saveLoadoutPreset(slot: 0 | 1 | 2): void;
+  applyLoadoutPreset(slot: 0 | 1 | 2): boolean;
+  deployQuickBlueprint(): number;
+  exportSaveCode(): string;
+  importSaveCode(code: string): { ok: boolean; reason?: string };
 
   dispose(): void;
 }
