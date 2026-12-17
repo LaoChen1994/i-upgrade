@@ -307,6 +307,13 @@ export interface GameDebugHook {
   chargeSuperweapon?(): void;
   spawnElite?(affix?: EliteAffixId): void;
   awakenVault?(vaultId?: string): boolean;
+  getRenderStats?(): {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    isSoftwareGpu: boolean;
+  };
 }
 
 declare global {

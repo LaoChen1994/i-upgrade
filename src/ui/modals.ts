@@ -400,9 +400,9 @@ export function renderSettingsControls(profile: SaveProfile): string {
   const musicPct = Math.round(audio.musicVolume * 100);
 
   const qualities: Array<{ id: GraphicsQuality; label: string; note: string }> = [
-    { id: 'high', label: '高画质 HIGH', note: '完整阴影、辉光与最大粒子特效' },
-    { id: 'medium', label: '平衡 MEDIUM', note: '均衡画质与帧率（推荐轻薄本）' },
-    { id: 'low', label: '性能 LOW', note: '精简阴影与粒子，确保极限流畅' },
+    { id: 'high', label: '极致画质', note: '全开实时阴影与电影级泛光，视觉最震撼' },
+    { id: 'medium', label: '标准高清', note: '画面清晰 + 稳定高帧，推荐大多数电脑' },
+    { id: 'low', label: '极速流畅', note: '关闭阴影与重型泛光，核显/老设备也能丝滑不卡' },
   ];
 
   return `

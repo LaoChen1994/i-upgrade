@@ -22,8 +22,9 @@ interface ManagedEffect {
 }
 
 interface SparkParticle {
-  mesh: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  x: number;
+  y: number;
+  z: number;
   vx: number;
   vy: number;
   vz: number;
@@ -34,6 +35,10 @@ interface SparkParticle {
   startScale: number;
   elongate: boolean;
   spinSpeed: number;
+  yaw: number;
+  r: number;
+  g: number;
+  b: number;
 }
 
 interface SmokeParticle {
@@ -59,6 +64,11 @@ const RIGHT_VEC = new THREE.Vector3(1, 0, 0);
 const TEMP_DIR = new THREE.Vector3();
 const TEMP_MID = new THREE.Vector3();
 const TEMP_COLOR = new THREE.Color();
+const TEMP_COLOR_B = new THREE.Color();
+const TEMP_POS = new THREE.Vector3();
+const TEMP_QUAT = new THREE.Quaternion();
+const TEMP_SCALE = new THREE.Vector3();
+const TEMP_MAT4 = new THREE.Matrix4();
 
 function makeHdrColor(colorHex: string, boost = 1.6): THREE.Color {
   return new THREE.Color(colorHex).multiplyScalar(boost);
@@ -192,6 +202,8 @@ export class VFXSystem {
 
   // Shared geometries reused across thousands of transient effects (zero GC churn)
   private readonly sparkShardGeo: THREE.OctahedronGeometry;
+  private readonly sparkInstMat: THREE.MeshBasicMaterial;
+  private readonly sparkInstMesh: THREE.InstancedMesh;
   private readonly fireballGeo: THREE.IcosahedronGeometry;
   private readonly planeRingGeo: THREE.PlaneGeometry;
   private readonly circleGeo: THREE.CircleGeometry;
@@ -214,6 +226,26 @@ export class VFXSystem {
     // Tapered elongated diamond shard for glowing sparks, embers & cryo shards
     this.sparkShardGeo = new THREE.OctahedronGeometry(0.55, 0);
     this.sparkShardGeo.scale(0.42, 1.55, 0.42);
+
+    // Single InstancedMesh for ALL 420 active sparks (1 Draw Call, Zero per-spark Material GC)
+    this.sparkInstMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.sparkInstMesh = new THREE.InstancedMesh(
+      this.sparkShardGeo,
+      this.sparkInstMat,
+      MAX_ACTIVE_SPARKS
+    );
+    this.sparkInstMesh.count = 0;
+    this.sparkInstMesh.frustumCulled = false;
+    this.sparkInstMesh.castShadow = false;
+    this.sparkInstMesh.receiveShadow = false;
+    this.root.add(this.sparkInstMesh);
 
     // Faceted low-poly plasma fireball sphere
     this.fireballGeo = new THREE.IcosahedronGeometry(1, 1);
@@ -312,23 +344,18 @@ export class VFXSystem {
     const spawnCount = Math.min(count, budget);
     if (spawnCount <= 0) return;
 
-    const hotColor = makeHdrColor(colorHex, 1.85);
-    const brightCore = new THREE.Color('#ffffff').lerp(new THREE.Color(colorHex), 0.35).multiplyScalar(2.0);
+    TEMP_COLOR.set(colorHex).multiplyScalar(1.85);
+    const hotR = TEMP_COLOR.r;
+    const hotG = TEMP_COLOR.g;
+    const hotB = TEMP_COLOR.b;
+    TEMP_COLOR_B.set('#ffffff').lerp(TEMP_COLOR.set(colorHex), 0.35).multiplyScalar(2.0);
+    const coreR = TEMP_COLOR_B.r;
+    const coreG = TEMP_COLOR_B.g;
+    const coreB = TEMP_COLOR_B.b;
 
     for (let i = 0; i < spawnCount; i++) {
       const isHotCore = i % 3 === 0;
-      const mat = new THREE.MeshBasicMaterial({
-        color: isHotCore ? brightCore : hotColor,
-        transparent: true,
-        opacity: 1,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-
-      const mesh = new THREE.Mesh(this.sparkShardGeo, mat);
       const startScale = scale * (0.65 + Math.random() * 0.8);
-      mesh.scale.setScalar(startScale);
-      mesh.position.copy(pos);
 
       const theta = Math.random() * Math.PI * 2;
       const elev = 0.22 + Math.random() * 0.92;
@@ -338,10 +365,10 @@ export class VFXSystem {
       const vy = Math.sin(elev) * spd + 1.6;
       const vz = Math.sin(theta) * Math.cos(elev) * spd;
 
-      this.root.add(mesh);
       this.sparks.push({
-        mesh,
-        mat,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
         vx,
         vy,
         vz,
@@ -352,6 +379,10 @@ export class VFXSystem {
         startScale,
         elongate: true,
         spinSpeed: (Math.random() - 0.5) * 10,
+        yaw: Math.random() * Math.PI * 2,
+        r: isHotCore ? coreR : hotR,
+        g: isHotCore ? coreG : hotG,
+        b: isHotCore ? coreB : hotB,
       });
     }
   }
@@ -1659,14 +1690,17 @@ export class VFXSystem {
       }
     }
 
-    // 2. Update velocity-aligned glowing spark & shard particles
+    // 2. Update velocity-aligned glowing spark & shard particles (Single InstancedMesh Draw Call)
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const p = this.sparks[i];
       p.age += safeDt;
       if (p.age >= p.duration) {
-        this.root.remove(p.mesh);
-        p.mat.dispose();
-        this.sparks.splice(i, 1);
+        // Swap-pop removal (O(1), zero array shift)
+        const lastIdx = this.sparks.length - 1;
+        if (i !== lastIdx) {
+          this.sparks[i] = this.sparks[lastIdx];
+        }
+        this.sparks.pop();
         continue;
       }
 
@@ -1675,13 +1709,13 @@ export class VFXSystem {
       p.vz *= damping;
       p.vy -= p.gravity * safeDt;
 
-      p.mesh.position.x += p.vx * safeDt;
-      p.mesh.position.y += p.vy * safeDt;
-      p.mesh.position.z += p.vz * safeDt;
+      p.x += p.vx * safeDt;
+      p.y += p.vy * safeDt;
+      p.z += p.vz * safeDt;
 
       // Ground bounce with realistic friction
-      if (p.mesh.position.y < 0.08) {
-        p.mesh.position.y = 0.08;
+      if (p.y < 0.08) {
+        p.y = 0.08;
         p.vy = Math.abs(p.vy) * 0.38;
         p.vx *= 0.64;
         p.vz *= 0.64;
@@ -1689,25 +1723,41 @@ export class VFXSystem {
 
       const t = p.age / p.duration;
       const fade = Math.pow(1 - t, 1.2);
-      p.mat.opacity = fade;
-
-      const speedSq = p.vx * p.vx + p.vy * p.vy + p.vz * p.vz;
-      if (p.elongate && speedSq > 0.25) {
-        TEMP_DIR.set(p.vx, p.vy, p.vz).normalize();
-        p.mesh.quaternion.setFromUnitVectors(UP_VEC, TEMP_DIR);
-        const stretch = 1.0 + Math.min(2.4, Math.sqrt(speedSq) * 0.14);
-        const s = Math.max(0.015, p.startScale * fade);
-        p.mesh.scale.set(s, s * stretch, s);
-      } else {
-        p.mesh.rotation.y += p.spinSpeed * safeDt;
-        const s = Math.max(0.015, p.startScale * fade);
-        p.mesh.scale.setScalar(s);
-      }
 
       // Gently cool down spark color brightness as it dies
       if (t > 0.65) {
-        TEMP_COLOR.copy(p.mat.color).multiplyScalar(0.96);
-        p.mat.color.copy(TEMP_COLOR);
+        p.r *= 0.96;
+        p.g *= 0.96;
+        p.b *= 0.96;
+      }
+
+      TEMP_POS.set(p.x, p.y, p.z);
+      const speedSq = p.vx * p.vx + p.vy * p.vy + p.vz * p.vz;
+      if (p.elongate && speedSq > 0.25) {
+        TEMP_DIR.set(p.vx, p.vy, p.vz).normalize();
+        TEMP_QUAT.setFromUnitVectors(UP_VEC, TEMP_DIR);
+        const stretch = 1.0 + Math.min(2.4, Math.sqrt(speedSq) * 0.14);
+        const s = Math.max(0.015, p.startScale * fade);
+        TEMP_SCALE.set(s, s * stretch, s);
+      } else {
+        p.yaw += p.spinSpeed * safeDt;
+        TEMP_QUAT.setFromAxisAngle(UP_VEC, p.yaw);
+        const s = Math.max(0.015, p.startScale * fade);
+        TEMP_SCALE.set(s, s, s);
+      }
+
+      TEMP_MAT4.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+      this.sparkInstMesh.setMatrixAt(i, TEMP_MAT4);
+      // With AdditiveBlending, scaling instance color by fade equals opacity fade with zero alpha artifacts
+      TEMP_COLOR.setRGB(p.r * fade, p.g * fade, p.b * fade);
+      this.sparkInstMesh.setColorAt(i, TEMP_COLOR);
+    }
+
+    this.sparkInstMesh.count = this.sparks.length;
+    if (this.sparks.length > 0) {
+      this.sparkInstMesh.instanceMatrix.needsUpdate = true;
+      if (this.sparkInstMesh.instanceColor) {
+        this.sparkInstMesh.instanceColor.needsUpdate = true;
       }
     }
 
@@ -1752,11 +1802,11 @@ export class VFXSystem {
     }
     this.effects.length = 0;
 
-    for (const p of this.sparks) {
-      this.root.remove(p.mesh);
-      p.mat.dispose();
-    }
     this.sparks.length = 0;
+    this.sparkInstMesh.count = 0;
+    this.root.remove(this.sparkInstMesh);
+    this.sparkInstMat.dispose();
+    this.sparkInstMesh.dispose();
 
     for (const s of this.smokes) {
       this.root.remove(s.sprite);

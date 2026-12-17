@@ -436,6 +436,7 @@ async function main() {
 
     // Verify splash dismissed cleanly after Title UI & WebGL became ready
     {
+      await page.locator('#boot-splash').waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
       const splashRemaining = await page.locator('#boot-splash').count();
       assert(
         splashRemaining === 0,
@@ -1438,6 +1439,14 @@ async function main() {
         `drop=${dropToastSnap.activeGearDropToast?.name ?? 'none'}`
       );
       await saveShot(page, '16b-v5-gear-drop-toast.png');
+      for (let d = 0; d < 3; d++) {
+        if ((await getSnap(page))?.screen === 'draft') {
+          await page.locator('[data-testid="draft-card-0"]').click();
+          await waitForFrames(page, 2);
+        } else {
+          break;
+        }
+      }
       const toastEquipBtn = page.locator('[data-testid="btn-equip-toast-gear"]');
       if (await toastEquipBtn.isVisible().catch(() => false)) {
         await toastEquipBtn.click();
@@ -1834,6 +1843,16 @@ async function main() {
         'Slaying 5 Elite Mutated Enemies tracks telemetry & unlocks Medal "ach_elite_hunter"',
         `elitesKilled=${eliteSnap.telemetry.elitesKilled}`
       );
+
+      // Dismiss any level-up draft triggered by magnetized XP from the 5 slain elites
+      for (let d = 0; d < 3; d++) {
+        if ((await getSnap(page))?.screen === 'draft') {
+          await page.locator('[data-testid="draft-card-0"]').click();
+          await waitForFrames(page, 2);
+        } else {
+          break;
+        }
+      }
 
       // Open Live Tactical Telemetry / DPS Drawer via HUD button [data-testid="btn-hud-telemetry"]
       await page.locator('[data-testid="btn-hud-telemetry"]').click();
