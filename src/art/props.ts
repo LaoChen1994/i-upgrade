@@ -21,10 +21,10 @@ import {
 } from './shaders';
 import {
   getGlowSpriteTexture,
-  getRingDecalTexture,
   getSciFiArmorPBR,
   getSolarCellTexture,
 } from './textures';
+import { createRangeRingMesh } from './rangeRing';
 import { createTowerMesh } from './towers';
 
 // ============================================================================
@@ -60,24 +60,7 @@ function createBeveledExtrude(
 // 1. Tactical Range Ring Helper
 // ============================================================================
 
-export function createRangeRingMesh(radius: number, colorHex: string): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(2, 2);
-  geo.rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshBasicMaterial({
-    map: getRingDecalTexture(),
-    color: colorHex,
-    transparent: true,
-    opacity: 0.76,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.scale.set(radius, 1, radius);
-  mesh.position.y = 0.11;
-  mesh.renderOrder = 3;
-  return mesh;
-}
+export { createRangeRingMesh };
 
 // ============================================================================
 // 2. Resource Nodes & POI Landmarks (Scrap, Crystal, Relic, Field Log)
