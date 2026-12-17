@@ -63,7 +63,7 @@ import { createWastelandEnvironment, type WastelandEnvironment } from '../art/en
 import { PostFXPipeline, createWastelandEnvironmentMap } from '../art/postfx';
 import { createRangeRingMesh } from '../art/rangeRing';
 import type { ArkBeaconRig, BuildPreviewRig, SurvivorRig } from '../art/rigTypes';
-import { createHoloShieldMaterial } from '../art/shaders';
+import { createHoloShieldMaterial, createTacticalAuraMaterial } from '../art/shaders';
 import { getGlowSpriteTexture } from '../art/textures';
 import { createTowerMesh } from '../art/towers';
 import { VFXSystem } from '../art/vfx';
@@ -247,8 +247,7 @@ export class GameEngine implements IGameController {
   private solarisMatrixRingA!: THREE.Mesh;
   private solarisMatrixRingB!: THREE.Mesh;
   private solarisMatrixCrystal!: THREE.Mesh;
-  private solarisMatrixAuraMat!: THREE.MeshBasicMaterial;
-  private solarisMatrixEdgeMat!: THREE.MeshBasicMaterial;
+  private solarisMatrixFieldMat!: THREE.ShaderMaterial;
 
   // Subsystems
   private readonly upgradeSystem: UpgradeSystem;
@@ -708,32 +707,14 @@ export class GameEngine implements IGameController {
     this.solarisMatrixRingB.position.y = 3.2;
     this.solarisMatrixGroup.add(this.solarisMatrixRingB);
 
-    this.solarisMatrixEdgeMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#facc15').multiplyScalar(1.75),
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    });
-    const groundRing = new THREE.Mesh(new THREE.RingGeometry(13.55, 14.0, 56), this.solarisMatrixEdgeMat);
-    groundRing.rotation.x = -Math.PI / 2;
-    groundRing.position.y = 0.13;
-    this.solarisMatrixGroup.add(groundRing);
-
-    this.solarisMatrixAuraMat = new THREE.MeshBasicMaterial({
-      color: '#facc15',
-      transparent: true,
-      opacity: 0.11,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const groundAura = new THREE.Mesh(new THREE.CircleGeometry(13.6, 48), this.solarisMatrixAuraMat);
-    groundAura.rotation.x = -Math.PI / 2;
-    groundAura.position.y = 0.08;
-    this.solarisMatrixGroup.add(groundAura);
+    // Procedural GLSL 14m Solaris Dyson Matrix harmonic domain field
+    this.solarisMatrixFieldMat = createTacticalAuraMaterial('#facc15', '#38bdf8', 0.85, 1);
+    const matrixFieldGeo = new THREE.PlaneGeometry(29.8, 29.8);
+    matrixFieldGeo.rotateX(-Math.PI / 2);
+    const matrixField = new THREE.Mesh(matrixFieldGeo, this.solarisMatrixFieldMat);
+    matrixField.position.y = 0.11;
+    matrixField.renderOrder = 3;
+    this.solarisMatrixGroup.add(matrixField);
 
     this.solarisMatrixGroup.visible = false;
     this.scene.add(this.solarisMatrixGroup);
@@ -4726,8 +4707,7 @@ export class GameEngine implements IGameController {
 
     this.solarisMatrixGroup.position.set(this.solarisMatrixX, 0, this.solarisMatrixZ);
     this.solarisMatrixGroup.visible = true;
-    this.solarisMatrixEdgeMat.opacity = 0.72;
-    this.solarisMatrixAuraMat.opacity = 0.11;
+    this.solarisMatrixFieldMat.uniforms.uOpacity.value = 0.86;
 
     this.recomputePowerGrid();
     audioEngine.playDysonMatrix();
@@ -4845,8 +4825,8 @@ export class GameEngine implements IGameController {
       this.solarisMatrixCrystal.rotation.y = this.simTime * 2.4;
       this.solarisMatrixCrystal.position.y = 5.1 + Math.sin(this.simTime * 3.6) * 0.22;
       const pulseWave = 0.85 + 0.15 * Math.sin(this.simTime * 6.0);
-      this.solarisMatrixEdgeMat.opacity = 0.72 * fade * pulseWave;
-      this.solarisMatrixAuraMat.opacity = 0.11 * fade * pulseWave;
+      this.solarisMatrixFieldMat.uniforms.uTime.value = this.simTime * 1.15;
+      this.solarisMatrixFieldMat.uniforms.uOpacity.value = 0.86 * fade * pulseWave;
 
       // Supercharge & repair all towers within 16m
       for (const tower of this.towers) {

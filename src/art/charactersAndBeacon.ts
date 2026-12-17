@@ -25,12 +25,12 @@ import {
 import {
   createEnergyCoreMaterial,
   createHoloShieldMaterial,
+  createTacticalAuraMaterial,
   createVolumetricBeamMaterial,
 } from './shaders';
 import {
   getConcreteDeckPBR,
   getGlowSpriteTexture,
-  getRingDecalTexture,
   getSciFiArmorPBR,
 } from './textures';
 
@@ -1107,18 +1107,10 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   let evoFlashables: FlashableMatEntry[] = [];
 
   // --------------------------------------------------------------------------
-  // A. Sleek Ground-Level Tactical Hex-Ring, Shield Collar & Aiming Chevron
+  // A. Sleek Procedural GLSL Ground Tactical Halo, Shield Collar & Aiming Chevron
   // --------------------------------------------------------------------------
-  const groundReticleMat = new THREE.MeshBasicMaterial({
-    map: getRingDecalTexture(),
-    color: '#38bdf8',
-    transparent: true,
-    opacity: 0.48,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const groundReticleGeo = new THREE.PlaneGeometry(2.25, 2.25);
+  const groundReticleMat = createTacticalAuraMaterial('#38bdf8', '#e0f2fe', 0.62, 0);
+  const groundReticleGeo = new THREE.PlaneGeometry(2.35, 2.35);
   groundReticleGeo.rotateX(-Math.PI / 2);
   const groundReticle = new THREE.Mesh(groundReticleGeo, groundReticleMat);
   groundReticle.position.y = 0.08;
@@ -1126,12 +1118,12 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   group.add(groundReticle);
 
   const chevronShape = new THREE.Shape();
-  chevronShape.moveTo(0, 0.46);
-  chevronShape.lineTo(0.32, 0.02);
-  chevronShape.lineTo(0.18, 0.02);
-  chevronShape.lineTo(0, 0.25);
-  chevronShape.lineTo(-0.18, 0.02);
-  chevronShape.lineTo(-0.32, 0.02);
+  chevronShape.moveTo(0, 0.44);
+  chevronShape.lineTo(0.28, 0.04);
+  chevronShape.lineTo(0.15, 0.04);
+  chevronShape.lineTo(0, 0.24);
+  chevronShape.lineTo(-0.15, 0.04);
+  chevronShape.lineTo(-0.28, 0.04);
   chevronShape.closePath();
 
   const chevronGeo = new THREE.ShapeGeometry(chevronShape);
@@ -1139,7 +1131,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   const chevronMat = new THREE.MeshBasicMaterial({
     color: '#7dd3fc',
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.78,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -1149,27 +1141,27 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   aimChevron.renderOrder = 4;
   group.add(aimChevron);
 
-  const shieldCollarMat = createHoloShieldMaterial('#38bdf8', 0.56);
-  shieldCollarMat.uniforms.uHexScale.value = 9.0;
-  const shieldCollarGeo = new THREE.CylinderGeometry(1.06, 1.18, 0.48, 28, 1, true);
+  const shieldCollarMat = createHoloShieldMaterial('#38bdf8', 0.36);
+  shieldCollarMat.uniforms.uHexScale.value = 7.5;
+  const shieldCollarGeo = new THREE.CylinderGeometry(1.04, 1.14, 0.38, 28, 1, true);
   const shieldCollar = new THREE.Mesh(shieldCollarGeo, shieldCollarMat);
-  shieldCollar.position.y = 0.28;
+  shieldCollar.position.y = 0.22;
   shieldCollar.renderOrder = 5;
   group.add(shieldCollar);
 
   const shieldArcRimMat = new THREE.MeshBasicMaterial({
     color: '#7dd3fc',
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.48,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const shieldArcRim = new THREE.Mesh(
-    new THREE.TorusGeometry(1.11, 0.024, 6, 36),
+    new THREE.TorusGeometry(1.08, 0.018, 6, 36),
     shieldArcRimMat
   );
   shieldArcRim.rotation.x = Math.PI / 2;
-  shieldArcRim.position.y = 0.12;
+  shieldArcRim.position.y = 0.1;
   group.add(shieldArcRim);
 
   // World-space evolution aura anchor (Tier 2 secondary ground ring + Tier 3 Apex ring & shards)
@@ -1317,6 +1309,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   let evoApexOrbitGroup: THREE.Group | null = null;
   let evoApexShards: THREE.Object3D[] = [];
   let evoApexRingGroup: THREE.Group | null = null;
+  let evoApexAuraMat: THREE.ShaderMaterial | null = null;
 
   const shieldHealthyColor = new THREE.Color('#38bdf8');
   const shieldLowColor = new THREE.Color('#f59e0b');
@@ -1385,7 +1378,8 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     weaponPivot.position.set(spec.weaponX, 0.42, 0.14);
 
     // Update ground reticle, chevron, and shield healthy color for this Mech
-    groundReticleMat.color.set(spec.reticleHex);
+    groundReticleMat.uniforms.uColor.value.set(spec.reticleHex);
+    groundReticleMat.uniforms.uAccentColor.value.set(spec.chevronHex);
     chevronMat.color.set(spec.chevronHex);
     shieldHealthyColor.set(spec.shieldHealthyHex);
     setShieldRatio(currentShieldRatio);
@@ -4667,6 +4661,7 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     evoApexOrbitGroup = null;
     evoApexShards = [];
     evoApexRingGroup = null;
+    evoApexAuraMat = null;
 
     syncCoreGlowBoost();
 
@@ -4957,17 +4952,10 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         apexRingGroup.add(spike);
       }
 
-      // Radiant ground aura glow decal underneath Apex Mech
-      const apexAuraMat = new THREE.MeshBasicMaterial({
-        map: getRingDecalTexture(),
-        color: '#facc15',
-        transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const apexAuraGeo = new THREE.PlaneGeometry(3.5, 3.5);
+      // Radiant procedural GLSL harmonic ground aura underneath Apex Mech
+      const apexAuraMat = createTacticalAuraMaterial('#facc15', '#38bdf8', 0.66, 1);
+      evoApexAuraMat = apexAuraMat;
+      const apexAuraGeo = new THREE.PlaneGeometry(3.8, 3.8);
       apexAuraGeo.rotateX(-Math.PI / 2);
       const apexAura = new THREE.Mesh(apexAuraGeo, apexAuraMat);
       apexAura.position.y = -0.31;
@@ -5001,11 +4989,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         shieldTone.copy(shieldHealthyColor).lerp(shieldLowColor, t);
       }
       shieldCollarMat.uniforms.uColor.value.copy(shieldTone);
-      shieldCollarMat.uniforms.uOpacity.value = 0.2 + currentShieldRatio * 0.42;
-      shieldCollar.scale.set(1, 0.55 + currentShieldRatio * 0.55, 1);
+      shieldCollarMat.uniforms.uOpacity.value = 0.12 + currentShieldRatio * 0.28;
+      shieldCollar.scale.set(1, 0.55 + currentShieldRatio * 0.48, 1);
 
       shieldArcRimMat.color.copy(shieldTone);
-      shieldArcRimMat.opacity = 0.28 + currentShieldRatio * 0.45;
+      shieldArcRimMat.opacity = 0.2 + currentShieldRatio * 0.34;
     }
   };
 
@@ -5240,12 +5228,15 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     if (evoApexRingGroup) {
       evoApexRingGroup.rotation.y = time * 0.95;
       evoApexRingGroup.position.y = 0.42 + Math.sin(time * 2.6) * 0.04;
+      if (evoApexAuraMat) {
+        evoApexAuraMat.uniforms.uTime.value = time;
+      }
     }
 
-    // Ground reticle & directional aim chevron pulse
-    groundReticle.rotation.z = time * 0.35;
+    // Procedural GLSL ground reticle & directional aim chevron pulse (keeps plane flat on ground!)
+    groundReticleMat.uniforms.uTime.value = time;
     aimChevron.position.z = 1.06 + Math.sin(time * 5.0) * 0.04;
-    chevronMat.opacity = 0.72 + Math.sin(time * 5.0) * 0.16;
+    chevronMat.opacity = 0.68 + Math.sin(time * 5.0) * 0.14;
 
     // Holographic hex-shield ground collar shader animation
     if (shieldCollar.visible) {
