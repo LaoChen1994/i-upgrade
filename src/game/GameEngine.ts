@@ -266,6 +266,8 @@ export class GameEngine implements IGameController {
   private broadcastAccum = 0;
   private fpsSmoothed = 60;
   private uidCounter = 1;
+  private activeQuality: GraphicsQuality = 'high';
+  private shadowFrameTick = 0;
 
   // Camera State
   private zoomHeight = 22.5;
@@ -473,7 +475,6 @@ export class GameEngine implements IGameController {
 
     onProgress?.(97, '正在预热画面着色器...');
     engine.finalizeBoot(true);
-    await yieldFrame();
 
     onProgress?.(100, '前哨信号已连通！');
     return engine;
@@ -2718,6 +2719,21 @@ export class GameEngine implements IGameController {
     this.fpsSmoothed = lerp(this.fpsSmoothed, instFps, 0.12);
 
     this.updateFrame(dt);
+
+    // Smart shadow map refresh scheduling (cuts shadow-pass draw calls by 50% under heavy load/medium/software)
+    if (this.renderer.shadowMap.enabled) {
+      this.shadowFrameTick += 1;
+      const isSw = this.postFX.getIsSoftwareGpu();
+      const shadowInterval = isSw
+        ? 3
+        : this.activeQuality === 'medium' || this.enemies.length >= 16 || this.superweaponActiveTimer > 0
+          ? 2
+          : 1;
+      if (this.shadowFrameTick % shadowInterval === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
     this.postFX.render();
 
     this.rafId = window.requestAnimationFrame(this.frameLoop);
@@ -9534,19 +9550,22 @@ export class GameEngine implements IGameController {
   }
 
   private applyGraphicsQuality(q: GraphicsQuality): void {
+    this.activeQuality = q;
     const dpr = window.devicePixelRatio || 1;
+    const isSw = this.postFX.getIsSoftwareGpu();
+
     if (q === 'high') {
-      this.renderer.setPixelRatio(Math.min(dpr, 2));
+      this.renderer.setPixelRatio(isSw ? 1 : Math.min(dpr, 2));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.type = isSw ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.sunLight.shadow.mapSize.set(isSw ? 512 : 2048, isSw ? 512 : 2048);
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(dpr, 1.5));
+      this.renderer.setPixelRatio(isSw ? 1 : Math.min(dpr, 1.5));
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.shadowMap.type = isSw ? THREE.BasicShadowMap : THREE.PCFShadowMap;
       this.sunLight.castShadow = true;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.mapSize.set(isSw ? 512 : 1024, isSw ? 512 : 1024);
     } else {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
@@ -9557,6 +9576,7 @@ export class GameEngine implements IGameController {
       this.sunLight.shadow.map.dispose();
       this.sunLight.shadow.map = null;
     }
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.postFX.setQuality(q);
   }
@@ -10013,6 +10033,13 @@ export class GameEngine implements IGameController {
         if (!target) return false;
         return this.awakenVaultEntity(target);
       },
+      getRenderStats: () => ({
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+        isSoftwareGpu: this.postFX.getIsSoftwareGpu(),
+      }),
     };
   }
 }

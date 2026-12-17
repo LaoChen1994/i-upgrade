@@ -187,6 +187,7 @@ export class PostFXPipeline {
   private quality: PostFXQuality;
   private width: number;
   private height: number;
+  private readonly isSoftwareGpu: boolean;
 
   private renderTarget: THREE.WebGLRenderTarget;
   private composer: EffectComposer;
@@ -208,6 +209,7 @@ export class PostFXPipeline {
     this.quality = quality;
     this.width = Math.max(1, Math.floor(width));
     this.height = Math.max(1, Math.floor(height));
+    this.isSoftwareGpu = this.detectSoftwareGpu();
 
     // Coordinate renderer tone mapping & output color space cleanly with OutputPass
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -227,8 +229,12 @@ export class PostFXPipeline {
     this.composer.addPass(this.renderPass);
 
     const preset = this.quality === 'medium' ? BLOOM_PRESETS.medium : BLOOM_PRESETS.high;
+    const bloomScale = this.getBloomResolutionScale(this.quality);
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(rtWidth, rtHeight),
+      new THREE.Vector2(
+        Math.max(1, Math.floor(rtWidth * bloomScale)),
+        Math.max(1, Math.floor(rtHeight * bloomScale))
+      ),
       preset.strength,
       preset.radius,
       preset.threshold
@@ -239,22 +245,40 @@ export class PostFXPipeline {
     this.composer.addPass(this.outputPass);
   }
 
+  public getIsSoftwareGpu(): boolean {
+    return this.isSoftwareGpu;
+  }
+
+  private getBloomResolutionScale(quality: PostFXQuality): number {
+    return quality === 'medium' ? 0.35 : 0.5;
+  }
+
+  private applyBloomHalfResolution(): void {
+    const pixelRatio = this.renderer.getPixelRatio();
+    const scale = this.getBloomResolutionScale(this.quality);
+    const bw = Math.max(1, Math.floor(this.width * pixelRatio * scale));
+    const bh = Math.max(1, Math.floor(this.height * pixelRatio * scale));
+    this.bloomPass.setSize(bw, bh);
+  }
+
+  private detectSoftwareGpu(): boolean {
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      return /swiftshader|llvmpipe|software/i.test(rendererStr);
+    } catch {
+      return false;
+    }
+  }
+
   private createHDRRenderTarget(
     rtWidth: number,
     rtHeight: number,
     quality: PostFXQuality
   ): THREE.WebGLRenderTarget {
     const isWebGL2 = this.renderer.capabilities.isWebGL2;
-    let isSoftwareGpu = false;
-    try {
-      const gl = this.renderer.getContext();
-      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      const rendererStr = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
-      isSoftwareGpu = /swiftshader|llvmpipe|software/i.test(rendererStr);
-    } catch {
-      isSoftwareGpu = false;
-    }
-    const maxSamples = isWebGL2 && !isSoftwareGpu ? Math.min(2, this.renderer.capabilities.maxSamples) : 0;
+    const maxSamples = isWebGL2 && !this.isSoftwareGpu ? Math.min(2, this.renderer.capabilities.maxSamples) : 0;
     const samples = quality === 'high' ? maxSamples : 0;
 
     return new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
@@ -288,6 +312,7 @@ export class PostFXPipeline {
         this.composer.setPixelRatio(pixelRatio);
         this.composer.setSize(this.width, this.height);
       }
+      this.applyBloomHalfResolution();
     }
   }
 
@@ -298,10 +323,12 @@ export class PostFXPipeline {
     const pixelRatio = this.renderer.getPixelRatio();
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(this.width, this.height);
+    this.applyBloomHalfResolution();
   }
 
   public render(): void {
-    if (this.quality === 'low') {
+    // Low quality or CPU software rasterizers bypass multi-pass HalfFloat Bloom for smooth FPS
+    if (this.quality === 'low' || this.isSoftwareGpu) {
       this.renderer.render(this.scene, this.camera);
       return;
     }
