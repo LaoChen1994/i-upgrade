@@ -7588,6 +7588,11 @@ export class GameEngine implements IGameController {
         if (!this.combatArt) continue;
         const rig = this.combatArt.createResourceNodeMesh(kind);
         rig.group.position.set(x, 0, z);
+        if (x * x + z * z > 52 * 52) {
+          rig.group.traverse((o) => {
+            if (o instanceof THREE.Mesh) o.castShadow = false;
+          });
+        }
         this.entitiesRoot.add(rig.group);
 
         const hazardScale = 1 + (biome.hazardLevel - 1) * 0.2;

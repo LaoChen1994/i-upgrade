@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import type { TowerId } from '../data';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 import {
   type BuildPreviewRig,
   type FlashableMatEntry,
@@ -66,6 +67,18 @@ export { createRangeRingMesh };
 // 2. Resource Nodes & POI Landmarks (Scrap, Crystal, Relic, Field Log)
 // ============================================================================
 
+interface CachedResourceMeshSpec {
+  target: 'group' | 'scale';
+  matSlot: string;
+  geometry: THREE.BufferGeometry;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  renderOrder: number;
+}
+
+const resourceStaticCache = new Map<'scrap' | 'crystal', CachedResourceMeshSpec[]>();
+const pickupPrototypeCache = new Map<'scrap' | 'crystal' | 'xp' | 'heal', THREE.Group>();
+
 export function createResourceNodeMesh(
   kind: 'scrap' | 'crystal' | 'relic' | 'field_log'
 ): ResourceNodeRig {
@@ -77,6 +90,9 @@ export function createResourceNodeMesh(
   group.add(scaleContainer);
 
   const animators: Array<(time: number, dt: number, hpRatio: number) => void> = [];
+  const animatedNodes: THREE.Object3D[] = [];
+  let usedStaticCache = false;
+  let cacheMatMap: Map<THREE.Material, string> | null = null;
 
   switch (kind) {
     // ------------------------------------------------------------------------
@@ -125,6 +141,28 @@ export function createResourceNodeMesh(
           metalness: 0.2,
         })
       );
+
+      const cachedSpecs = resourceStaticCache.get('scrap');
+      const matsBySlot: Record<string, THREE.Material> = {
+        hull: hullMat,
+        girder: darkGirderMat,
+        dirt: scorchedDirtMat,
+      };
+      if (cachedSpecs) {
+        usedStaticCache = true;
+        for (const spec of cachedSpecs) {
+          const m = new THREE.Mesh(spec.geometry, matsBySlot[spec.matSlot]);
+          m.castShadow = spec.castShadow;
+          m.receiveShadow = spec.receiveShadow;
+          m.renderOrder = spec.renderOrder;
+          (spec.target === 'scale' ? scaleContainer : group).add(m);
+        }
+      } else {
+        cacheMatMap = new Map<THREE.Material, string>([
+          [hullMat, 'hull'],
+          [darkGirderMat, 'girder'],
+          [scorchedDirtMat, 'dirt'],
+        ]);
 
       // Impact dirt berm mound
       const mound = new THREE.Mesh(
@@ -238,6 +276,7 @@ export function createResourceNodeMesh(
       beaconMast.position.set(-0.22, 1.48, -0.04);
       beaconMast.rotation.z = -0.18;
       scaleContainer.add(beaconMast);
+      }
 
       const beaconDiode = new THREE.Mesh(
         new THREE.OctahedronGeometry(0.13, 0),
@@ -259,6 +298,7 @@ export function createResourceNodeMesh(
       diodeHalo.position.copy(beaconDiode.position);
       scaleContainer.add(diodeHalo);
 
+      animatedNodes.push(beaconDiode);
       animators.push((time, _dt, hpRatio) => {
         const s = 0.48 + Math.max(0, Math.min(1, hpRatio)) * 0.52;
         scaleContainer.scale.setScalar(s);
@@ -304,6 +344,28 @@ export function createResourceNodeMesh(
           metalness: 0.18,
         })
       );
+
+      const cachedCrystalSpecs = resourceStaticCache.get('crystal');
+      const crystalMatsBySlot: Record<string, THREE.Material> = {
+        obsidian: obsidianMat,
+        crystal: crystalMat,
+        brightTip: brightTipMat,
+      };
+      if (cachedCrystalSpecs) {
+        usedStaticCache = true;
+        for (const spec of cachedCrystalSpecs) {
+          const m = new THREE.Mesh(spec.geometry, crystalMatsBySlot[spec.matSlot]);
+          m.castShadow = spec.castShadow;
+          m.receiveShadow = spec.receiveShadow;
+          m.renderOrder = spec.renderOrder;
+          (spec.target === 'scale' ? scaleContainer : group).add(m);
+        }
+      } else {
+        cacheMatMap = new Map<THREE.Material, string>([
+          [obsidianMat, 'obsidian'],
+          [crystalMat, 'crystal'],
+          [brightTipMat, 'brightTip'],
+        ]);
 
       // Volcanic obsidian crater rock base sculpted from jagged rock ring
       const craterBase = new THREE.Mesh(
@@ -376,6 +438,7 @@ export function createResourceNodeMesh(
 
         scaleContainer.add(spireGroup);
       });
+      }
 
       // 2 tiny orbiting levitating crystal shards
       const orbitGroup = new THREE.Group();
@@ -409,6 +472,7 @@ export function createResourceNodeMesh(
       crystalHalo.position.y = 1.45;
       scaleContainer.add(crystalHalo);
 
+      animatedNodes.push(orbitGroup);
       animators.push((time, dt, hpRatio) => {
         const s = 0.45 + Math.max(0, Math.min(1, hpRatio)) * 0.55;
         scaleContainer.scale.setScalar(s);
@@ -594,6 +658,7 @@ export function createResourceNodeMesh(
       const groundRing = createRangeRingMesh(2.1, '#facc15');
       group.add(groundRing);
 
+      animatedNodes.push(apexBeacon, haloRing, groundRing, beamMesh);
       animators.push((time) => {
         goldCoreMat.uniforms.uTime.value = time;
         beamMat.uniforms.uTime.value = time;
@@ -788,6 +853,7 @@ export function createResourceNodeMesh(
       const scanRing = createRangeRingMesh(1.9, '#38bdf8');
       group.add(scanRing);
 
+      animatedNodes.push(holoGroup, scanRing, logBeam, ...ledMeshes);
       animators.push((time) => {
         fresnelShellMat.uniforms.uTime.value = time;
         logBeamMat.uniforms.uTime.value = time;
@@ -821,6 +887,41 @@ export function createResourceNodeMesh(
     }
   });
 
+  // Batch static sub-meshes inside both scaleContainer and outer base group
+  if (!usedStaticCache) {
+    mergeStaticMeshesInGroup(scaleContainer, { skip: animatedNodes });
+    mergeStaticMeshesInGroup(group, { skip: [scaleContainer, ...animatedNodes] });
+
+    if ((kind === 'scrap' || kind === 'crystal') && cacheMatMap) {
+      const specs: CachedResourceMeshSpec[] = [];
+      const animSet = new Set<THREE.Object3D>(animatedNodes);
+      const recordMeshes = (container: THREE.Group, target: 'group' | 'scale') => {
+        for (const child of container.children) {
+          if (child === scaleContainer || animSet.has(child)) continue;
+          if (child instanceof THREE.Mesh && !Array.isArray(child.material)) {
+            const slot = cacheMatMap!.get(child.material);
+            if (slot) {
+              child.geometry.userData.shared = true;
+              specs.push({
+                target,
+                matSlot: slot,
+                geometry: child.geometry,
+                castShadow: child.castShadow,
+                receiveShadow: child.receiveShadow,
+                renderOrder: child.renderOrder,
+              });
+            }
+          }
+        }
+      };
+      recordMeshes(scaleContainer, 'scale');
+      recordMeshes(group, 'group');
+      if (specs.length > 0) {
+        resourceStaticCache.set(kind, specs);
+      }
+    }
+  }
+
   const setHitFlash = (v: number): void => {
     const f = Math.max(0, Math.min(1, v));
     for (const entry of flashables) {
@@ -845,6 +946,11 @@ export function createResourceNodeMesh(
 export function createPickupMesh(
   kind: 'scrap' | 'crystal' | 'xp' | 'heal'
 ): THREE.Group {
+  const cachedProto = pickupPrototypeCache.get(kind);
+  if (cachedProto) {
+    return cachedProto.clone(true);
+  }
+
   const group = new THREE.Group();
   group.name = `Pickup_${kind}`;
 
@@ -1043,7 +1149,18 @@ export function createPickupMesh(
     group.add(halo);
   }
 
-  return group;
+  // Merge static sub-meshes & mark shared so every enemy drop is a 0-alloc clone
+  mergeStaticMeshesInGroup(group);
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.userData.shared = true;
+      if (!Array.isArray(obj.material)) obj.material.userData.shared = true;
+    } else if (obj instanceof THREE.Sprite) {
+      obj.material.userData.shared = true;
+    }
+  });
+  pickupPrototypeCache.set(kind, group);
+  return group.clone(true);
 }
 
 // ============================================================================

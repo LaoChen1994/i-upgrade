@@ -13,6 +13,7 @@ import {
   type GearVisualStyle,
   type MechId,
 } from '../data';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 import {
   type ArkBeaconRig,
   type FlashableMatEntry,
@@ -592,6 +593,20 @@ export function createArkBeaconMesh(): ArkBeaconRig {
   innerBeamMesh.receiveShadow = false;
   pulseRing.castShadow = false;
   pulseRing.receiveShadow = false;
+
+  // Batch static pedestal/pylons/struts/conduits while preserving spinning turbines, core, gyros & beams
+  mergeStaticMeshesInGroup(group, {
+    skip: [
+      turbineLower,
+      turbineUpper,
+      coreGroup,
+      gyroRing1,
+      gyroRing2,
+      beamMesh,
+      innerBeamMesh,
+      pulseRing,
+    ],
+  });
 
   // --------------------------------------------------------------------------
   // Animation & Reactive Health / Night / Pulse State

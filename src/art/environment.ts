@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { BIOMES, FIELD_LOGS, GAME_CONSTANTS } from '../data';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 import {
   createGroundFissureMaterial,
   createTacticalGridMaterial,
@@ -2289,6 +2290,16 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   const riftMotes = new THREE.Points(riftGeo, riftMotesMat);
   riftMotes.name = 'ObsidianRiftMotes';
   group.add(riftMotes);
+
+  // Batch all static terrain/citadel/prop meshes by material & shadow state (preserves rotatingDishes & pulsingMaterials)
+  const envSkip: THREE.Object3D[] = [];
+  for (const d of rotatingDishes) {
+    envSkip.push(d.azimuthPivot, d.elevationPivot);
+  }
+  mergeStaticMeshesInGroup(group, {
+    skip: envSkip,
+    maxShadowCastRadius: 62,
+  });
 
   // ==========================================================================
   // 7. ANIMATION UPDATE & CLEAN DISPOSAL
