@@ -3,13 +3,229 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#060a12" />
     <title>最后信标：地球余烬 | LAST BEACON: ASHES OF TERRA</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #060a12;
+        color: #f1f5f9;
+        font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.16) 0%, rgba(15, 23, 42, 0.55) 38%, rgba(6, 10, 18, 0.98) 76%),
+          radial-gradient(circle at 50% 82%, rgba(245, 158, 11, 0.1) 0%, transparent 55%),
+          #060a12;
+        transition: opacity 0.28s ease-out, transform 0.28s ease-out;
+        will-change: opacity, transform;
+      }
+      #boot-splash.is-hidden {
+        opacity: 0;
+        transform: scale(1.015);
+        pointer-events: none;
+      }
+      .boot-card {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        width: min(440px, 88vw);
+        padding: 32px 28px 26px;
+        border-radius: 14px;
+        background: rgba(10, 15, 26, 0.78);
+        border: 1px solid rgba(56, 189, 248, 0.26);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      }
+      .boot-emblem {
+        width: 72px;
+        height: 72px;
+        position: relative;
+        display: grid;
+        place-items: center;
+      }
+      .boot-ring-outer {
+        position: absolute;
+        inset: 0;
+        animation: boot-spin 10s linear infinite;
+      }
+      .boot-core-pulse {
+        animation: boot-pulse 2s ease-in-out infinite;
+        transform-origin: center;
+      }
+      .boot-tag {
+        font-size: 11px;
+        letter-spacing: 0.16em;
+        color: #7dd3fc;
+        padding: 3px 10px;
+        border-radius: 999px;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        background: rgba(56, 189, 248, 0.08);
+      }
+      .boot-title {
+        margin: 0;
+        font-size: clamp(24px, 4vw, 32px);
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        background: linear-gradient(180deg, #ffffff 0%, #bae6fd 65%, #38bdf8 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        text-align: center;
+      }
+      .boot-sub {
+        margin: -10px 0 2px;
+        font-size: 11px;
+        letter-spacing: 0.22em;
+        color: #94a3b8;
+        text-align: center;
+      }
+      .boot-progress-wrap {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .boot-progress-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      .boot-pct {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        color: #38bdf8;
+        font-weight: 700;
+      }
+      .boot-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(148, 163, 184, 0.18);
+        overflow: hidden;
+      }
+      .boot-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0284c7 0%, #38bdf8 60%, #fde047 100%);
+        transform-origin: left center;
+        transform: scaleX(0.08);
+        transition: transform 0.22s ease-out;
+        will-change: transform;
+      }
+      .boot-tip {
+        font-size: 12px;
+        color: #64748b;
+        text-align: center;
+        margin-top: 2px;
+      }
+      @keyframes boot-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+      @keyframes boot-pulse {
+        0%, 100% { opacity: 0.82; transform: scale(0.94); }
+        50% { opacity: 1; transform: scale(1.06); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-ring-outer, .boot-core-pulse { animation: none; }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite" data-testid="boot-splash">
+      <div class="boot-card">
+        <div class="boot-emblem" aria-hidden="true">
+          <svg class="boot-ring-outer" viewBox="0 0 72 72" width="72" height="72" fill="none">
+            <circle cx="36" cy="36" r="32" stroke="rgba(56,189,248,0.28)" stroke-width="1.5" stroke-dasharray="10 6" />
+            <path d="M36 4 A32 32 0 0 1 64 20" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" />
+            <path d="M36 68 A32 32 0 0 1 8 52" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" />
+          </svg>
+          <svg class="boot-core-pulse" viewBox="0 0 40 40" width="40" height="40" fill="none">
+            <polygon points="20,4 34,20 20,36 6,20" stroke="#7dd3fc" stroke-width="1.8" fill="rgba(56,189,248,0.16)" />
+            <circle cx="20" cy="20" r="5" fill="#38bdf8" />
+          </svg>
+        </div>
+        <div class="boot-tag">OUTPOST DAWN // YEAR 2147</div>
+        <h1 class="boot-title">最后信标：地球余烬</h1>
+        <p class="boot-sub">LAST BEACON: ASHES OF TERRA</p>
+        <div class="boot-progress-wrap">
+          <div class="boot-progress-meta">
+            <span id="boot-splash-status">正在唤醒前哨信号...</span>
+            <span id="boot-splash-pct" class="boot-pct">8%</span>
+          </div>
+          <div class="boot-track">
+            <div id="boot-splash-bar" class="boot-fill"></div>
+          </div>
+        </div>
+        <div class="boot-tip">白天跑图捡资源、造炮塔 · 晚上扛住怪潮守基地</div>
+      </div>
+    </div>
     <div id="app">
       <div id="canvas-container"></div>
       <div id="ui-root"></div>
     </div>
+    <script>
+      (function () {
+        var pct = 8;
+        var dismissed = false;
+        var root = document.getElementById('boot-splash');
+        var bar = document.getElementById('boot-splash-bar');
+        var pctEl = document.getElementById('boot-splash-pct');
+        var statusEl = document.getElementById('boot-splash-status');
+        function render(nextPct, label) {
+          if (dismissed) return;
+          if (typeof nextPct === 'number' && nextPct > pct) {
+            pct = Math.min(100, Math.round(nextPct));
+          }
+          if (bar) bar.style.transform = 'scaleX(' + (pct / 100) + ')';
+          if (pctEl) pctEl.textContent = pct + '%';
+          if (label && statusEl) statusEl.textContent = label;
+        }
+        var trickle = setInterval(function () {
+          if (dismissed || pct >= 30) {
+            clearInterval(trickle);
+            return;
+          }
+          render(pct + 2, pct < 18 ? '正在连接前哨频道...' : '正在下载战区核心模块...');
+        }, 140);
+        window.__BOOT_SPLASH__ = {
+          setProgress: function (nextPct, label) {
+            if (nextPct >= 30) clearInterval(trickle);
+            render(nextPct, label);
+          },
+          dismiss: function () {
+            if (dismissed) return;
+            dismissed = true;
+            clearInterval(trickle);
+            if (bar) bar.style.transform = 'scaleX(1)';
+            if (pctEl) pctEl.textContent = '100%';
+            if (statusEl) statusEl.textContent = '信号已连通！';
+            if (root) {
+              root.classList.add('is-hidden');
+              setTimeout(function () {
+                if (root && root.parentNode) root.parentNode.removeChild(root);
+              }, 300);
+            }
+          },
+        };
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

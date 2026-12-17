@@ -202,8 +202,8 @@ export class GameEngine implements IGameController {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly envMap: THREE.Texture;
-  private readonly postFX: PostFXPipeline;
+  private envMap!: THREE.Texture;
+  private postFX!: PostFXPipeline;
   private readonly fog: THREE.FogExp2;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
@@ -211,15 +211,15 @@ export class GameEngine implements IGameController {
   private readonly playerLight: THREE.PointLight;
 
   // World Groups & Art Systems
-  private readonly environment: WastelandEnvironment;
-  private readonly skyDome: CosmicSkyDomeRig;
-  private readonly orbitalArkRing: OrbitalArkRingRig;
-  private readonly powerGridVisuals: IPowerGridVisuals;
-  private readonly orbitalRocketSystem: IOrbitalRocketSystem;
-  private readonly weatherSystem: IWastelandWeatherSystem;
-  private readonly beaconRig: ArkBeaconRig;
-  private readonly survivorRig: SurvivorRig;
-  private readonly vfx: VFXSystem;
+  private environment!: WastelandEnvironment;
+  private skyDome!: CosmicSkyDomeRig;
+  private orbitalArkRing!: OrbitalArkRingRig;
+  private powerGridVisuals!: IPowerGridVisuals;
+  private orbitalRocketSystem!: IOrbitalRocketSystem;
+  private weatherSystem!: IWastelandWeatherSystem;
+  private beaconRig!: ArkBeaconRig;
+  private survivorRig!: SurvivorRig;
+  private vfx!: VFXSystem;
   private readonly entitiesRoot: THREE.Group;
   private readonly dioramaGroup: THREE.Group;
   private readonly waveWarningGroup: THREE.Group;
@@ -229,8 +229,8 @@ export class GameEngine implements IGameController {
     dirZ: number;
     materials: THREE.MeshBasicMaterial[];
   }> = [];
-  private readonly dustPoints: THREE.Points;
-  private readonly dustBasePositions: Float32Array;
+  private dustPoints!: THREE.Points;
+  private dustBasePositions!: Float32Array;
 
   // Shared Projectile Geometries & Materials (Zero per-shot GPU allocation)
   private readonly playerBulletGeo: THREE.BufferGeometry;
@@ -249,14 +249,14 @@ export class GameEngine implements IGameController {
   private buildPreview: BuildPreviewRig | null = null;
   private buildPreviewTowerId: TowerId | null = null;
   private selectedRangeRing: THREE.Mesh | null = null;
-  private readonly orbitalAimReticle: THREE.Mesh;
-  private readonly titanDomeMesh: THREE.Mesh;
-  private readonly solarisMatrixGroup: THREE.Group;
-  private readonly solarisMatrixRingA: THREE.Mesh;
-  private readonly solarisMatrixRingB: THREE.Mesh;
-  private readonly solarisMatrixCrystal: THREE.Mesh;
-  private readonly solarisMatrixAuraMat: THREE.MeshBasicMaterial;
-  private readonly solarisMatrixEdgeMat: THREE.MeshBasicMaterial;
+  private orbitalAimReticle!: THREE.Mesh;
+  private titanDomeMesh!: THREE.Mesh;
+  private solarisMatrixGroup!: THREE.Group;
+  private solarisMatrixRingA!: THREE.Mesh;
+  private solarisMatrixRingB!: THREE.Mesh;
+  private solarisMatrixCrystal!: THREE.Mesh;
+  private solarisMatrixAuraMat!: THREE.MeshBasicMaterial;
+  private solarisMatrixEdgeMat!: THREE.MeshBasicMaterial;
 
   // Subsystems
   private readonly upgradeSystem: UpgradeSystem;
@@ -450,9 +450,44 @@ export class GameEngine implements IGameController {
   private floatingTexts: FloatingTextEvent[] = [];
 
   // Cached Snapshot
-  private latestSnapshot: GameStateSnapshot;
+  private latestSnapshot!: GameStateSnapshot;
 
-  constructor(container: HTMLElement) {
+  public static async createAsync(
+    container: HTMLElement,
+    onProgress?: (pct: number, label: string) => void
+  ): Promise<GameEngine> {
+    const yieldFrame = (): Promise<void> =>
+      new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+
+    onProgress?.(40, '正在初始化渲染器与大气光照...');
+    const engine = new GameEngine(container, true);
+    await yieldFrame();
+
+    onProgress?.(54, '正在烘焙金属反射与星空穹顶...');
+    engine.initEnvironmentMapAndPostFX();
+    await yieldFrame();
+
+    onProgress?.(68, '正在装配前哨信标与出战机甲...');
+    engine.initCoreActorsAndEffects();
+    await yieldFrame();
+
+    onProgress?.(82, '正在构建废土战场地形与掩体...');
+    engine.initWastelandTerrain();
+    await yieldFrame();
+
+    onProgress?.(92, '正在连接方舟轨环与能源电网...');
+    engine.initMegastructuresAndDiorama();
+    await yieldFrame();
+
+    onProgress?.(97, '正在预热画面着色器...');
+    engine.finalizeBoot(true);
+    await yieldFrame();
+
+    onProgress?.(100, '前哨信号已连通！');
+    return engine;
+  }
+
+  constructor(container: HTMLElement, deferInit = false) {
     this.container = container;
     const profile = metaStore.getProfile();
 
@@ -494,14 +529,11 @@ export class GameEngine implements IGameController {
     this.renderer.domElement.style.display = 'block';
     this.container.appendChild(this.renderer.domElement);
 
-    // Scene, Fog & Procedural PBR IBL Environment Reflections
+    // Scene & Fog
     this.scene = new THREE.Scene();
     this.scene.background = DAY_SKY.clone();
     this.fog = new THREE.FogExp2(DAY_SKY.getHex(), 0.0038);
     this.scene.fog = this.fog;
-    this.envMap = createWastelandEnvironmentMap(this.renderer);
-    this.scene.environment = this.envMap;
-    this.scene.environmentIntensity = 0.95;
 
     // Camera
     const width = this.container.clientWidth || window.innerWidth || 1280;
@@ -509,16 +541,6 @@ export class GameEngine implements IGameController {
     this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 950);
     this.camera.position.set(0, 20, 25);
     this.camera.lookAt(0, 3.5, 0);
-
-    // Post-Processing Pipeline (Selective HDR UnrealBloom + OutputPass)
-    this.postFX = new PostFXPipeline(
-      this.renderer,
-      this.scene,
-      this.camera,
-      width,
-      height,
-      profile.graphicsQuality
-    );
 
     // Lights
     this.hemiLight = new THREE.HemisphereLight(DAY_HEMI_SKY, DAY_HEMI_GROUND, 1.15);
@@ -544,10 +566,6 @@ export class GameEngine implements IGameController {
     this.playerLight = new THREE.PointLight('#7dd3fc', 2.4, 18, 1.5);
     this.playerLight.position.set(0, 2.6, 8.5);
     this.scene.add(this.playerLight);
-
-    // Apply Graphics Quality (shadows & pixelRatio)
-    this.applyGraphicsQuality(profile.graphicsQuality);
-    this.handleResize();
 
     // Shared Projectile Resources (HDR-boosted for crisp UnrealBloom glow)
     const bulletGeo = new THREE.CapsuleGeometry(0.11, 0.52, 4, 8);
@@ -581,24 +599,54 @@ export class GameEngine implements IGameController {
     this.acidGlobMat = new THREE.MeshBasicMaterial({ color: '#a3e635' });
     this.voidOrbMat = new THREE.MeshBasicMaterial({ color: '#ec4899' });
 
-    // Environment, Dyson Megastructures, SkyDome, Power Grid, Rockets, Weather, Ark Beacon, Survivor, VFX
+    this.entitiesRoot = new THREE.Group();
+    this.entitiesRoot.name = 'EntitiesRoot';
+    this.scene.add(this.entitiesRoot);
+
+    this.dioramaGroup = new THREE.Group();
+    this.dioramaGroup.name = 'TitleDioramaGroup';
+    this.scene.add(this.dioramaGroup);
+
+    this.waveWarningGroup = new THREE.Group();
+    this.waveWarningGroup.name = 'WaveWarningGroup';
+    this.scene.add(this.waveWarningGroup);
+
+    if (!deferInit) {
+      this.initEnvironmentMapAndPostFX();
+      this.initCoreActorsAndEffects();
+      this.initWastelandTerrain();
+      this.initMegastructuresAndDiorama();
+      this.finalizeBoot(false);
+    }
+  }
+
+  private initEnvironmentMapAndPostFX(): void {
+    const profile = metaStore.getProfile();
+    const width = this.container.clientWidth || window.innerWidth || 1280;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+
+    this.envMap = createWastelandEnvironmentMap(this.renderer);
+    this.scene.environment = this.envMap;
+    this.scene.environmentIntensity = 0.95;
+
+    this.postFX = new PostFXPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      profile.graphicsQuality
+    );
+
+    this.applyGraphicsQuality(profile.graphicsQuality);
+    this.handleResize();
+
     this.skyDome = createCosmicSkyDome();
     this.scene.add(this.skyDome.mesh);
+  }
 
-    this.orbitalArkRing = createOrbitalArkRing();
-    this.scene.add(this.orbitalArkRing.group);
-
-    this.environment = createWastelandEnvironment();
-    this.scene.add(this.environment.group);
-
-    this.powerGridVisuals = new PowerGridVisuals();
-    this.scene.add(this.powerGridVisuals.group);
-
-    this.orbitalRocketSystem = new OrbitalRocketSystem();
-    this.scene.add(this.orbitalRocketSystem.group);
-
-    this.weatherSystem = new WastelandWeatherSystem();
-    this.scene.add(this.weatherSystem.group);
+  private initCoreActorsAndEffects(): void {
+    const profile = metaStore.getProfile();
 
     this.beaconRig = createArkBeaconMesh();
     this.scene.add(this.beaconRig.group);
@@ -697,18 +745,6 @@ export class GameEngine implements IGameController {
     this.solarisMatrixGroup.visible = false;
     this.scene.add(this.solarisMatrixGroup);
 
-    this.entitiesRoot = new THREE.Group();
-    this.entitiesRoot.name = 'EntitiesRoot';
-    this.scene.add(this.entitiesRoot);
-
-    this.dioramaGroup = new THREE.Group();
-    this.dioramaGroup.name = 'TitleDioramaGroup';
-    this.scene.add(this.dioramaGroup);
-
-    this.waveWarningGroup = new THREE.Group();
-    this.waveWarningGroup.name = 'WaveWarningGroup';
-    this.scene.add(this.waveWarningGroup);
-
     this.vfx = new VFXSystem(this.scene);
 
     // Orbital Aim Reticle
@@ -745,16 +781,43 @@ export class GameEngine implements IGameController {
     this.dustPoints = new THREE.Points(dustGeo, dustMat);
     this.dustPoints.frustumCulled = false;
     this.scene.add(this.dustPoints);
+  }
+
+  private initWastelandTerrain(): void {
+    this.environment = createWastelandEnvironment();
+    this.scene.add(this.environment.group);
+  }
+
+  private initMegastructuresAndDiorama(): void {
+    this.orbitalArkRing = createOrbitalArkRing();
+    this.scene.add(this.orbitalArkRing.group);
+
+    this.powerGridVisuals = new PowerGridVisuals();
+    this.scene.add(this.powerGridVisuals.group);
+
+    this.orbitalRocketSystem = new OrbitalRocketSystem();
+    this.scene.add(this.orbitalRocketSystem.group);
+
+    this.weatherSystem = new WastelandWeatherSystem();
+    this.scene.add(this.weatherSystem.group);
 
     // Build Title Screen Showcase Diorama
     this.buildTitleDiorama();
+  }
 
+  private finalizeBoot(warmRender: boolean): void {
     // Build initial snapshot
     this.latestSnapshot = this.buildSnapshot();
 
     // Attach Input & Resize Listeners
     this.bindEvents();
     this.installDebugHook();
+
+    // Optional warm first render while splash is still covering so title reveals with 0 shader hitch
+    if (warmRender) {
+      this.updateFrame(0.016);
+      this.postFX.render();
+    }
 
     // Start Animation Loop
     this.lastFrameMs = performance.now();
