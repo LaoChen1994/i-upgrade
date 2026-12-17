@@ -52,34 +52,23 @@ import {
   type WaveConfig,
   type WeaponModeId,
 } from '../data';
+import { createArkBeaconMesh, createSurvivorMesh } from '../art/charactersAndBeacon';
 import {
   OrbitalRocketSystem,
-  PostFXPipeline,
   PowerGridVisuals,
-  VFXSystem,
-  WastelandWeatherSystem,
-  createArkBeaconMesh,
-  createAutonomousDroneMesh,
-  createBuildPreview,
   createCosmicSkyDome,
-  createEnemyMesh,
-  createHoloShieldMaterial,
   createOrbitalArkRing,
-  createPickupMesh,
-  createRangeRingMesh,
-  createResourceNodeMesh,
-  createSurvivorMesh,
-  createTowerMesh,
-  createWastelandEnvironment,
-  createWastelandEnvironmentMap,
-  createWorldRelayMesh,
-  createWorldVaultMesh,
-  getGlowSpriteTexture,
-  type ArkBeaconRig,
-  type BuildPreviewRig,
-  type SurvivorRig,
-  type WastelandEnvironment,
-} from '../art';
+} from '../art/dysonTitle';
+import { createWastelandEnvironment, type WastelandEnvironment } from '../art/environment';
+import { PostFXPipeline, createWastelandEnvironmentMap } from '../art/postfx';
+import { createRangeRingMesh } from '../art/rangeRing';
+import type { ArkBeaconRig, BuildPreviewRig, SurvivorRig } from '../art/rigTypes';
+import { createHoloShieldMaterial } from '../art/shaders';
+import { getGlowSpriteTexture } from '../art/textures';
+import { createTowerMesh } from '../art/towers';
+import { VFXSystem } from '../art/vfx';
+
+type CombatArtModule = typeof import('../art/combatArt');
 import type {
   CosmicSkyDomeRig,
   IOrbitalRocketSystem,
@@ -216,7 +205,10 @@ export class GameEngine implements IGameController {
   private orbitalArkRing!: OrbitalArkRingRig;
   private powerGridVisuals!: IPowerGridVisuals;
   private orbitalRocketSystem!: IOrbitalRocketSystem;
-  private weatherSystem!: IWastelandWeatherSystem;
+  private weatherSystem: IWastelandWeatherSystem | null = null;
+  private combatArt: CombatArtModule | null = null;
+  private combatArtPromise: Promise<CombatArtModule | null> | null = null;
+  private startingRunPending = false;
   private beaconRig!: ArkBeaconRig;
   private survivorRig!: SurvivorRig;
   private vfx!: VFXSystem;
@@ -798,11 +790,30 @@ export class GameEngine implements IGameController {
     this.orbitalRocketSystem = new OrbitalRocketSystem();
     this.scene.add(this.orbitalRocketSystem.group);
 
-    this.weatherSystem = new WastelandWeatherSystem();
-    this.scene.add(this.weatherSystem.group);
-
     // Build Title Screen Showcase Diorama
     this.buildTitleDiorama();
+  }
+
+  private preloadCombatArt(): Promise<CombatArtModule | null> {
+    if (this.disposed) return Promise.resolve(null);
+    if (this.combatArt) return Promise.resolve(this.combatArt);
+    if (!this.combatArtPromise) {
+      this.combatArtPromise = import('../art/combatArt')
+        .then((mod) => {
+          if (this.disposed) return null;
+          this.combatArt = mod;
+          return mod;
+        })
+        .catch(() => null);
+    }
+    return this.combatArtPromise;
+  }
+
+  private ensureWeatherSystem(): void {
+    if (!this.weatherSystem && this.combatArt) {
+      this.weatherSystem = new this.combatArt.WastelandWeatherSystem();
+      this.scene.add(this.weatherSystem.group);
+    }
   }
 
   private finalizeBoot(warmRender: boolean): void {
@@ -822,6 +833,14 @@ export class GameEngine implements IGameController {
     // Start Animation Loop
     this.lastFrameMs = performance.now();
     this.rafId = window.requestAnimationFrame(this.frameLoop);
+
+    // Background idle preload of non-title chunks (combat 3D art + audio synth)
+    window.setTimeout(() => {
+      if (!this.disposed) {
+        void this.preloadCombatArt();
+        void audioEngine.preload();
+      }
+    }, 45);
   }
 
   // ==========================================================================
@@ -853,6 +872,19 @@ export class GameEngine implements IGameController {
     audioEngine.unlock();
     audioEngine.playUiClick();
 
+    if (!this.combatArt) {
+      if (this.startingRunPending) return;
+      this.startingRunPending = true;
+      void this.preloadCombatArt().then((mod) => {
+        this.startingRunPending = false;
+        if (mod && !this.disposed && this.screen === 'title') {
+          this.startRunInternal(difficulty, dailyOverride);
+        }
+      });
+      return;
+    }
+
+    this.ensureWeatherSystem();
     this.clearTitleDiorama();
     this.clearRunEntities();
 
@@ -2640,7 +2672,7 @@ export class GameEngine implements IGameController {
     this.orbitalArkRing.dispose();
     this.powerGridVisuals.dispose();
     this.orbitalRocketSystem.dispose();
-    this.weatherSystem.dispose();
+    this.weatherSystem?.dispose();
     disposeObject3D(this.beaconRig.group);
     disposeObject3D(this.survivorRig.group);
     disposeObject3D(this.orbitalAimReticle);
@@ -5172,10 +5204,12 @@ export class GameEngine implements IGameController {
       const stats = this.upgradeSystem.getStats();
       const effectiveRange =
         cfg.levels[0].range * stats.towerRangeMult * (stats.perTowerRangeMult[this.buildModeTowerId] ?? 1);
-      this.buildPreview = createBuildPreview(this.buildModeTowerId, effectiveRange);
-      this.buildPreviewTowerId = this.buildModeTowerId;
-      this.scene.add(this.buildPreview.group);
-      this.updateBuildPreview();
+      if (this.combatArt) {
+        this.buildPreview = this.combatArt.createBuildPreview(this.buildModeTowerId, effectiveRange);
+        this.buildPreviewTowerId = this.buildModeTowerId;
+        this.scene.add(this.buildPreview.group);
+        this.updateBuildPreview();
+      }
     }
   }
 
@@ -5988,7 +6022,10 @@ export class GameEngine implements IGameController {
       damage = Math.round(damage * 1.35);
     }
 
-    const rig = createEnemyMesh(enemyId);
+    if (!this.combatArt) {
+      throw new Error('Combat art chunk not loaded before spawning enemy');
+    }
+    const rig = this.combatArt.createEnemyMesh(enemyId);
     const baseY = cfg.isFlying ? 1.4 : 0;
     rig.group.position.set(x, baseY, z);
     rig.setHealthRatio(1);
@@ -7479,7 +7516,8 @@ export class GameEngine implements IGameController {
     // 1. Place all 8 canonical Field Logs (skipping already-unlocked ones? Keep them all discoverable per run for rewards, highlight undiscovered!)
     for (const log of FIELD_LOGS) {
       const [lx, lz] = log.worldPos;
-      const rig = createResourceNodeMesh('field_log');
+      if (!this.combatArt) continue;
+      const rig = this.combatArt.createResourceNodeMesh('field_log');
       rig.group.position.set(lx, 0, lz);
       this.entitiesRoot.add(rig.group);
       this.resourceNodes.push({
@@ -7547,7 +7585,8 @@ export class GameEngine implements IGameController {
 
         if (!this.isValidResourceSpot(x, z)) continue;
 
-        const rig = createResourceNodeMesh(kind);
+        if (!this.combatArt) continue;
+        const rig = this.combatArt.createResourceNodeMesh(kind);
         rig.group.position.set(x, 0, z);
         this.entitiesRoot.add(rig.group);
 
@@ -7727,7 +7766,8 @@ export class GameEngine implements IGameController {
       return;
     }
 
-    const mesh = createPickupMesh(kind);
+    if (!this.combatArt) return;
+    const mesh = this.combatArt.createPickupMesh(kind);
     const angle = Math.random() * Math.PI * 2;
     const speed = 3.0 + Math.random() * 3.5;
     mesh.position.set(x, 0.6, z);
@@ -8246,7 +8286,7 @@ export class GameEngine implements IGameController {
     this.orbitalArkRing.update(this.simTime, dt, ringPct, this.nightFactor);
     this.powerGridVisuals.update(this.simTime, dt, this.powerEfficiency, this.powerOverdrive);
     this.orbitalRocketSystem.update(dt);
-    this.weatherSystem.update(dt, this.simTime, this.weatherState, centerX, centerZ);
+    this.weatherSystem?.update(dt, this.simTime, this.weatherState, centerX, centerZ);
 
     // Process staggered celebratory rocket salvos
     for (let i = this.pendingRocketSalvos.length - 1; i >= 0; i--) {
@@ -8430,7 +8470,8 @@ export class GameEngine implements IGameController {
   private spawnWorldRelays(): void {
     for (const cfg of WORLD_RELAYS) {
       const [rx, rz] = cfg.worldPos;
-      const rig = createWorldRelayMesh(cfg);
+      if (!this.combatArt) continue;
+      const rig = this.combatArt.createWorldRelayMesh(cfg);
       rig.group.position.set(rx, 0, rz);
       this.entitiesRoot.add(rig.group);
       this.worldRelays.push({
@@ -8647,7 +8688,8 @@ export class GameEngine implements IGameController {
   private spawnWorldVaults(): void {
     for (const cfg of WORLD_VAULTS) {
       const [vx, vz] = cfg.worldPos;
-      const rig = createWorldVaultMesh(cfg);
+      if (!this.combatArt) continue;
+      const rig = this.combatArt.createWorldVaultMesh(cfg);
       rig.group.position.set(vx, 0, vz);
       this.entitiesRoot.add(rig.group);
       this.worldVaults.push({
@@ -8780,7 +8822,8 @@ export class GameEngine implements IGameController {
       const ang = i * Math.PI + 0.5;
       const dx = Math.cos(ang) * 7.5;
       const dz = Math.sin(ang) * 7.5;
-      const rig = createAutonomousDroneMesh('builder');
+      if (!this.combatArt) break;
+      const rig = this.combatArt.createAutonomousDroneMesh('builder');
       rig.group.position.set(dx, 3.0, dz);
       this.entitiesRoot.add(rig.group);
       this.drones.push({
@@ -8814,7 +8857,8 @@ export class GameEngine implements IGameController {
       const ang = (i / Math.max(1, desired)) * Math.PI * 2;
       const dx = tower.x + Math.cos(ang) * 3.5;
       const dz = tower.z + Math.sin(ang) * 3.5;
-      const rig = createAutonomousDroneMesh('interceptor');
+      if (!this.combatArt) break;
+      const rig = this.combatArt.createAutonomousDroneMesh('interceptor');
       rig.group.position.set(dx, 2.7, dz);
       this.entitiesRoot.add(rig.group);
       this.drones.push({

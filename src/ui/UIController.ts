@@ -63,17 +63,9 @@ import {
   getGearSetTooltip,
   getSynergyTooltip,
   highlightCopyNumbers,
-  renderArmoryModalContent,
-  renderBuildSummaryHtml,
-  renderCodexModalContent,
-  renderDraftCardsHtml,
-  renderHangarModalContent,
-  renderSettingsControls,
-  renderSummaryModalContent,
-  renderTelemetryDrawerBody,
-  renderTitleSettingsModalContent,
-  renderTrialsModal,
-} from './modals';
+} from './modalHelpers';
+
+type ModalsModule = typeof import('./modals');
 
 const PLAIN_DIFFICULTY_DESCRIPTIONS: Record<DifficultyId, string> = {
   normal: '标准模式：正常难度，轻松体验完整 10 波',
@@ -96,6 +88,9 @@ export class UIController {
   private readonly controller: IGameController;
   private unsubscribe: (() => void) | null = null;
   private minimap: MinimapRenderer | null = null;
+  private modalsMod: ModalsModule | null = null;
+  private modalsPromise: Promise<ModalsModule | null> | null = null;
+  private disposed = false;
 
   private selectedDifficulty: DifficultyId = 'normal';
   private titleDrawer: TitleDrawer = null;
@@ -346,9 +341,40 @@ export class UIController {
     this.unsubscribe = this.controller.subscribe((snapshot) => {
       this.render(snapshot);
     });
+
+    // Warm-preload modals chunk on idle after Title UI renders so drawers open instantaneously
+    window.setTimeout(() => {
+      if (!this.disposed) void this.ensureModalsLoaded();
+    }, 60);
+  }
+
+  private ensureModalsLoaded(): Promise<ModalsModule | null> {
+    if (this.disposed) return Promise.resolve(null);
+    if (this.modalsMod) return Promise.resolve(this.modalsMod);
+    if (!this.modalsPromise) {
+      this.modalsPromise = import('./modals')
+        .then((mod) => {
+          if (this.disposed) return null;
+          this.modalsMod = mod;
+          this.lastTitleDrawerKey = '';
+          this.lastInRunArmoryKey = '';
+          this.lastTelemetryKey = '';
+          this.lastDraftKey = '';
+          this.lastPauseSettingsKey = '';
+          this.lastPauseBuildKey = '';
+          this.lastSummaryKey = '';
+          if (this.lastSnapshot) {
+            this.render(this.lastSnapshot);
+          }
+          return mod;
+        })
+        .catch(() => null);
+    }
+    return this.modalsPromise;
   }
 
   public dispose(): void {
+    this.disposed = true;
     this.setArmoryPreviewState(false);
     this.resetTouchStick();
     if (this.unsubscribe) {
@@ -2190,23 +2216,31 @@ export class UIController {
       ? (this.titleDrawerPanel.querySelector<HTMLElement>('.modal-body')?.scrollTop ?? 0)
       : 0;
 
+    const modals = this.modalsMod;
+    if (!modals) {
+      this.titleDrawerPanel.innerHTML =
+        '<div class="modal-body" style="padding:36px;text-align:center;color:#94a3b8;">正在展开面板...</div>';
+      void this.ensureModalsLoaded();
+      return;
+    }
+
     this.lastTitleDrawerKey = key;
 
     if (this.titleDrawer === 'armory') {
-      this.titleDrawerPanel.innerHTML = renderArmoryModalContent(p, {
+      this.titleDrawerPanel.innerHTML = modals.renderArmoryModalContent(p, {
         mode: 'title',
         activeFilter: this.armoryFilter,
         previewEvolutionTier: snap.armoryPreviewEvoTier,
         activeGearSets: snap.activeGearSets,
       });
     } else if (this.titleDrawer === 'trials') {
-      this.titleDrawerPanel.innerHTML = renderTrialsModal(snap);
+      this.titleDrawerPanel.innerHTML = modals.renderTrialsModal(snap);
     } else if (this.titleDrawer === 'hangar') {
-      this.titleDrawerPanel.innerHTML = renderHangarModalContent(p);
+      this.titleDrawerPanel.innerHTML = modals.renderHangarModalContent(p);
     } else if (this.titleDrawer === 'codex') {
-      this.titleDrawerPanel.innerHTML = renderCodexModalContent(p, this.codexTab);
+      this.titleDrawerPanel.innerHTML = modals.renderCodexModalContent(p, this.codexTab);
     } else if (this.titleDrawer === 'settings') {
-      this.titleDrawerPanel.innerHTML = renderTitleSettingsModalContent(p, {
+      this.titleDrawerPanel.innerHTML = modals.renderTitleSettingsModalContent(p, {
         value: this.saveCodeValue,
         feedback: this.saveCodeFeedback,
       });
@@ -2240,8 +2274,16 @@ export class UIController {
         ? (this.inRunArmoryPanel.querySelector<HTMLElement>('.modal-body')?.scrollTop ?? 0)
         : 0;
 
+    const modals = this.modalsMod;
+    if (!modals) {
+      this.inRunArmoryPanel.innerHTML =
+        '<div class="modal-body" style="padding:36px;text-align:center;color:#94a3b8;">正在展开装备库...</div>';
+      void this.ensureModalsLoaded();
+      return;
+    }
+
     this.lastInRunArmoryKey = key;
-    this.inRunArmoryPanel.innerHTML = renderArmoryModalContent(p, {
+    this.inRunArmoryPanel.innerHTML = modals.renderArmoryModalContent(p, {
       mode: 'inrun',
       activeFilter: this.armoryFilter,
       currentEvolutionTier: snap.evolutionTier,
@@ -2684,8 +2726,13 @@ export class UIController {
     ].join('|');
 
     if (key === this.lastTelemetryKey) return;
+    const modals = this.modalsMod;
+    if (!modals) {
+      void this.ensureModalsLoaded();
+      return;
+    }
     this.lastTelemetryKey = key;
-    this.telemetryBodyEl.innerHTML = renderTelemetryDrawerBody(snap);
+    this.telemetryBodyEl.innerHTML = modals.renderTelemetryDrawerBody(snap);
   }
 
   private updateSkillCooldown(fillEl: HTMLElement, textEl: HTMLElement, rem: number, max: number): void {
@@ -3010,30 +3057,46 @@ export class UIController {
     this.draftKickerEl.textContent = kickerMap[draft.source];
     this.draftTitleEl.textContent = titleMap[draft.source] ?? '升级强化 · 三选一';
     this.draftSubEl.textContent = '选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！';
-    this.draftCardsEl.innerHTML = renderDraftCardsHtml(draft, snapshot.ownedUpgrades, snapshot.synergies);
+    const modals = this.modalsMod;
+    if (!modals) {
+      this.lastDraftKey = '';
+      void this.ensureModalsLoaded();
+      return;
+    }
+    this.draftCardsEl.innerHTML = modals.renderDraftCardsHtml(draft, snapshot.ownedUpgrades, snapshot.synergies);
     this.rerollCountEl.textContent = `(${draft.rerollsRemaining})`;
     this.rerollBtn.disabled = draft.rerollsRemaining <= 0;
   }
 
   private renderPauseModal(snapshot: GameStateSnapshot): void {
+    const modals = this.modalsMod;
+    if (!modals) {
+      void this.ensureModalsLoaded();
+      return;
+    }
     const p = snapshot.profile;
     const settingsKey = `${p.graphicsQuality}|${p.audio.muted}|${Math.round(p.audio.masterVolume * 100)}|${Math.round(p.audio.sfxVolume * 100)}|${Math.round(p.audio.musicVolume * 100)}`;
     if (settingsKey !== this.lastPauseSettingsKey && !this.isDraggingSlider) {
       this.lastPauseSettingsKey = settingsKey;
-      this.pauseSettingsHost.innerHTML = renderSettingsControls(p);
+      this.pauseSettingsHost.innerHTML = modals.renderSettingsControls(p);
     }
 
     const buildKey = `${snapshot.ownedUpgrades.map((u) => `${u.id}:${u.stacks}`).join(',')}|${snapshot.synergies.map((s) => `${s.id}:${s.count}:${s.activeTier}`).join(',')}`;
     if (buildKey !== this.lastPauseBuildKey) {
       this.lastPauseBuildKey = buildKey;
-      this.pauseBuildHost.innerHTML = renderBuildSummaryHtml(snapshot.ownedUpgrades, snapshot.synergies);
+      this.pauseBuildHost.innerHTML = modals.renderBuildSummaryHtml(snapshot.ownedUpgrades, snapshot.synergies);
     }
   }
 
   private renderSummaryModal(snapshot: GameStateSnapshot): void {
     const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}`;
     if (key === this.lastSummaryKey) return;
+    const modals = this.modalsMod;
+    if (!modals) {
+      void this.ensureModalsLoaded();
+      return;
+    }
     this.lastSummaryKey = key;
-    this.summaryPanel.innerHTML = renderSummaryModalContent(snapshot);
+    this.summaryPanel.innerHTML = modals.renderSummaryModalContent(snapshot);
   }
 }
