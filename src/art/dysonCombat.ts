@@ -15,6 +15,7 @@ import type {
   WorldVaultRig,
   WorldVaultState,
 } from './dysonTypes';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 import { enableShadows } from './rigTypes';
 import {
   createEnergyCoreMaterial,
@@ -711,6 +712,19 @@ export function createWorldRelayMesh(config: WorldRelayConfig): WorldRelayRig {
   progressRing.castShadow = false;
   progressRing.receiveShadow = false;
   group.add(progressRing);
+
+  // Batch static relay / bastion hull, pylons & masonry into minimal draw calls
+  mergeStaticMeshesInGroup(group, {
+    skip: [
+      powerCore,
+      coreOrbitRing,
+      crownPivot,
+      turretYawPivot,
+      outerReticle,
+      progressRing,
+      beamMesh,
+    ],
+  });
 
   let beamOpacity = 0;
 
@@ -1735,6 +1749,18 @@ export function createWorldVaultMesh(config: WorldVaultConfig): WorldVaultRig {
   innerBeamMesh.frustumCulled = false;
   innerBeamMesh.visible = false;
   group.add(innerBeamMesh);
+
+  // Batch static articulated pillars, pedestal & rune trims of the Star-Vault
+  mergeStaticMeshesInGroup(group, {
+    skip: [
+      prismPivot,
+      ringOrbitPivot,
+      outerRingDecal,
+      scaleProgressMesh,
+      outerBeamMesh,
+      innerBeamMesh,
+    ],
+  });
 
   // --------------------------------------------------------------------------
   // Animation & State Transition Accumulators

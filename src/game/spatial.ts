@@ -153,6 +153,10 @@ export function disposeObject3D(root: THREE.Object3D): void {
     }
   });
 
-  for (const g of geometries) g.dispose();
-  for (const m of materials) m.dispose();
+  for (const g of geometries) {
+    if (!g.userData?.shared) g.dispose();
+  }
+  for (const m of materials) {
+    if (!m.userData?.shared) m.dispose();
+  }
 }

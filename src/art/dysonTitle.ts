@@ -14,6 +14,7 @@ import type {
   PowerLinkEndpoint,
   WeatherState,
 } from './dysonTypes';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 import {
   createHoloShieldMaterial,
   createVolumetricBeamMaterial,
@@ -407,6 +408,11 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
     { group: stage4Group, threshold: 75, blend: 0 },
     { group: stage5Group, threshold: 95, blend: 0 },
   ];
+
+  // Batch static structural segments inside each Dyson stage BEFORE hiding them
+  for (const s of stages) {
+    mergeStaticMeshesInGroup(s.group, { skip: prismPylons });
+  }
 
   // Start all stages hidden until progressPct triggers them
   for (const s of stages) {
