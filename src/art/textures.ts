@@ -13,6 +13,7 @@ export interface PBRTextureSet {
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
 const pbrCache = new Map<string, PBRTextureSet>();
+const armorSharedMaps = new Map<string, { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture }>();
 
 // ============================================================================
 // Deterministic PRNG, Noise & Color Helpers
@@ -228,25 +229,26 @@ export function getWastelandPBR(): PBRTextureSet {
   const cached = pbrCache.get(key);
   if (cached) return cached;
 
-  const size = 512;
-  const [mapCanvas, mapCtx] = createCanvas(size, size);
-  const [bumpCanvas, bumpCtx] = createCanvas(size, size);
-  const [roughCanvas, roughCtx] = createCanvas(size, size);
+  const texSize = 256;
+  const size = 512; // virtual coordinate space for vector cracks/pebbles
+  const [mapCanvas, mapCtx] = createCanvas(texSize, texSize);
+  const [bumpCanvas, bumpCtx] = createCanvas(texSize, texSize);
+  const [roughCanvas, roughCtx] = createCanvas(texSize, texSize);
 
-  const mapImg = mapCtx.createImageData(size, size);
-  const bumpImg = bumpCtx.createImageData(size, size);
-  const roughImg = roughCtx.createImageData(size, size);
+  const mapImg = mapCtx.createImageData(texSize, texSize);
+  const bumpImg = bumpCtx.createImageData(texSize, texSize);
+  const roughImg = roughCtx.createImageData(texSize, texSize);
 
   const mapData = mapImg.data;
   const bumpData = bumpImg.data;
   const roughData = roughImg.data;
 
   // Pixel-synchronized heightfield: desert strata + wind ripples + Voronoi mud cracks + fine sand grit
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const idx = (y * size + x) * 4;
+  for (let y = 0; y < texSize; y++) {
+    const v = y / texSize;
+    for (let x = 0; x < texSize; x++) {
+      const u = x / texSize;
+      const idx = (y * texSize + x) * 4;
 
       // Broad terrain tonal strata & dune warp
       const broad = tileableFbm2D(u, v, 4, 4, 101);
@@ -337,6 +339,10 @@ export function getWastelandPBR(): PBRTextureSet {
   bumpCtx.putImageData(bumpImg, 0, 0);
   roughCtx.putImageData(roughImg, 0, 0);
 
+  mapCtx.scale(0.5, 0.5);
+  bumpCtx.scale(0.5, 0.5);
+  roughCtx.scale(0.5, 0.5);
+
   const rng = createSeededRng(214709);
 
   // Secondary sharp tectonic hairline cracks (wrapped across tile borders)
@@ -410,7 +416,7 @@ export function getWastelandPBR(): PBRTextureSet {
     const bumpVal = kind < 0.34 ? 205 : kind < 0.72 ? 190 : 228;
     const roughVal = kind < 0.34 ? 148 : 176;
 
-    strokeWrapped(size, (ox, oy) => {
+    const drawPebble = (ox: number, oy: number) => {
       // Subtle contact shadow
       mapCtx.fillStyle = 'rgba(42, 30, 22, 0.25)';
       mapCtx.beginPath();
@@ -434,7 +440,13 @@ export function getWastelandPBR(): PBRTextureSet {
       roughCtx.beginPath();
       roughCtx.ellipse(px + ox, py + oy, rx, ry, rot, 0, Math.PI * 2);
       roughCtx.fill();
-    });
+    };
+    const margin = rx + 3;
+    if (px > margin && px < size - margin && py > margin && py < size - margin) {
+      drawPebble(0, 0);
+    } else {
+      strokeWrapped(size, drawPebble);
+    }
   }
 
   const map = configureTexture(mapCanvas, { repeat: true, srgb: true, anisotropy: 8 });
@@ -488,8 +500,8 @@ function traceChamferRect(
 /** Helper to draw a machined hex-socket bolt across albedo, bump, and roughness */
 function drawHexBolt(
   mapCtx: CanvasRenderingContext2D,
-  bumpCtx: CanvasRenderingContext2D,
-  roughCtx: CanvasRenderingContext2D,
+  bumpCtx: CanvasRenderingContext2D | null,
+  roughCtx: CanvasRenderingContext2D | null,
   x: number,
   y: number,
   r: number
@@ -500,10 +512,12 @@ function drawHexBolt(
   mapCtx.arc(x, y, r + 2.2, 0, Math.PI * 2);
   mapCtx.fill();
 
-  bumpCtx.fillStyle = '#242424';
-  bumpCtx.beginPath();
-  bumpCtx.arc(x, y, r + 2.0, 0, Math.PI * 2);
-  bumpCtx.fill();
+  if (bumpCtx) {
+    bumpCtx.fillStyle = '#242424';
+    bumpCtx.beginPath();
+    bumpCtx.arc(x, y, r + 2.0, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
 
   // Machined hex nut head
   const drawHex = (ctx: CanvasRenderingContext2D, radius: number) => {
@@ -522,14 +536,18 @@ function drawHexBolt(
   drawHex(mapCtx, r);
   mapCtx.fill();
 
-  bumpCtx.fillStyle = '#e8e8e8';
-  drawHex(bumpCtx, r);
-  bumpCtx.fill();
+  if (bumpCtx) {
+    bumpCtx.fillStyle = '#e8e8e8';
+    drawHex(bumpCtx, r);
+    bumpCtx.fill();
+  }
 
   // Shiny bare titanium bolt head in roughness map
-  roughCtx.fillStyle = '#484848';
-  drawHex(roughCtx, r);
-  roughCtx.fill();
+  if (roughCtx) {
+    roughCtx.fillStyle = '#484848';
+    drawHex(roughCtx, r);
+    roughCtx.fill();
+  }
 
   // Inner Allen socket recess
   mapCtx.fillStyle = 'rgba(15, 20, 28, 0.85)';
@@ -537,10 +555,12 @@ function drawHexBolt(
   mapCtx.arc(x, y, r * 0.42, 0, Math.PI * 2);
   mapCtx.fill();
 
-  bumpCtx.fillStyle = '#181818';
-  bumpCtx.beginPath();
-  bumpCtx.arc(x, y, r * 0.42, 0, Math.PI * 2);
-  bumpCtx.fill();
+  if (bumpCtx) {
+    bumpCtx.fillStyle = '#181818';
+    bumpCtx.beginPath();
+    bumpCtx.arc(x, y, r * 0.42, 0, Math.PI * 2);
+    bumpCtx.fill();
+  }
 }
 
 /**
@@ -557,10 +577,23 @@ export function getSciFiArmorPBR(
   const cached = pbrCache.get(key);
   if (cached) return cached;
 
+  const texSize = 256;
   const size = 512;
-  const [mapCanvas, mapCtx] = createCanvas(size, size);
-  const [bumpCanvas, bumpCtx] = createCanvas(size, size);
-  const [roughCanvas, roughCtx] = createCanvas(size, size);
+  const [mapCanvas, mapCtx] = createCanvas(texSize, texSize);
+  mapCtx.scale(0.5, 0.5);
+
+  const sharedKey = worn ? 'armor_shared_w' : 'armor_shared_c';
+  const existingShared = armorSharedMaps.get(sharedKey);
+  let bumpCanvas: HTMLCanvasElement | null = null;
+  let bumpCtx: CanvasRenderingContext2D | null = null;
+  let roughCanvas: HTMLCanvasElement | null = null;
+  let roughCtx: CanvasRenderingContext2D | null = null;
+  if (!existingShared) {
+    [bumpCanvas, bumpCtx] = createCanvas(texSize, texSize);
+    [roughCanvas, roughCtx] = createCanvas(texSize, texSize);
+    bumpCtx.scale(0.5, 0.5);
+    roughCtx.scale(0.5, 0.5);
+  }
 
   const seed = hashString(key);
   const rng = createSeededRng(seed);
@@ -572,12 +605,16 @@ export function getSciFiArmorPBR(
   mapCtx.fillStyle = rgbCss(baseRgb);
   mapCtx.fillRect(0, 0, size, size);
 
-  bumpCtx.fillStyle = '#848484';
-  bumpCtx.fillRect(0, 0, size, size);
+  if (bumpCtx) {
+    bumpCtx.fillStyle = '#848484';
+    bumpCtx.fillRect(0, 0, size, size);
+  }
 
   // Mid-matte painted military alloy (~0.48 roughness)
-  roughCtx.fillStyle = worn ? '#888888' : '#707070';
-  roughCtx.fillRect(0, 0, size, size);
+  if (roughCtx) {
+    roughCtx.fillStyle = worn ? '#888888' : '#707070';
+    roughCtx.fillRect(0, 0, size, size);
+  }
 
   // Subtle studio directional sheen across plate
   const sheen = mapCtx.createLinearGradient(0, 0, size, size);
@@ -588,32 +625,36 @@ export function getSciFiArmorPBR(
   mapCtx.fillRect(0, 0, size, size);
 
   // Anisotropic brushed metal grain streaks (albedo + bump + roughness)
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 200; i++) {
     const y = rng() * size;
     const x = rng() * size;
     const len = 30 + rng() * 140;
     const bright = rng() > 0.48;
 
-    mapCtx.strokeStyle = bright ? 'rgba(255, 255, 255, 0.045)' : 'rgba(0, 0, 0, 0.065)';
-    mapCtx.lineWidth = 0.8 + rng() * 1.1;
+    mapCtx.strokeStyle = bright ? 'rgba(255, 255, 255, 0.065)' : 'rgba(0, 0, 0, 0.085)';
+    mapCtx.lineWidth = 1.0 + rng() * 1.2;
     mapCtx.beginPath();
     mapCtx.moveTo(x, y);
     mapCtx.lineTo(x + len, y);
     mapCtx.stroke();
 
-    bumpCtx.strokeStyle = bright ? 'rgba(175,175,175,0.16)' : 'rgba(95,95,95,0.16)';
-    bumpCtx.lineWidth = 1;
-    bumpCtx.beginPath();
-    bumpCtx.moveTo(x, y);
-    bumpCtx.lineTo(x + len, y);
-    bumpCtx.stroke();
+    if (bumpCtx) {
+      bumpCtx.strokeStyle = bright ? 'rgba(175,175,175,0.2)' : 'rgba(95,95,95,0.2)';
+      bumpCtx.lineWidth = 1.2;
+      bumpCtx.beginPath();
+      bumpCtx.moveTo(x, y);
+      bumpCtx.lineTo(x + len, y);
+      bumpCtx.stroke();
+    }
 
-    roughCtx.strokeStyle = bright ? 'rgba(90,90,90,0.22)' : 'rgba(165,165,165,0.18)';
-    roughCtx.lineWidth = 1.2;
-    roughCtx.beginPath();
-    roughCtx.moveTo(x, y);
-    roughCtx.lineTo(x + len, y);
-    roughCtx.stroke();
+    if (roughCtx) {
+      roughCtx.strokeStyle = bright ? 'rgba(90,90,90,0.26)' : 'rgba(165,165,165,0.22)';
+      roughCtx.lineWidth = 1.4;
+      roughCtx.beginPath();
+      roughCtx.moveTo(x, y);
+      roughCtx.lineTo(x + len, y);
+      roughCtx.stroke();
+    }
   }
 
   // 2. Architectural chamfered armor sub-panels
@@ -631,19 +672,23 @@ export function getSciFiArmorPBR(
     mapCtx.lineWidth = 5;
     mapCtx.stroke();
 
-    traceChamferRect(bumpCtx, px - 2, py - 2, pw + 4, ph + 4, ch + 1);
-    bumpCtx.strokeStyle = '#181818';
-    bumpCtx.lineWidth = 6;
-    bumpCtx.stroke();
+    if (bumpCtx) {
+      traceChamferRect(bumpCtx, px - 2, py - 2, pw + 4, ph + 4, ch + 1);
+      bumpCtx.strokeStyle = '#181818';
+      bumpCtx.lineWidth = 6;
+      bumpCtx.stroke();
+    }
 
     // Raised plate surface
     traceChamferRect(mapCtx, px, py, pw, ph, ch);
     mapCtx.fillStyle = 'rgba(255, 255, 255, 0.035)';
     mapCtx.fill();
 
-    traceChamferRect(bumpCtx, px + 2, py + 2, pw - 4, ph - 4, Math.max(4, ch - 2));
-    bumpCtx.fillStyle = '#a8a8a8';
-    bumpCtx.fill();
+    if (bumpCtx) {
+      traceChamferRect(bumpCtx, px + 2, py + 2, pw - 4, ph - 4, Math.max(4, ch - 2));
+      bumpCtx.fillStyle = '#a8a8a8';
+      bumpCtx.fill();
+    }
 
     // Crisp metallic bevel highlight along chamfered rim
     traceChamferRect(mapCtx, px + 1, py + 1, pw - 2, ph - 2, ch);
@@ -652,16 +697,18 @@ export function getSciFiArmorPBR(
     mapCtx.stroke();
 
     // Specular edge wear (bare polished metal on plate rims in roughnessMap!)
-    traceChamferRect(roughCtx, px + 1, py + 1, pw - 2, ph - 2, ch);
-    roughCtx.strokeStyle = worn ? '#3a3a3a' : '#585858';
-    roughCtx.lineWidth = worn ? 4.5 : 2.5;
-    roughCtx.stroke();
+    if (roughCtx) {
+      traceChamferRect(roughCtx, px + 1, py + 1, pw - 2, ph - 2, ch);
+      roughCtx.strokeStyle = worn ? '#3a3a3a' : '#585858';
+      roughCtx.lineWidth = worn ? 4.5 : 2.5;
+      roughCtx.stroke();
 
-    // Recessed groove shadow in seams -> matte dust trap
-    traceChamferRect(roughCtx, px - 3, py - 3, pw + 6, ph + 6, ch + 2);
-    roughCtx.strokeStyle = '#dcdcdc';
-    roughCtx.lineWidth = 4;
-    roughCtx.stroke();
+      // Recessed groove shadow in seams -> matte dust trap
+      traceChamferRect(roughCtx, px - 3, py - 3, pw + 6, ph + 6, ch + 2);
+      roughCtx.strokeStyle = '#dcdcdc';
+      roughCtx.lineWidth = 4;
+      roughCtx.stroke();
+    }
 
     // Corner machined hex-bolts
     const inset = Math.max(16, ch + 6);
@@ -684,13 +731,17 @@ export function getSciFiArmorPBR(
     mapCtx.fillStyle = 'rgba(255, 255, 255, 0.16)';
     mapCtx.fillRect(298, vy + 9, 168, 2);
 
-    bumpCtx.fillStyle = '#141414';
-    bumpCtx.fillRect(298, vy, 168, 9);
-    bumpCtx.fillStyle = '#d4d4d4';
-    bumpCtx.fillRect(298, vy + 9, 168, 2.5);
+    if (bumpCtx) {
+      bumpCtx.fillStyle = '#141414';
+      bumpCtx.fillRect(298, vy, 168, 9);
+      bumpCtx.fillStyle = '#d4d4d4';
+      bumpCtx.fillRect(298, vy + 9, 168, 2.5);
+    }
 
-    roughCtx.fillStyle = '#c8c8c8';
-    roughCtx.fillRect(298, vy, 168, 9);
+    if (roughCtx) {
+      roughCtx.fillStyle = '#c8c8c8';
+      roughCtx.fillRect(298, vy, 168, 9);
+    }
   }
 
   // 4. Recessed tech accent bar & stenciled tactical numbering mark on upper plates
@@ -703,12 +754,16 @@ export function getSciFiArmorPBR(
   mapCtx.fillRect(192, 50, 18, 8);
   mapCtx.globalAlpha = 1;
 
-  bumpCtx.fillStyle = '#404040';
-  bumpCtx.fillRect(42, 46, 176, 16);
+  if (bumpCtx) {
+    bumpCtx.fillStyle = '#404040';
+    bumpCtx.fillRect(42, 46, 176, 16);
+  }
 
   // Subtle gloss on tech indicator strip
-  roughCtx.fillStyle = '#2c2c2c';
-  roughCtx.fillRect(48, 50, 162, 8);
+  if (roughCtx) {
+    roughCtx.fillStyle = '#2c2c2c';
+    roughCtx.fillRect(48, 50, 162, 8);
+  }
 
   // Secondary vertical seam detailing inside left armor plate
   mapCtx.strokeStyle = 'rgba(10, 14, 20, 0.55)';
@@ -718,12 +773,14 @@ export function getSciFiArmorPBR(
   mapCtx.lineTo(218, 188);
   mapCtx.stroke();
 
-  bumpCtx.strokeStyle = '#202020';
-  bumpCtx.lineWidth = 3;
-  bumpCtx.beginPath();
-  bumpCtx.moveTo(42, 188);
-  bumpCtx.lineTo(218, 188);
-  bumpCtx.stroke();
+  if (bumpCtx) {
+    bumpCtx.strokeStyle = '#202020';
+    bumpCtx.lineWidth = 3;
+    bumpCtx.beginPath();
+    bumpCtx.moveTo(42, 188);
+    bumpCtx.lineTo(218, 188);
+    bumpCtx.stroke();
+  }
 
   // 5. Industrial diagonal hazard / accent chevron trim band in lower panel [16, 362, 480, 134]
   mapCtx.save();
@@ -751,21 +808,25 @@ export function getSciFiArmorPBR(
   mapCtx.restore();
 
   // Slightly glossier enamel paint on hazard stripe
-  roughCtx.fillStyle = '#626262';
-  roughCtx.fillRect(42, 392, 428, 72);
+  if (roughCtx) {
+    roughCtx.fillStyle = '#626262';
+    roughCtx.fillRect(42, 392, 428, 72);
+  }
 
   // Recessed hazard frame border
   mapCtx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
   mapCtx.lineWidth = 3;
   mapCtx.strokeRect(42, 392, 428, 72);
-  bumpCtx.strokeStyle = '#222222';
-  bumpCtx.lineWidth = 4;
-  bumpCtx.strokeRect(42, 392, 428, 72);
+  if (bumpCtx) {
+    bumpCtx.strokeStyle = '#222222';
+    bumpCtx.lineWidth = 4;
+    bumpCtx.strokeRect(42, 392, 428, 72);
+  }
 
   // 6. Weathered battle scratches, chipped edges & oil/dust grime (when worn === true)
   if (worn) {
     // Grime pooling near seams
-    for (let i = 0; i < 45; i++) {
+    for (let i = 0; i < 32; i++) {
       const gx = rng() * size;
       const gy = rng() * size;
       const gr = 14 + rng() * 36;
@@ -777,17 +838,19 @@ export function getSciFiArmorPBR(
       mapCtx.arc(gx, gy, gr, 0, Math.PI * 2);
       mapCtx.fill();
 
-      const rGrad = roughCtx.createRadialGradient(gx, gy, 1, gx, gy, gr);
-      rGrad.addColorStop(0, 'rgba(218, 218, 218, 0.28)');
-      rGrad.addColorStop(1, 'rgba(218, 218, 218, 0.0)');
-      roughCtx.fillStyle = rGrad;
-      roughCtx.beginPath();
-      roughCtx.arc(gx, gy, gr, 0, Math.PI * 2);
-      roughCtx.fill();
+      if (roughCtx) {
+        const rGrad = roughCtx.createRadialGradient(gx, gy, 1, gx, gy, gr);
+        rGrad.addColorStop(0, 'rgba(218, 218, 218, 0.28)');
+        rGrad.addColorStop(1, 'rgba(218, 218, 218, 0.0)');
+        roughCtx.fillStyle = rGrad;
+        roughCtx.beginPath();
+        roughCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+        roughCtx.fill();
+      }
     }
 
     // Diagonal combat micro-scratches exposing bright bare titanium beneath paint
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 48; i++) {
       const sx = rng() * size;
       const sy = rng() * size;
       const ang = (rng() - 0.5) * 1.4;
@@ -802,20 +865,24 @@ export function getSciFiArmorPBR(
       mapCtx.lineTo(ex, ey);
       mapCtx.stroke();
 
-      bumpCtx.strokeStyle = 'rgba(40, 40, 40, 0.65)';
-      bumpCtx.lineWidth = 1.2;
-      bumpCtx.beginPath();
-      bumpCtx.moveTo(sx, sy);
-      bumpCtx.lineTo(ex, ey);
-      bumpCtx.stroke();
+      if (bumpCtx) {
+        bumpCtx.strokeStyle = 'rgba(40, 40, 40, 0.65)';
+        bumpCtx.lineWidth = 1.2;
+        bumpCtx.beginPath();
+        bumpCtx.moveTo(sx, sy);
+        bumpCtx.lineTo(ex, ey);
+        bumpCtx.stroke();
+      }
 
       // Bare metal scratch is glossy (low roughness)
-      roughCtx.strokeStyle = 'rgba(42, 42, 42, 0.8)';
-      roughCtx.lineWidth = 1.6;
-      roughCtx.beginPath();
-      roughCtx.moveTo(sx, sy);
-      roughCtx.lineTo(ex, ey);
-      roughCtx.stroke();
+      if (roughCtx) {
+        roughCtx.strokeStyle = 'rgba(42, 42, 42, 0.8)';
+        roughCtx.lineWidth = 1.6;
+        roughCtx.beginPath();
+        roughCtx.moveTo(sx, sy);
+        roughCtx.lineTo(ex, ey);
+        roughCtx.stroke();
+      }
     }
   }
 
@@ -823,13 +890,23 @@ export function getSciFiArmorPBR(
   mapCtx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
   mapCtx.lineWidth = 6;
   mapCtx.strokeRect(3, 3, size - 6, size - 6);
-  bumpCtx.strokeStyle = '#121212';
-  bumpCtx.lineWidth = 6;
-  bumpCtx.strokeRect(3, 3, size - 6, size - 6);
+  if (bumpCtx) {
+    bumpCtx.strokeStyle = '#121212';
+    bumpCtx.lineWidth = 6;
+    bumpCtx.strokeRect(3, 3, size - 6, size - 6);
+  }
 
   const map = configureTexture(mapCanvas, { repeat: true, srgb: true, anisotropy: 8 });
-  const bumpMap = configureTexture(bumpCanvas, { repeat: true, srgb: false, anisotropy: 8 });
-  const roughnessMap = configureTexture(roughCanvas, { repeat: true, srgb: false, anisotropy: 8 });
+  let bumpMap: THREE.CanvasTexture;
+  let roughnessMap: THREE.CanvasTexture;
+  if (existingShared) {
+    bumpMap = existingShared.bumpMap;
+    roughnessMap = existingShared.roughnessMap;
+  } else {
+    bumpMap = configureTexture(bumpCanvas!, { repeat: true, srgb: false, anisotropy: 8 });
+    roughnessMap = configureTexture(roughCanvas!, { repeat: true, srgb: false, anisotropy: 8 });
+    armorSharedMaps.set(sharedKey, { bumpMap, roughnessMap });
+  }
 
   const set: PBRTextureSet = { map, bumpMap, roughnessMap };
   pbrCache.set(key, set);
@@ -1122,20 +1199,21 @@ export function getConcreteDeckPBR(): PBRTextureSet {
   const cached = pbrCache.get(key);
   if (cached) return cached;
 
+  const texSize = 256;
   const size = 512;
-  const [mapCanvas, mapCtx] = createCanvas(size, size);
-  const [bumpCanvas, bumpCtx] = createCanvas(size, size);
-  const [roughCanvas, roughCtx] = createCanvas(size, size);
+  const [mapCanvas, mapCtx] = createCanvas(texSize, texSize);
+  const [bumpCanvas, bumpCtx] = createCanvas(texSize, texSize);
+  const [roughCanvas, roughCtx] = createCanvas(texSize, texSize);
 
-  const mapImg = mapCtx.createImageData(size, size);
-  const bumpImg = bumpCtx.createImageData(size, size);
-  const roughImg = roughCtx.createImageData(size, size);
+  const mapImg = mapCtx.createImageData(texSize, texSize);
+  const bumpImg = bumpCtx.createImageData(texSize, texSize);
+  const roughImg = roughCtx.createImageData(texSize, texSize);
 
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const idx = (y * size + x) * 4;
+  for (let y = 0; y < texSize; y++) {
+    const v = y / texSize;
+    for (let x = 0; x < texSize; x++) {
+      const u = x / texSize;
+      const idx = (y * texSize + x) * 4;
 
       const stain = tileableFbm2D(u, v, 4, 4, 811);
       const agg = tileableFbm2D(u, v, 24, 3, 947);
@@ -1166,6 +1244,10 @@ export function getConcreteDeckPBR(): PBRTextureSet {
   mapCtx.putImageData(mapImg, 0, 0);
   bumpCtx.putImageData(bumpImg, 0, 0);
   roughCtx.putImageData(roughImg, 0, 0);
+
+  mapCtx.scale(0.5, 0.5);
+  bumpCtx.scale(0.5, 0.5);
+  roughCtx.scale(0.5, 0.5);
 
   // Slab expansion joints (2x2 heavy bunker concrete tiles)
   const drawJoint = (x1: number, y1: number, x2: number, y2: number) => {
@@ -1577,5 +1659,14 @@ export function disposeTextureCache(): void {
       }
     }
   }
+  for (const shared of armorSharedMaps.values()) {
+    for (const tex of [shared.bumpMap, shared.roughnessMap]) {
+      if (!disposed.has(tex)) {
+        tex.dispose();
+        disposed.add(tex);
+      }
+    }
+  }
+  armorSharedMaps.clear();
   pbrCache.clear();
 }

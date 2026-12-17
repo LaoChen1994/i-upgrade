@@ -172,15 +172,16 @@ function decodePngMetrics(pngBuffer) {
 
 function startPreviewServer() {
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      'npx',
-      ['vite', 'preview', '--port', String(PREVIEW_PORT), '--strictPort', '--host', '127.0.0.1'],
-      {
-        cwd: ROOT_DIR,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: false,
-      }
-    );
+    const localVite = path.join(ROOT_DIR, 'node_modules', '.bin', 'vite');
+    const cmd = fs.existsSync(localVite) ? localVite : 'npx';
+    const args = fs.existsSync(localVite)
+      ? ['preview', '--port', String(PREVIEW_PORT), '--strictPort', '--host', '127.0.0.1']
+      : ['vite', 'preview', '--port', String(PREVIEW_PORT), '--strictPort', '--host', '127.0.0.1'];
+    const child = spawn(cmd, args, {
+      cwd: ROOT_DIR,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: false,
+    });
 
     let stderrBuf = '';
     child.stderr.on('data', (chunk) => {
@@ -390,12 +391,58 @@ async function main() {
       }
     });
 
+    // ========================================================================
+    // TEST 0: Instant Brand Splash & Zero-Blackscreen First Paint Gate (V8.4)
+    // ========================================================================
+    console.log('--- Test 0: Instant Brand Splash & Zero-Blackscreen First Paint ---');
+    {
+      const htmlRes = await fetch(BASE_URL);
+      const rawHtml = await htmlRes.text();
+      assert(
+        rawHtml.includes('id="boot-splash"') && rawHtml.includes('最后信标：地球余烬'),
+        'Raw index.html embeds zero-dependency inline brand splash screen',
+        `html=${rawHtml.length} bytes`
+      );
+
+      // Verify splash renders immediately before JS modules even finish (block JS momentarily in probe page)
+      const probePage = await context.newPage();
+      await probePage.route('**/*.js', (route) => route.abort());
+      const t0 = Date.now();
+      await probePage.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
+      const splashBox = await probePage.locator('#boot-splash').boundingBox();
+      const splashText = await probePage.locator('#boot-splash').innerText();
+      const firstPaintMs = Date.now() - t0;
+      const splashBuf = await probePage.screenshot();
+      const splashMetrics = decodePngMetrics(splashBuf);
+      assert(
+        Boolean(splashBox && splashBox.width >= 1400 && splashBox.height >= 850 && splashText.includes('最后信标')),
+        'Instant splash renders full-viewport brand UI before any JS loads',
+        `domReady=${firstPaintMs}ms, nonDark=${splashMetrics.nonDarkRatio}, meanLum=${splashMetrics.meanLum}`
+      );
+      assert(
+        splashMetrics.nonDarkRatio >= 0.08 && splashMetrics.distinctColorBuckets >= 6,
+        'First paint is visibly lit brand splash (zero dead black screen)',
+        `nonDark=${splashMetrics.nonDarkRatio}, buckets=${splashMetrics.distinctColorBuckets}`
+      );
+      await probePage.close();
+    }
+
     // Clear any leftover localStorage before Test 1
     await page.goto(BASE_URL, { waitUntil: 'networkidle' });
     await page.evaluate(() => localStorage.clear());
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), { timeout: 15000 });
     await page.waitForTimeout(900);
+
+    // Verify splash dismissed cleanly after Title UI & WebGL became ready
+    {
+      const splashRemaining = await page.locator('#boot-splash').count();
+      assert(
+        splashRemaining === 0,
+        'Boot splash dismisses and unmounts cleanly once Title screen is ready',
+        `remaining=${splashRemaining}`
+      );
+    }
 
     // ========================================================================
     // TEST 1: Title Screen & Live 3D Diorama (1440x900)
