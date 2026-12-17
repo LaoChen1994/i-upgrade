@@ -262,40 +262,42 @@ export function getWastelandPBR(): PBRTextureSet {
       const rippleStrength = Math.max(0, Math.min(1, (broad - 0.25) * 1.45));
       const sculptedRipple = (ripple * 0.65 + Math.pow(ripple, 3) * 0.35) * rippleStrength;
 
-      // Polygonal dried desert crust fissures (tileable Voronoi cell edges)
-      const warpU = (u + (med - 0.5) * 0.035 + 1) % 1;
-      const warpV = (v + (broad - 0.5) * 0.035 + 1) % 1;
-      const vor = tileableVoronoi2D(warpU, warpV, 7, 0.88, 641);
-      const crackMask = Math.max(0, Math.min(1, 1.0 - vor.edge / 0.068));
+      // Subtle organic dried desert crust fissures modulated by wind-drifted sand patches
+      // (prevents harsh repetitive cartoon cobblestone look while keeping natural arid texture)
+      const warpU = (u + (med - 0.5) * 0.048 + 1) % 1;
+      const warpV = (v + (broad - 0.5) * 0.048 + 1) % 1;
+      const vor = tileableVoronoi2D(warpU, warpV, 6, 0.92, 641);
+      const dryPatch = Math.max(0, Math.min(1, (broad - 0.28) * 1.85));
+      const crackMask = Math.max(0, Math.min(1, 1.0 - vor.edge / 0.046)) * (0.28 + 0.72 * dryPatch);
       const crackDepth = crackMask * crackMask;
-      // Slight sun-baked raised lip right next to the crack edge
+      // Subtle sun-baked raised lip right next to the crack edge
       const lipMask =
-        Math.max(0, 1.0 - Math.abs(vor.edge - 0.085) / 0.055) * (0.45 + 0.55 * med);
+        Math.max(0, 1.0 - Math.abs(vor.edge - 0.064) / 0.042) * (0.35 + 0.65 * med) * dryPatch;
 
-      // Base warm terracotta-ochre sandstone luminance (kept high so biome vertex colors stay vibrant)
-      let r = 212 + (broad - 0.5) * 34 + (med - 0.5) * 20 + (grit - 0.5) * 14;
-      let g = 192 + (broad - 0.5) * 30 + (med - 0.5) * 18 + (grit - 0.5) * 12;
-      let b = 171 + (broad - 0.5) * 24 + (med - 0.5) * 16 + (grit - 0.5) * 10;
+      // Base warm terracotta-ochre sandstone luminance (rich layered wind-carved sand + strata)
+      let r = 214 + (broad - 0.5) * 42 + (med - 0.5) * 24 + (grit - 0.5) * 16;
+      let g = 194 + (broad - 0.5) * 36 + (med - 0.5) * 20 + (grit - 0.5) * 14;
+      let b = 172 + (broad - 0.5) * 28 + (med - 0.5) * 18 + (grit - 0.5) * 12;
 
       // Subtle per-plate mineral tonal shift
-      const plateTint = (vor.cellId - 0.5) * 16;
+      const plateTint = (vor.cellId - 0.5) * 11 * dryPatch;
       r += plateTint;
       g += plateTint * 0.88;
       b += plateTint * 0.72;
 
-      // Wind ripple highlight on crests, subtle ochre shadow in troughs
-      const rippleDelta = (sculptedRipple - 0.45) * 24;
-      r += rippleDelta * 1.05;
+      // Stronger sculpted wind ripple highlights & ochre shadow troughs
+      const rippleDelta = (sculptedRipple - 0.45) * 32;
+      r += rippleDelta * 1.06;
       g += rippleDelta * 0.92;
-      b += rippleDelta * 0.76;
+      b += rippleDelta * 0.74;
 
       // Sun-bleached crust rim beside fissures
-      r += lipMask * 16;
-      g += lipMask * 14;
-      b += lipMask * 11;
+      r += lipMask * 12;
+      g += lipMask * 10;
+      b += lipMask * 8;
 
-      // Deep shadowed dried fissure interior
-      const crackDarken = 1.0 - crackDepth * 0.58;
+      // Natural soft shadowed fissure interior (no harsh cartoon black grid)
+      const crackDarken = 1.0 - crackDepth * 0.28;
       r *= crackDarken;
       g *= crackDarken * (1.0 - crackDepth * 0.04);
       b *= crackDarken * (1.0 - crackDepth * 0.06);
@@ -308,12 +310,12 @@ export function getWastelandPBR(): PBRTextureSet {
       // Height / Bump map
       let h =
         134 +
-        (broad - 0.5) * 28 +
-        (med - 0.5) * 26 +
-        (sculptedRipple - 0.5) * 42 +
-        (grit - 0.5) * 24 +
-        lipMask * 24 -
-        crackDepth * 128;
+        (broad - 0.5) * 34 +
+        (med - 0.5) * 28 +
+        (sculptedRipple - 0.5) * 56 +
+        (grit - 0.5) * 26 +
+        lipMask * 18 -
+        crackDepth * 78;
       const hb = clampByte(h);
       bumpData[idx] = hb;
       bumpData[idx + 1] = hb;
@@ -1633,6 +1635,82 @@ export function getRingDecalTexture(): THREE.CanvasTexture {
   }
 
   const tex = configureTexture(canvas, { repeat: false, srgb: true, anisotropy: 8 });
+  textureCache.set(key, tex);
+  return tex;
+}
+
+// ============================================================================
+// 11. Realistic Scorched Blast Crater & Radial Ejecta Ground Decal (256x256)
+// ============================================================================
+
+export function getCraterDecalTexture(): THREE.CanvasTexture {
+  const key = 'crater_decal_v1';
+  const cached = textureCache.get(key);
+  if (cached) return cached;
+
+  const size = 256;
+  const [canvas, ctx] = createCanvas(size, size);
+  const img = ctx.createImageData(size, size);
+  const half = (size - 1) * 0.5;
+
+  for (let y = 0; y < size; y++) {
+    const dy = (y - half) / half;
+    for (let x = 0; x < size; x++) {
+      const dx = (x - half) / half;
+      const idx = (y * size + x) * 4;
+      const r = Math.hypot(dx, dy);
+      if (r >= 0.98) {
+        img.data[idx + 3] = 0;
+        continue;
+      }
+
+      const ang = Math.atan2(dy, dx);
+      // Organic radial ejecta streaks + fractured rim modulation
+      const rayA = Math.sin(ang * 7.0 + 0.8) * 0.5 + 0.5;
+      const rayB = Math.sin(ang * 13.0 - 1.9 + r * 3.0) * 0.5 + 0.5;
+      const grit = hash2D(x >> 1, y >> 1, 7717);
+      const distort = (rayA * 0.12 + rayB * 0.08 - 0.1);
+      const nr = r + distort;
+
+      // Deep dark carbonized blast bowl (nr < 0.42), bright dusty displaced earthen rim (0.42..0.58),
+      // tapering soot ejecta rays (0.58..0.95)
+      const bowl = Math.max(0, 1.0 - nr / 0.46);
+      const rim = Math.exp(-Math.pow((nr - 0.52) / 0.11, 2.0));
+      const ejecta = Math.max(0, 1.0 - nr / 0.94) * (0.35 + 0.65 * (rayA * 0.6 + rayB * 0.4));
+      const edgeFade = Math.pow(Math.max(0, 1.0 - r / 0.96), 1.6);
+
+      // Color: deep charcoal center, warm scorched umber rim, dusty soot halo
+      const shade = 24 + rim * 54 + grit * 16 - bowl * 14;
+      img.data[idx] = clampByte(shade * 1.12);
+      img.data[idx + 1] = clampByte(shade * 0.94);
+      img.data[idx + 2] = clampByte(shade * 0.82);
+
+      const alpha = Math.max(0, Math.min(1, (bowl * 0.78 + rim * 0.46 + ejecta * 0.44) * edgeFade));
+      img.data[idx + 3] = clampByte(alpha * 255);
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+
+  // Subtle radial blast fractures emanating from the crater bowl
+  const rng = createSeededRng(90421);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 12; i++) {
+    let a = (i / 12) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+    let rad = 18 + rng() * 14;
+    ctx.strokeStyle = 'rgba(12, 9, 8, 0.55)';
+    ctx.lineWidth = 1.2 + rng() * 1.3;
+    ctx.beginPath();
+    ctx.moveTo(half + Math.cos(a) * rad, half + Math.sin(a) * rad);
+    for (let s = 0; s < 4; s++) {
+      rad += 14 + rng() * 14;
+      a += (rng() - 0.5) * 0.24;
+      ctx.lineTo(half + Math.cos(a) * rad, half + Math.sin(a) * rad);
+    }
+    ctx.stroke();
+  }
+
+  const tex = configureTexture(canvas, { repeat: false, srgb: true, anisotropy: 4 });
   textureCache.set(key, tex);
   return tex;
 }
