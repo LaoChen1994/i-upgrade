@@ -379,25 +379,29 @@ export function createTacticalGridMaterial(
         // Smooth radial outer falloff
         float radialFade = (1.0 - smoothstep(uRadius * 0.68, uRadius, dist)) * innerClear;
 
-        // Crisp glowing tactical perimeter boundary ring
-        float perimRing = 1.0 - smoothstep(0.0, 0.34, abs(dist - uRadius));
-        float perimInner = (1.0 - smoothstep(0.0, 0.14, abs(dist - (uRadius - 0.85)))) * 0.55;
+        // Crisp segmented glowing tactical perimeter boundary ring (sleek, balanced bloom)
+        float angle = atan(xz.y, xz.x);
+        float perimSeg = smoothstep(0.08, 0.24, abs(fract(angle / 0.26179938) - 0.5));
+        float perimCore = 1.0 - smoothstep(0.0, 0.16, abs(dist - uRadius));
+        float perimHalo = (1.0 - smoothstep(0.0, 0.48, abs(dist - uRadius))) * 0.28;
+        float perimRing = perimCore * (0.45 + 0.55 * perimSeg) + perimHalo;
+        float perimInner = (1.0 - smoothstep(0.0, 0.09, abs(dist - (uRadius - 0.75)))) * 0.42;
 
         // Outward-sweeping radar sonar pulse wave
         float pulseRadius = mod(uTime * 7.5, uRadius + 8.0);
-        float radarWave = exp(-pow((dist - pulseRadius) * 0.55, 2.0)) * 0.85 * radialFade;
+        float radarWave = exp(-pow((dist - pulseRadius) * 0.55, 2.0)) * 0.72 * radialFade;
 
         float intensity =
-          (minorGrid * 0.34 + majorGrid * 0.68 + nodeDot * 0.25) * radialFade +
-          radarWave * (0.28 + minorGrid * 0.72) +
-          (perimRing * 1.15 + perimInner);
+          (minorGrid * 0.30 + majorGrid * 0.62 + nodeDot * 0.22) * radialFade +
+          radarWave * (0.24 + minorGrid * 0.68) +
+          (perimRing * 0.86 + perimInner);
 
         float alpha = clamp(intensity * uOpacity, 0.0, 1.0);
         if (alpha < 0.004) discard;
 
-        // Boost perimeter & radar crest gently into bloom range
-        vec3 col = uColor * (1.05 + radarWave * 0.65 + perimRing * 0.65);
-        col = mix(col, vec3(1.65, 1.85, 2.0), clamp(perimRing * 0.45 + radarWave * 0.25, 0.0, 1.0));
+        // Keep perimeter sleek cyan-tinted rather than over-exposed white
+        vec3 col = uColor * (1.0 + radarWave * 0.48 + perimRing * 0.42);
+        col = mix(col, vec3(1.15, 1.48, 1.65), clamp(perimCore * 0.38 + radarWave * 0.22, 0.0, 1.0));
 
         gl_FragColor = vec4(col * alpha, alpha);
       }
@@ -473,6 +477,318 @@ export function createGroundFissureMaterial(colorHex: string): THREE.ShaderMater
         col = mix(col, vec3(2.1, 1.95, 1.55), clamp(vein * 0.82, 0.0, 1.0));
 
         gl_FragColor = vec4(col * uIntensity * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+// ============================================================================
+// 6. Hollow Fresnel Ascension Column Shader (Level-Up / Evolution Pillar)
+// ============================================================================
+
+/**
+ * Custom GLSL ShaderMaterial for AAA Level-Up & Ascension energy columns.
+ * Unlike solid additive cylinders that blow out into a white blob, this uses a hollow
+ * Fresnel energy sheath + upward-scrolling holographic light ribbons & twin helical
+ * streams so the hero mech inside remains crisp and brightly framed.
+ *
+ * Uniforms: `uTime`, `uColor`, `uAccentColor`, `uOpacity`
+ */
+export function createAscensionColumnMaterial(
+  primaryHex = '#facc15',
+  accentHex = '#38bdf8',
+  opacity = 0.78
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(primaryHex) },
+      uAccentColor: { value: new THREE.Color(accentHex) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccentColor;
+      uniform float uOpacity;
+
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      ${GLSL_NOISE_HELPERS}
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(vViewDir);
+        float ndotv = abs(dot(N, V));
+
+        // Hollow Fresnel cylinder sheath: translucent in center (reveals mech), crisp glow along silhouette rims
+        float rimSheath = pow(1.0 - ndotv, 1.65) * 0.88 + 0.08 * ndotv;
+        // Soft silhouette anti-alias edge fade at extreme grazing angle
+        float grazingFade = smoothstep(0.02, 0.22, ndotv);
+
+        // Smooth base launch flare & graceful upper sky dissipation
+        float bottomFade = smoothstep(0.0, 0.07, vUv.y);
+        float topFade = pow(1.0 - smoothstep(0.28, 1.0, vUv.y), 1.35);
+        float verticalMask = bottomFade * topFade;
+
+        // 8 crisp vertical rising holographic light ribbons
+        float angle = vUv.x * 6.2831853;
+        float ribbonA = pow(0.5 + 0.5 * sin(angle * 6.0 + vUv.y * 8.0 - uTime * 5.2), 6.0);
+        float ribbonB = pow(0.5 + 0.5 * sin(angle * 10.0 - vUv.y * 12.0 - uTime * 3.8), 8.0);
+
+        // Fine upward-streaming plasma wisps & energy data bars
+        float flow = fbm2(vec2(vUv.x * 8.0, vUv.y * 5.5 - uTime * 2.4));
+        float streak = smoothstep(0.45, 0.86, flow) * (0.45 + 0.55 * ribbonA);
+
+        // Ground ignition collar concentrated near y=0..0.18
+        float baseFlare = exp(-vUv.y * 9.0) * 0.85;
+
+        // Color blend: golden base/ribbons interwoven with cyan secondary helix
+        float accentMix = clamp(ribbonB * 0.85 + vUv.y * 0.45, 0.0, 1.0);
+        vec3 col = mix(uColor, uAccentColor, accentMix);
+        // Subtle warm-white edge highlight calibrated to stay rich golden-cyan under Bloom
+        col = mix(col * 1.15, vec3(1.42, 1.38, 1.25), clamp(ribbonA * 0.35 + baseFlare * 0.35, 0.0, 0.65));
+
+        float energy = (rimSheath * 0.68 + ribbonA * 0.58 + ribbonB * 0.44 + streak * 0.42 + baseFlare * 0.52);
+        float alpha = clamp(energy * grazingFade * verticalMask * uOpacity, 0.0, 0.92);
+        if (alpha < 0.005) discard;
+
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+// ============================================================================
+// 7. Infinite-Resolution Procedural GLSL Shockwave Ring Shader
+// ============================================================================
+
+/**
+ * Custom GLSL ShaderMaterial for expanding ground shockwaves (2m to 44m).
+ * Renders a razor-sharp incandescent leading plasma crest, animated sci-fi arc
+ * segments, chromatic inner echo ring, and turbulent plasma wake with zero texture blur.
+ *
+ * Uniforms: `uTime`, `uProgress`, `uColor`, `uAccentColor`, `uOpacity`
+ */
+export function createShockwaveRingMaterial(
+  primaryHex: string,
+  accentHex?: string
+): THREE.ShaderMaterial {
+  const primary = new THREE.Color(primaryHex);
+  const accent = accentHex
+    ? new THREE.Color(accentHex)
+    : primary.clone().lerp(new THREE.Color('#ffffff'), 0.45);
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uColor: { value: primary },
+      uAccentColor: { value: accent },
+      uOpacity: { value: 0.95 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uProgress;
+      uniform vec3 uColor;
+      uniform vec3 uAccentColor;
+      uniform float uOpacity;
+
+      varying vec2 vUv;
+
+      ${GLSL_NOISE_HELPERS}
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0 || r < 0.08) discard;
+
+        float angle = atan(p.y, p.x);
+
+        // Razor-sharp leading shockwave crest near outer perimeter (r=0.90)
+        float crestWidth = mix(0.042, 0.022, uProgress);
+        float leadingCrest = exp(-pow((r - 0.90) / crestWidth, 2.0));
+
+        // Delicate secondary harmonic echo ring trailing behind the crest
+        float echoRing = exp(-pow((r - 0.76) / 0.016, 2.0)) * 0.58;
+
+        // Animated precision sci-fi segmented arc accents along r=0.84
+        float segAngle = angle + uTime * 1.45;
+        float arcDash = smoothstep(0.14, 0.24, abs(fract(segAngle / 0.78539816) - 0.5));
+        float arcTrack = exp(-pow((r - 0.84) / 0.012, 2.0)) * arcDash * 0.72;
+
+        // 4 subtle cardinal energy flare nodes on the shockwave ring
+        float cardAngle = abs(fract((angle + uTime * 0.9) / 1.5707963 + 0.5) - 0.5);
+        float cardNode = (1.0 - smoothstep(0.0, 0.045, cardAngle)) * exp(-pow((r - 0.90) / 0.045, 2.0)) * 0.75;
+
+        // Turbulent plasma wake trailing inside the leading wave (0.48 -> 0.90)
+        float wakeMask = smoothstep(0.46, 0.88, r) * (1.0 - smoothstep(0.90, 0.99, r));
+        float turb = valueNoise(vec2(angle * 4.5 + uTime * 1.2, r * 12.0 - uTime * 3.5));
+        float wake = wakeMask * (0.14 + 0.26 * turb) * (1.0 - uProgress * 0.45);
+
+        // Clean outer silhouette fade
+        float outerEdge = 1.0 - smoothstep(0.94, 1.0, r);
+
+        float energy = (leadingCrest * 1.15 + echoRing + arcTrack + cardNode + wake) * outerEdge;
+        float alpha = clamp(energy * uOpacity, 0.0, 1.0);
+        if (alpha < 0.006) discard;
+
+        // Rich saturated body with crisp incandescent leading edge
+        vec3 col = mix(uColor * 1.08, uAccentColor * 1.32, clamp(leadingCrest * 0.65 + cardNode * 0.5, 0.0, 1.0));
+        col = mix(col, vec3(1.55, 1.58, 1.68), clamp(pow(leadingCrest, 2.2) * 0.48, 0.0, 0.55));
+
+        gl_FragColor = vec4(col * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+// ============================================================================
+// 8. Sleek Procedural GLSL Ground Tactical Aura Shader (Foot Reticle / Overclock / Matrix)
+// ============================================================================
+
+/**
+ * Custom GLSL ShaderMaterial for persistent ground-level sci-fi tactical halos.
+ * - `style = 0`: Whisper-clean Mech foot reticle (4 curved holographic arcs + crisp inner hairline + subtle ground glow)
+ * - `style = 1`: Radiant Harmonic Field (Apex Evolution / Tower Overclock / Solaris 14m Dyson Matrix)
+ *
+ * Uniforms: `uTime`, `uColor`, `uAccentColor`, `uOpacity`, `uStyle`
+ */
+export function createTacticalAuraMaterial(
+  primaryHex: string,
+  accentHex = '#e0f2fe',
+  opacity = 0.68,
+  style: 0 | 1 = 0
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(primaryHex) },
+      uAccentColor: { value: new THREE.Color(accentHex) },
+      uOpacity: { value: opacity },
+      uStyle: { value: style },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccentColor;
+      uniform float uOpacity;
+      uniform float uStyle;
+
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        float angle = atan(p.y, p.x);
+        float outerMask = 1.0 - smoothstep(0.95, 1.0, r);
+
+        if (uStyle < 0.5) {
+          // STYLE 0: Sleek Mech Foot Tactical Halo (ultra-clean, zero clutter)
+          float a1 = angle + uTime * 0.45;
+          float a2 = angle - uTime * 0.32;
+
+          // 4 clean sweeping outer quadrant arcs (r = 0.87)
+          float quadGap = smoothstep(0.06, 0.13, abs(fract(a1 / 1.5707963) - 0.5));
+          float outerArc = exp(-pow((r - 0.87) / 0.022, 2.0)) * quadGap;
+
+          // 4 subtle corner tick brackets framing the arc gaps (r = 0.92)
+          float cornerTick = (1.0 - smoothstep(0.02, 0.055, abs(fract(a1 / 1.5707963) - 0.5)))
+            * exp(-pow((r - 0.90) / 0.032, 2.0)) * 0.85;
+
+          // Delicate counter-rotating inner hairline ring (r = 0.72)
+          float innerDash = smoothstep(0.08, 0.18, abs(fract(a2 / 0.78539816) - 0.5));
+          float innerLine = exp(-pow((r - 0.72) / 0.011, 2.0)) * (0.35 + 0.65 * innerDash) * 0.52;
+
+          // Whisper-soft ambient ground shadow-lift glow under the chassis
+          float softPool = exp(-pow((r - 0.76) / 0.22, 2.0)) * 0.16;
+
+          float intensity = (outerArc * 0.92 + cornerTick + innerLine + softPool) * outerMask;
+          float alpha = clamp(intensity * uOpacity, 0.0, 0.92);
+          if (alpha < 0.006) discard;
+
+          vec3 col = mix(uColor, uAccentColor, clamp(outerArc * 0.42 + cornerTick * 0.55, 0.0, 0.75));
+          gl_FragColor = vec4(col * 1.18 * alpha, alpha);
+        } else {
+          // STYLE 1: Radiant Harmonic Field (Overclock / Apex Aura / Solaris Dyson Matrix)
+          float a1 = angle + uTime * 0.55;
+          float a2 = angle - uTime * 0.85;
+
+          // Crisp primary outer containment ring with 8 segmented harmonic gates (r = 0.91)
+          float gate = smoothstep(0.04, 0.11, abs(fract(a1 / 0.78539816) - 0.5));
+          float outerRing = exp(-pow((r - 0.91) / 0.018, 2.0)) * (0.42 + 0.58 * gate);
+
+          // 8 crisp diamond resonance pips around perimeter
+          float pipAng = abs(fract(a1 / 0.78539816) - 0.5);
+          float pip = (1.0 - smoothstep(0.0, 0.032, pipAng)) * exp(-pow((r - 0.91) / 0.038, 2.0)) * 1.05;
+
+          // Counter-rotating dual inner sacred-geometry arc rings (r = 0.78 & r = 0.58)
+          float innerSegA = smoothstep(0.12, 0.22, abs(fract(a2 / 1.0471975) - 0.5));
+          float innerRingA = exp(-pow((r - 0.79) / 0.013, 2.0)) * innerSegA * 0.68;
+
+          float innerSegB = smoothstep(0.18, 0.28, abs(fract(a1 / 1.5707963 + 0.25) - 0.5));
+          float innerRingB = exp(-pow((r - 0.56) / 0.011, 2.0)) * innerSegB * 0.36;
+
+          // Outward-pulsing harmonic energy ripple sweeping across the domain
+          float wavePos = fract(uTime * 0.55);
+          float sweep = exp(-pow((r - wavePos * 0.92) / 0.055, 2.0)) * (1.0 - wavePos) * 0.38;
+
+          // Soft interior domain sheen (stronger near rim, subtle in center)
+          float rimGlow = exp(-pow((r - 0.86) / 0.14, 2.0)) * 0.24;
+          float interiorWash = smoothstep(0.15, 0.88, r) * (1.0 - smoothstep(0.88, 0.98, r)) * 0.09;
+
+          float intensity = (outerRing * 1.05 + pip + innerRingA + innerRingB + sweep + rimGlow + interiorWash) * outerMask;
+          float alpha = clamp(intensity * uOpacity, 0.0, 0.95);
+          if (alpha < 0.005) discard;
+
+          vec3 col = mix(uColor, uAccentColor, clamp(innerRingA * 0.75 + sweep * 0.65, 0.0, 0.85));
+          col = mix(col * 1.15, vec3(1.48, 1.44, 1.32), clamp(pip * 0.45 + outerRing * 0.28, 0.0, 0.55));
+          gl_FragColor = vec4(col * alpha, alpha);
+        }
       }
     `,
     transparent: true,

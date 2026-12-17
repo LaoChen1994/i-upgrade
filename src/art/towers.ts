@@ -15,7 +15,7 @@ import {
   enableShadows,
   registerFlashable,
 } from './rigTypes';
-import { createEnergyCoreMaterial, createHoloShieldMaterial } from './shaders';
+import { createEnergyCoreMaterial, createHoloShieldMaterial, createTacticalAuraMaterial } from './shaders';
 import {
   getConcreteDeckPBR,
   getGlowSpriteTexture,
@@ -248,33 +248,26 @@ export function createTowerMesh(id: TowerId, level: 1 | 2 | 3): TowerVisualRig {
   overclockGroup.visible = false;
   group.add(overclockGroup);
 
-  const ocDecalMat = new THREE.MeshBasicMaterial({
-    map: getRingDecalTexture(),
-    color: '#fde047',
-    transparent: true,
-    opacity: 0.75,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const ocDecalMat = createTacticalAuraMaterial('#facc15', '#38bdf8', 0.82, 1);
   const ocDecalGeo = new THREE.PlaneGeometry(
-    cfg.footprintRadius * 2.85,
-    cfg.footprintRadius * 2.85
+    cfg.footprintRadius * 3.05,
+    cfg.footprintRadius * 3.05
   );
   ocDecalGeo.rotateX(-Math.PI / 2);
   const ocDecal = new THREE.Mesh(ocDecalGeo, ocDecalMat);
   ocDecal.position.y = 0.09;
+  ocDecal.renderOrder = 3;
   overclockGroup.add(ocDecal);
 
   const ocRimMat = new THREE.MeshBasicMaterial({
     color: '#38bdf8',
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.52,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const ocRim = new THREE.Mesh(
-    new THREE.TorusGeometry(cfg.footprintRadius * 1.18, 0.045, 8, 32),
+    new THREE.TorusGeometry(cfg.footprintRadius * 1.18, 0.032, 8, 32),
     ocRimMat
   );
   ocRim.rotation.x = Math.PI / 2;
@@ -2543,11 +2536,11 @@ export function createTowerMesh(id: TowerId, level: 1 | 2 | 3): TowerVisualRig {
 
     overclockGroup.visible = overclocked;
     if (overclocked) {
-      ocDecal.rotation.z = time * 1.15;
-      const pulse = 1 + Math.sin(time * 5.2) * 0.06;
-      ocDecal.scale.set(pulse, pulse, 1);
-      ocDecalMat.opacity = 0.62 + Math.sin(time * 6.0) * 0.18;
-      ocRimMat.opacity = 0.5 + Math.cos(time * 6.0) * 0.2;
+      ocDecalMat.uniforms.uTime.value = time * 1.5;
+      const pulse = 1 + Math.sin(time * 5.2) * 0.045;
+      ocDecal.scale.set(pulse, 1, pulse);
+      ocDecalMat.uniforms.uOpacity.value = 0.68 + Math.sin(time * 6.0) * 0.16;
+      ocRimMat.opacity = 0.42 + Math.cos(time * 6.0) * 0.18;
     }
   };
 

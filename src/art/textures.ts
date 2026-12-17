@@ -1541,93 +1541,70 @@ export function getGlowSpriteTexture(): THREE.CanvasTexture {
 // ============================================================================
 
 /**
- * Generates an ultra-crisp 512x512 sci-fi tactical range reticle with double hairline rings,
- * cardinal inward chevrons, and 72 radial degree tick marks.
+ * Generates an ultra-crisp 512x512 modern sci-fi precision tactical reticle with sleek
+ * thin outer hairline, 4 chamfered quadrant accent arcs, minimal precision ticks, and silky rim glow.
  */
 export function getRingDecalTexture(): THREE.CanvasTexture {
-  const key = 'ring_decal_tactical_v2';
+  const key = 'ring_decal_tactical_v3';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
   const size = 512;
   const [canvas, ctx] = createCanvas(size, size);
   const half = size * 0.5;
-  const outerR = half - 22;
-  const midR = outerR - 12;
-  const innerR = outerR - 26;
+  const outerR = half - 20;
+  const midR = outerR - 14;
+  const innerR = outerR - 30;
 
   ctx.clearRect(0, 0, size, size);
 
-  // Soft interior tactical rim aura
-  const rimGrad = ctx.createRadialGradient(half, half, innerR * 0.72, half, half, outerR + 12);
+  // Silky feathered interior rim aura
+  const rimGrad = ctx.createRadialGradient(half, half, innerR * 0.62, half, half, outerR + 10);
   rimGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
-  rimGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.05)');
-  rimGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.24)');
-  rimGrad.addColorStop(0.95, 'rgba(255, 255, 255, 0.36)');
+  rimGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.03)');
+  rimGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.16)');
+  rimGrad.addColorStop(0.95, 'rgba(255, 255, 255, 0.28)');
   rimGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
   ctx.fillStyle = rimGrad;
   ctx.beginPath();
-  ctx.arc(half, half, outerR + 12, 0, Math.PI * 2);
+  ctx.arc(half, half, outerR + 10, 0, Math.PI * 2);
   ctx.fill();
 
-  // Primary crisp outer hairline ring
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
-  ctx.lineWidth = 4.5;
+  // Sleek crisp primary outer hairline ring
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.arc(half, half, outerR, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Secondary delicate inner hairline ring
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 1.8;
+  // 4 bold sweeping quadrant accent arcs slightly inside outer rim
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'butt';
+  for (let q = 0; q < 4; q++) {
+    const startA = q * (Math.PI / 2) + 0.22;
+    const endA = (q + 1) * (Math.PI / 2) - 0.22;
+    ctx.beginPath();
+    ctx.arc(half, half, midR, startA, endA);
+    ctx.stroke();
+  }
+
+  // Delicate inner hairline orbit track
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.arc(half, half, innerR, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Segmented dashed tactical mid-track
-  ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.44)';
-  ctx.lineWidth = 2.0;
-  ctx.setLineDash([18, 14]);
-  ctx.beginPath();
-  ctx.arc(half, half, midR, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
+  // 4 sleek cardinal alignment pins + 8 subtle ordinal micro-ticks (zero cluttered compass ticks!)
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2;
+    const isCardinal = i % 3 === 0;
+    const tickIn = isCardinal ? innerR - 6 : midR - 5;
+    const tickOut = isCardinal ? outerR + 7 : outerR - 1;
 
-  // 72 precision radial degree tick marks (every 5 degrees)
-  for (let i = 0; i < 72; i++) {
-    const angle = (i / 72) * Math.PI * 2;
-    const isCardinal = i % 18 === 0;
-    const isMajor = i % 6 === 0;
-    const isMed = i % 2 === 0;
-
-    if (isCardinal) {
-      // Bold inward-pointing cardinal chevron bracket
-      ctx.save();
-      ctx.translate(half, half);
-      ctx.rotate(angle);
-      ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
-      ctx.beginPath();
-      ctx.moveTo(outerR + 10, 0);
-      ctx.lineTo(innerR - 14, -10);
-      ctx.lineTo(innerR - 5, 0);
-      ctx.lineTo(innerR - 14, 10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-      continue;
-    }
-
-    const tickIn = isMajor ? innerR - 8 : isMed ? innerR + 4 : midR;
-    const tickOut = isMajor ? outerR + 3 : outerR - 1;
-
-    ctx.strokeStyle = isMajor
-      ? 'rgba(255, 255, 255, 0.82)'
-      : isMed
-        ? 'rgba(255, 255, 255, 0.46)'
-        : 'rgba(255, 255, 255, 0.24)';
-    ctx.lineWidth = isMajor ? 2.8 : isMed ? 1.6 : 1.1;
-
+    ctx.strokeStyle = isCardinal ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.44)';
+    ctx.lineWidth = isCardinal ? 3.0 : 1.5;
     ctx.beginPath();
     ctx.moveTo(half + Math.cos(angle) * tickIn, half + Math.sin(angle) * tickIn);
     ctx.lineTo(half + Math.cos(angle) * tickOut, half + Math.sin(angle) * tickOut);

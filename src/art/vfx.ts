@@ -4,7 +4,13 @@
 // ============================================================================
 
 import * as THREE from 'three';
-import { createHoloShieldMaterial, createVolumetricBeamMaterial } from './shaders';
+import {
+  createAscensionColumnMaterial,
+  createHoloShieldMaterial,
+  createShockwaveRingMaterial,
+  createTacticalAuraMaterial,
+  createVolumetricBeamMaterial,
+} from './shaders';
 import {
   getGlowSpriteTexture,
   getRingDecalTexture,
@@ -210,6 +216,7 @@ export class VFXSystem {
   private readonly tracerStreakGeo: THREE.BufferGeometry;
   private readonly tracerCoreGeo: THREE.CylinderGeometry;
   private readonly beamCylinderGeo: THREE.CylinderGeometry;
+  private readonly ascensionRingGeo: THREE.TorusGeometry;
 
   // Shared sculpted exo-suit silhouette geometries for Phase Dash holographic ghost
   private readonly ghostTorsoGeo: THREE.CylinderGeometry;
@@ -261,6 +268,10 @@ export class VFXSystem {
 
     // High-segment open cylinder with clean radial UVs for volumetric GLSL beam shaders
     this.beamCylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
+
+    // Sculpted 3D rising energy halo ring shared across all Level-Up / Ascension pillars
+    this.ascensionRingGeo = new THREE.TorusGeometry(1.0, 0.032, 8, 48);
+    this.ascensionRingGeo.rotateX(Math.PI / 2);
 
     // Sculpted holographic dash silhouette parts
     this.ghostTorsoGeo = new THREE.CylinderGeometry(0.32, 0.23, 0.72, 8);
@@ -388,7 +399,7 @@ export class VFXSystem {
   }
 
   // --------------------------------------------------------------------------
-  // 2. Crisp Tactical Ground Shockwave (+ Cryo Frost Mist & Ice Shards)
+  // 2. Infinite-Resolution Procedural GLSL Shockwave (+ Cryo Frost Mist & Ice Shards)
   // --------------------------------------------------------------------------
   public spawnShockwave(
     pos: THREE.Vector3,
@@ -399,55 +410,30 @@ export class VFXSystem {
     const group = new THREE.Group();
     group.position.set(pos.x, Math.max(0.11, pos.y + 0.08), pos.z);
 
-    // Primary crisp rotating tactical reticle ring (HDR boosted)
-    const ringMat = new THREE.MeshBasicMaterial({
-      map: getRingDecalTexture(),
-      color: makeHdrColor(colorHex, 1.55),
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    // Infinite-resolution procedural GLSL shockwave ring (razor-sharp at 2m..44m, animated plasma wake)
+    const ringMat = createShockwaveRingMaterial(colorHex);
     const ring = new THREE.Mesh(this.planeRingGeo, ringMat);
     ring.scale.set(0.2, 1, 0.2);
     ring.renderOrder = 5;
     group.add(ring);
 
-    // Secondary soft luminous energy wash hugging the expanding shockwave
-    const glowMat = new THREE.MeshBasicMaterial({
-      map: getGlowSpriteTexture(),
-      color: makeHdrColor(colorHex, 1.25),
-      transparent: true,
-      opacity: 0.52,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const glowDisc = new THREE.Mesh(this.planeRingGeo, glowMat);
-    glowDisc.position.y = -0.02;
-    glowDisc.scale.set(0.2, 1, 0.2);
-    glowDisc.renderOrder = 4;
-    group.add(glowDisc);
-
     this.root.add(group);
+    let elapsed = 0;
 
     this.effects.push({
       object: group,
       age: 0,
       duration,
       ownGeometries: [],
-      ownMaterials: [ringMat, glowMat],
-      update: (t) => {
+      ownMaterials: [ringMat],
+      update: (t, dt) => {
+        elapsed += dt;
         const ease = 1 - Math.pow(1 - t, 3);
-        const r = Math.max(0.18, maxRadius * ease);
+        const r = Math.max(0.22, maxRadius * ease);
         ring.scale.set(r, 1, r);
-        ring.rotation.y = t * 0.85;
-        ringMat.opacity = Math.pow(1 - t, 1.35) * 0.95;
-
-        const rGlow = Math.max(0.2, maxRadius * (0.25 + ease * 0.82));
-        glowDisc.scale.set(rGlow, 1, rGlow);
-        glowMat.opacity = Math.pow(1 - t, 1.8) * 0.46;
+        ringMat.uniforms.uTime.value = elapsed * 2.2;
+        ringMat.uniforms.uProgress.value = t;
+        ringMat.uniforms.uOpacity.value = Math.pow(1 - t, 1.25) * 0.96;
       },
     });
 
@@ -1417,41 +1403,70 @@ export class VFXSystem {
   }
 
   // --------------------------------------------------------------------------
-  // 8. Graceful Hero Level-Up Volumetric Column + Spiraling Ascending Motes
+  // --------------------------------------------------------------------------
+  // 8. AAA Hollow Fresnel Ascension Pillar + 3D Rising Halo Rings + Harmonic Base
   // --------------------------------------------------------------------------
   public spawnLevelUpPillar(pos: THREE.Vector3): void {
     const group = new THREE.Group();
     group.position.set(pos.x, 0.06, pos.z);
 
-    // Outer golden volumetric shader energy column
-    const goldMat = createVolumetricBeamMaterial('#fde047', 0.78);
-    const goldPillar = new THREE.Mesh(this.beamCylinderGeo, goldMat);
-    goldPillar.position.y = 9.5;
-    goldPillar.scale.set(1.5, 19, 1.5);
-    group.add(goldPillar);
+    // Hollow Fresnel golden-cyan ascension sheath (reveals hero mech cleanly inside!)
+    const sheathMat = createAscensionColumnMaterial('#facc15', '#38bdf8', 0.78);
+    const sheathPillar = new THREE.Mesh(this.beamCylinderGeo, sheathMat);
+    sheathPillar.position.y = 7.25;
+    sheathPillar.scale.set(1.55, 14.5, 1.55);
+    sheathPillar.renderOrder = 5;
+    group.add(sheathPillar);
 
-    // Inner cyan Ark resonance column
-    const cyanMat = createVolumetricBeamMaterial('#38bdf8', 0.68);
-    const cyanPillar = new THREE.Mesh(this.beamCylinderGeo, cyanMat);
-    cyanPillar.position.y = 8.5;
-    cyanPillar.scale.set(0.75, 17, 0.75);
-    group.add(cyanPillar);
+    // Ground harmonic ascension sigil pulsing cleanly around mech's feet
+    const baseAuraMat = createTacticalAuraMaterial('#facc15', '#38bdf8', 0.88, 1);
+    const baseAura = new THREE.Mesh(this.planeRingGeo, baseAuraMat);
+    baseAura.position.y = 0.05;
+    baseAura.scale.set(2.85, 1, 2.85);
+    baseAura.renderOrder = 4;
+    group.add(baseAura);
 
-    // 14 spiraling upward light motes orbiting helically around the pillar
-    const moteCount = 14;
+    // 3 Sculpted 3D rising energy halo rings surging upward in staggered waves
+    const ringColors = ['#fde047', '#38bdf8', '#fef08a'];
+    const haloRingMats: THREE.MeshBasicMaterial[] = [];
+    const haloRings: Array<{ mesh: THREE.Mesh; delay: number; tiltX: number; tiltZ: number; baseR: number }> = [];
+    for (let i = 0; i < 3; i++) {
+      const rMat = new THREE.MeshBasicMaterial({
+        color: makeHdrColor(ringColors[i], 1.32),
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const rMesh = new THREE.Mesh(this.ascensionRingGeo, rMat);
+      rMesh.position.y = 0.15;
+      rMesh.renderOrder = 6;
+      group.add(rMesh);
+      haloRingMats.push(rMat);
+      haloRings.push({
+        mesh: rMesh,
+        delay: i * 0.14,
+        tiltX: (i === 1 ? -1 : 1) * (0.08 + i * 0.04),
+        tiltZ: (i === 2 ? -1 : 1) * 0.07,
+        baseR: 1.28 + i * 0.24,
+      });
+    }
+
+    // 12 crisp refined ascending golden & cyan star motes (small jewel-like sparks, zero blob haze)
+    const moteCount = 12;
     const moteMatGold = new THREE.SpriteMaterial({
       map: getGlowSpriteTexture(),
-      color: makeHdrColor('#fde047', 2.0),
+      color: makeHdrColor('#fde047', 1.45),
       transparent: true,
-      opacity: 1.0,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const moteMatCyan = new THREE.SpriteMaterial({
       map: getGlowSpriteTexture(),
-      color: makeHdrColor('#38bdf8', 2.0),
+      color: makeHdrColor('#38bdf8', 1.45),
       transparent: true,
-      opacity: 1.0,
+      opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -1468,15 +1483,16 @@ export class VFXSystem {
     const motes: SpiralMote[] = [];
     for (let i = 0; i < moteCount; i++) {
       const sprite = new THREE.Sprite(i % 2 === 0 ? moteMatGold : moteMatCyan);
-      sprite.scale.setScalar(0.55 + Math.random() * 0.35);
+      sprite.scale.setScalar(0.24 + (i % 3) * 0.07);
+      sprite.renderOrder = 6;
       group.add(sprite);
       motes.push({
         sprite,
         baseAngle: (i / moteCount) * Math.PI * 2,
-        radius: 0.9 + (i % 3) * 0.45,
-        speed: 4.5 + (i % 4) * 0.8,
-        heightGain: 7.5 + (i % 5) * 1.4,
-        phase: (i / moteCount) * 0.35,
+        radius: 1.25 + (i % 3) * 0.36,
+        speed: 4.8 + (i % 4) * 0.75,
+        heightGain: 7.2 + (i % 4) * 1.45,
+        phase: (i / moteCount) * 0.25,
       });
     }
 
@@ -1486,43 +1502,57 @@ export class VFXSystem {
     this.effects.push({
       object: group,
       age: 0,
-      duration: 1.15,
+      duration: 1.25,
       ownGeometries: [],
-      ownMaterials: [goldMat, cyanMat, moteMatGold, moteMatCyan],
+      ownMaterials: [sheathMat, baseAuraMat, moteMatGold, moteMatCyan, ...haloRingMats],
       update: (t, dt) => {
         elapsed += dt;
-        goldMat.uniforms.uTime.value = elapsed * 2.0;
-        cyanMat.uniforms.uTime.value = elapsed * 2.8;
+        sheathMat.uniforms.uTime.value = elapsed * 1.9;
+        baseAuraMat.uniforms.uTime.value = elapsed * 2.4;
 
-        const env = t < 0.16 ? t / 0.16 : Math.pow(1 - (t - 0.16) / 0.84, 1.35);
-        const sGold = 1.35 * (1 + t * 0.72);
-        goldPillar.scale.set(sGold, 19, sGold);
-        goldMat.uniforms.uOpacity.value = env * 0.78;
+        const env = t < 0.14 ? t / 0.14 : Math.pow(1 - (t - 0.14) / 0.86, 1.35);
+        const sSheath = 1.48 * (1 + t * 0.38);
+        sheathPillar.scale.set(sSheath, 14.5, sSheath);
+        sheathMat.uniforms.uOpacity.value = env * 0.78;
 
-        const sCyan = 0.72 * (1 + t * 0.5);
-        cyanPillar.scale.set(sCyan, 17, sCyan);
-        cyanMat.uniforms.uOpacity.value = env * 0.68;
+        const sAura = 2.65 + Math.sin(t * Math.PI) * 0.65;
+        baseAura.scale.set(sAura, 1, sAura);
+        baseAuraMat.uniforms.uOpacity.value = env * 0.88;
 
-        moteMatGold.opacity = env;
-        moteMatCyan.opacity = env;
+        // Animate 3D sculpted ascending halo rings
+        for (let i = 0; i < haloRings.length; i++) {
+          const hr = haloRings[i];
+          const rt = Math.max(0, Math.min(1, (t - hr.delay) / Math.max(0.2, 1 - hr.delay)));
+          const rEase = 1 - Math.pow(1 - rt, 2.2);
+          hr.mesh.visible = t >= hr.delay;
+          hr.mesh.position.y = 0.2 + rEase * (7.2 - i * 0.7);
+          const rad = hr.baseR * (0.92 + rEase * 0.55);
+          hr.mesh.scale.set(rad, 1, rad);
+          hr.mesh.rotation.set(hr.tiltX * Math.cos(elapsed * 2.5 + i), elapsed * (1.8 + i * 0.5), hr.tiltZ * Math.sin(elapsed * 2.5 + i));
+          const rFade = rt < 0.15 ? rt / 0.15 : Math.pow(1 - (rt - 0.15) / 0.85, 1.4);
+          haloRingMats[i].opacity = rFade * 0.88;
+        }
+
+        moteMatGold.opacity = env * 0.92;
+        moteMatCyan.opacity = env * 0.92;
 
         for (const m of motes) {
-          const mt = Math.min(1, t + m.phase * 0.4);
+          const mt = Math.min(1, t + m.phase * 0.35);
           const ang = m.baseAngle + mt * m.speed;
-          const r = m.radius * (1.0 + t * 0.35);
+          const r = m.radius * (1.0 + t * 0.28);
           m.sprite.position.set(
             Math.cos(ang) * r,
-            0.3 + Math.pow(t, 0.85) * m.heightGain,
+            0.35 + Math.pow(t, 0.85) * m.heightGain,
             Math.sin(ang) * r
           );
         }
       },
     });
 
-    // Double tactical ground rings (gold outer + cyan inner)
-    this.spawnShockwave(pos, 5.8, '#fde047', 0.72);
-    this.spawnShockwave(pos, 3.8, '#38bdf8', 0.52);
-    this.spawnBurst(new THREE.Vector3(pos.x, 1.1, pos.z), '#fde047', 16, 8.5, 0.22);
+    // Double infinite-resolution procedural GLSL ground shockwaves (gold outer + cyan inner)
+    this.spawnShockwave(pos, 6.2, '#facc15', 0.75);
+    this.spawnShockwave(pos, 3.8, '#38bdf8', 0.54);
+    this.spawnBurst(new THREE.Vector3(pos.x, 1.15, pos.z), '#fde047', 12, 7.5, 0.18);
   }
 
   // --------------------------------------------------------------------------
@@ -1821,6 +1851,7 @@ export class VFXSystem {
     this.tracerStreakGeo.dispose();
     this.tracerCoreGeo.dispose();
     this.beamCylinderGeo.dispose();
+    this.ascensionRingGeo.dispose();
     this.ghostTorsoGeo.dispose();
     this.ghostHeadGeo.dispose();
     this.ghostShoulderGeo.dispose();
