@@ -13,6 +13,7 @@ import {
 } from './shaders';
 import {
   getConcreteDeckPBR,
+  getCraterDecalTexture,
   getGlowSpriteTexture,
   getSciFiArmorPBR,
   getSoftSmokeTexture,
@@ -198,6 +199,157 @@ function createCrystalSpireGeometry(baseRadius: number, bodyHeight: number, tipH
   return geo;
 }
 
+/**
+ * Builds a natural multi-tiered beveled sedimentary rock outcrop (replacing flat 7-sided cylinders).
+ * Crisp faceted strata ridges catch directional sunlight & shadows realistically.
+ */
+function createSculptedRockOutcropGeometry(): THREE.BufferGeometry {
+  const radialSegs = 11;
+  const rng = createSeededRng(51923);
+  const radii: number[] = [];
+  const heights: number[] = [];
+  for (let i = 0; i < radialSegs; i++) {
+    const a = (i / radialSegs) * Math.PI * 2;
+    const lobe = 0.82 + Math.sin(a * 2.0 + 0.5) * 0.16 + Math.cos(a * 3.0 - 0.9) * 0.12;
+    radii.push(lobe * (0.9 + rng() * 0.22));
+    heights.push(0.18 + Math.sin(a * 2.0 - 0.4) * 0.06 + rng() * 0.11);
+  }
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const pushTri = (
+    ax: number, ay: number, az: number, au: number, av: number,
+    bx: number, by: number, bz: number, bu: number, bv: number,
+    cx: number, cy: number, cz: number, cu: number, cv: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    uvs.push(au, av, bu, bv, cu, cv);
+  };
+
+  // Top slightly off-center angular crest
+  const peakX = 0.08;
+  const peakY = 0.34;
+  const peakZ = -0.05;
+
+  for (let i = 0; i < radialSegs; i++) {
+    const next = (i + 1) % radialSegs;
+    const a0 = (i / radialSegs) * Math.PI * 2;
+    const a1 = (next / radialSegs) * Math.PI * 2;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
+
+    const r0 = radii[i];
+    const r1 = radii[next];
+    const h0 = heights[i];
+    const h1 = heights[next];
+
+    // Skirt foot (sunk slightly below y=0 so zero floating gap)
+    const fx0 = c0 * r0 * 1.18;
+    const fz0 = s0 * r0 * 1.18;
+    const fx1 = c1 * r1 * 1.18;
+    const fz1 = s1 * r1 * 1.18;
+
+    // Stepped mid-strata ledge
+    const mx0 = c0 * r0 * 0.86;
+    const mz0 = s0 * r0 * 0.86;
+    const mx1 = c1 * r1 * 0.86;
+    const mz1 = s1 * r1 * 0.86;
+    const my0 = h0 * 0.72;
+    const my1 = h1 * 0.72;
+
+    // Inner beveled ridge shoulder
+    const tx0 = c0 * r0 * 0.56;
+    const tz0 = s0 * r0 * 0.56;
+    const tx1 = c1 * r1 * 0.56;
+    const tz1 = s1 * r1 * 0.56;
+
+    // Lower cliff skirt
+    pushTri(fx0, -0.05, fz0, fx0 * 0.5, fz0 * 0.5, mx0, my0, mz0, mx0 * 0.5, mz0 * 0.5, fx1, -0.05, fz1, fx1 * 0.5, fz1 * 0.5);
+    pushTri(fx1, -0.05, fz1, fx1 * 0.5, fz1 * 0.5, mx0, my0, mz0, mx0 * 0.5, mz0 * 0.5, mx1, my1, mz1, mx1 * 0.5, mz1 * 0.5);
+
+    // Upper beveled strata step
+    pushTri(mx0, my0, mz0, mx0 * 0.5, mz0 * 0.5, tx0, h0, tz0, tx0 * 0.5, tz0 * 0.5, mx1, my1, mz1, mx1 * 0.5, mz1 * 0.5);
+    pushTri(mx1, my1, mz1, mx1 * 0.5, mz1 * 0.5, tx0, h0, tz0, tx0 * 0.5, tz0 * 0.5, tx1, h1, tz1, tx1 * 0.5, tz1 * 0.5);
+
+    // Angled cap crest
+    pushTri(tx0, h0, tz0, tx0 * 0.5, tz0 * 0.5, peakX, peakY, peakZ, 0.5, 0.5, tx1, h1, tz1, tx1 * 0.5, tz1 * 0.5);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds an irregular, fractured earthen blast crater rim (replaces low-poly Torus donut rings).
+ * Features jagged broken-earth crest heights, sloped inner blast pit wall, and tapered outer scree skirt.
+ */
+function createJaggedCraterRimGeometry(): THREE.BufferGeometry {
+  const segs = 18;
+  const rng = createSeededRng(314159);
+  const innerR: number[] = [];
+  const crestR: number[] = [];
+  const outerR: number[] = [];
+  const crestH: number[] = [];
+
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    // Organic broken-ring asymmetry (some sections lower/breached like real blast craters)
+    const breach = 0.55 + 0.45 * Math.sin(a * 2.0 + 0.7) * Math.cos(a * 3.0 - 0.5);
+    const jitter = 0.86 + rng() * 0.28;
+    innerR.push(0.42 * jitter);
+    crestR.push(0.56 * jitter);
+    outerR.push(0.84 * (0.9 + rng() * 0.24));
+    crestH.push(Math.max(0.03, (0.09 + rng() * 0.1) * breach));
+  }
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const pushTri = (
+    ax: number, ay: number, az: number, au: number, av: number,
+    bx: number, by: number, bz: number, bu: number, bv: number,
+    cx: number, cy: number, cz: number, cu: number, cv: number
+  ) => {
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    uvs.push(au, av, bu, bv, cu, cv);
+  };
+
+  for (let i = 0; i < segs; i++) {
+    const next = (i + 1) % segs;
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = (next / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
+
+    const ix0 = c0 * innerR[i], iz0 = s0 * innerR[i];
+    const ix1 = c1 * innerR[next], iz1 = s1 * innerR[next];
+    const cx0 = c0 * crestR[i], cz0 = s0 * crestR[i], cy0 = crestH[i];
+    const cx1 = c1 * crestR[next], cz1 = s1 * crestR[next], cy1 = crestH[next];
+    const ox0 = c0 * outerR[i], oz0 = s0 * outerR[i];
+    const ox1 = c1 * outerR[next], oz1 = s1 * outerR[next];
+
+    // Inner steep blast pit slope (sinking flush into ground)
+    pushTri(ix0, -0.02, iz0, ix0, iz0, ix1, -0.02, iz1, ix1, iz1, cx0, cy0, cz0, cx0, cz0);
+    pushTri(ix1, -0.02, iz1, ix1, iz1, cx1, cy1, cz1, cx1, cz1, cx0, cy0, cz0, cx0, cz0);
+
+    // Outer tapered rubble scree apron
+    pushTri(cx0, cy0, cz0, cx0, cz0, cx1, cy1, cz1, cx1, cz1, ox0, -0.02, oz0, ox0, oz0);
+    pushTri(cx1, cy1, cz1, cx1, cz1, ox1, -0.02, oz1, ox1, oz1, ox0, -0.02, oz0, ox0, oz0);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /** Register all 3 textures of a PBRTextureSet into the preserved cache set */
 function trackPBR(set: PBRTextureSet, cacheSet: Set<THREE.Texture>): PBRTextureSet {
   cacheSet.add(set.map);
@@ -234,8 +386,10 @@ export function createWastelandEnvironment(): WastelandEnvironment {
 
   const glowTex = getGlowSpriteTexture();
   const smokeTex = getSoftSmokeTexture();
+  const craterTex = getCraterDecalTexture();
   cachedTextures.add(glowTex);
   cachedTextures.add(smokeTex);
+  cachedTextures.add(craterTex);
 
   const halfArena = GAME_CONSTANTS.arenaHalfSize; // 90
   const plateauRadius = GAME_CONSTANTS.beaconPlateauRadius; // 22
@@ -374,11 +528,84 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     vertexColors: true,
     map: wastelandPBR.map,
     bumpMap: wastelandPBR.bumpMap,
-    bumpScale: 0.46,
+    bumpScale: 0.42,
     roughnessMap: wastelandPBR.roughnessMap,
     roughness: 1.0,
     metalness: 0.05,
   });
+
+  // World-space multi-scale anti-tiling & biome storytelling terrain detail injection
+  terrainMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTerrainWorldPos;`
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vTerrainWorldPos;
+        float terrHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float terrNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(terrHash(i), terrHash(i + vec2(1.0, 0.0)), u.x),
+            mix(terrHash(i + vec2(0.0, 1.0)), terrHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec2 wPos = vTerrainWorldPos.xz;
+          float nMacro = terrNoise(wPos * 0.045 + vec2(3.1, -5.7));
+          float nMid = terrNoise(wPos * 0.16 - vec2(7.4, 2.3));
+          float nFine = terrNoise(wPos * 0.58 + vec2(1.7, 9.2));
+
+          // Wind-swept desert sand ripples & macro dune tonal modulation (breaks texture tiling)
+          float dune = sin(wPos.x * 0.22 + wPos.y * 0.14 + nMacro * 4.5) * 0.5 + 0.5;
+          float detailMod = 0.88 + nMacro * 0.18 + (nMid - 0.5) * 0.12 + (nFine - 0.5) * 0.08 + (dune - 0.5) * 0.07;
+          diffuseColor.rgb *= detailMod;
+
+          // Subtle worn convoy wheel tracks along the 4 cardinal wasteland approach trails
+          float rCenter = length(wPos);
+          if (rCenter > 30.0 && rCenter < 88.0) {
+            float absX = abs(wPos.x);
+            float absZ = abs(wPos.y);
+            float laneCoord = min(absX, absZ);
+            float trackA = exp(-pow((laneCoord - 1.45) / 0.42, 2.0));
+            float trackB = exp(-pow((laneCoord - 2.55) / 0.36, 2.0));
+            float fadeEnds = smoothstep(30.0, 36.0, rCenter) * (1.0 - smoothstep(78.0, 88.0, rCenter));
+            float wear = (trackA + trackB * 0.65) * fadeEnds * (0.65 + 0.35 * nMid);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.72, 0.68), wear * 0.48);
+          }
+
+          // Biome-specific fine mineral accents
+          float neMask = smoothstep(8.0, 28.0, wPos.x) * smoothstep(8.0, 28.0, -wPos.y);
+          float frostVein = smoothstep(0.64, 0.86, nMid * 0.65 + nFine * 0.35) * neMask;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb + vec3(0.08, 0.17, 0.22), frostVein * 0.42);
+
+          float seMask = smoothstep(8.0, 28.0, wPos.x) * smoothstep(8.0, 28.0, wPos.y);
+          float basaltGloss = smoothstep(0.58, 0.84, nMacro * 0.5 + nFine * 0.5) * seMask;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.64, 0.78), basaltGloss * 0.35);
+        }`
+      );
+  };
+  terrainMat.customProgramCacheKey = () => 'wasteland_terrain_v88';
 
   const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
@@ -394,34 +621,47 @@ export function createWastelandEnvironment(): WastelandEnvironment {
 
   const rngGround = createSeededRng(73109);
 
-  // Weathered blast craters & soot scorch marks (non-blocking flush decals)
+  // Weathered blast craters & realistic scorched ejecta decals (replaces low-poly donut rings)
   const scorchDecalMat = new THREE.MeshBasicMaterial({
     map: smokeTex,
     color: '#1b1412',
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.46,
     depthWrite: false,
   });
-  const rustScorchMat = new THREE.MeshBasicMaterial({
-    map: smokeTex,
-    color: '#3a2216',
+  const craterDecalMat = new THREE.MeshBasicMaterial({
+    map: craterTex,
+    color: '#ffffff',
     transparent: true,
-    opacity: 0.38,
+    opacity: 0.78,
     depthWrite: false,
   });
-  const craterRimMat = new THREE.MeshStandardMaterial({
-    color: '#4e423b',
-    map: wastelandPBR.map,
-    bumpMap: wastelandPBR.bumpMap,
-    bumpScale: 0.35,
-    roughness: 0.94,
-    metalness: 0.06,
-  });
+  const makeCraterRimMat = (colorHex: string) =>
+    new THREE.MeshStandardMaterial({
+      color: colorHex,
+      map: wastelandPBR.map,
+      bumpMap: wastelandPBR.bumpMap,
+      bumpScale: 0.42,
+      roughnessMap: wastelandPBR.roughnessMap,
+      roughness: 0.96,
+      metalness: 0.05,
+      flatShading: true,
+    });
+  const craterRimAshenMat = makeCraterRimMat('#8c5f47');
+  const craterRimCrystalMat = makeCraterRimMat('#4c6b7a');
+  const craterRimRelayMat = makeCraterRimMat('#786a58');
+  const craterRimObsidianMat = makeCraterRimMat('#3e2d44');
+  const pickBiomeCraterRimMat = (x: number, z: number) => {
+    if (x < 0 && z < 0) return craterRimAshenMat;
+    if (x >= 0 && z < 0) return craterRimCrystalMat;
+    if (x < 0 && z >= 0) return craterRimRelayMat;
+    return craterRimObsidianMat;
+  };
 
   const blastDecalGeo = new THREE.PlaneGeometry(1, 1);
   blastDecalGeo.rotateX(-Math.PI / 2);
-  const blastRimGeo = new THREE.TorusGeometry(0.5, 0.08, 6, 14);
-  blastRimGeo.rotateX(Math.PI / 2);
+  const blastRimGeo = createJaggedCraterRimGeometry();
+  const ejectaRockGeo = new THREE.DodecahedronGeometry(0.24, 0);
 
   for (let i = 0; i < 24; i++) {
     const angle = rngGround() * Math.PI * 2;
@@ -430,35 +670,48 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     const bz = Math.sin(angle) * dist;
     if (Math.abs(bx) > halfArena - 7 || Math.abs(bz) > halfArena - 7) continue;
 
-    const craterRadius = 2.4 + rngGround() * 3.8;
-    const decal = new THREE.Mesh(blastDecalGeo, i % 3 === 0 ? rustScorchMat : scorchDecalMat);
-    decal.position.set(bx, 0.014, bz);
-    decal.scale.set(craterRadius * 2.2, 1, craterRadius * 2.1);
+    const craterRadius = 2.2 + rngGround() * 3.4;
+    const decal = new THREE.Mesh(blastDecalGeo, craterDecalMat);
+    decal.position.set(bx, 0.015, bz);
+    decal.scale.set(craterRadius * 2.35, 1, craterRadius * 2.25);
     decal.rotation.y = rngGround() * Math.PI * 2;
     groundDetailsGroup.add(decal);
 
-    // Subtle raised weathered earthen blast lip on half of the craters
+    // Sculpted jagged fractured-earth rim + scattered ejecta stones (biome-matched!)
     if (i % 2 === 0 && Math.abs(bx) > 6.5 && Math.abs(bz) > 6.5) {
-      const lip = new THREE.Mesh(blastRimGeo, craterRimMat);
-      lip.position.set(bx, 0.02, bz);
-      lip.scale.set(craterRadius * 1.15, 0.45, craterRadius * 1.05);
+      const biomeRimMat = pickBiomeCraterRimMat(bx, bz);
+      const lip = new THREE.Mesh(blastRimGeo, biomeRimMat);
+      lip.position.set(bx, 0.0, bz);
+      lip.scale.set(craterRadius * 1.02, 0.62 + rngGround() * 0.42, craterRadius * 0.96);
       lip.rotation.y = rngGround() * Math.PI * 2;
       lip.receiveShadow = true;
       groundDetailsGroup.add(lip);
+
+      for (let e = 0; e < 3; e++) {
+        const ea = rngGround() * Math.PI * 2;
+        const ed = craterRadius * (0.58 + rngGround() * 0.42);
+        const stone = new THREE.Mesh(ejectaRockGeo, biomeRimMat);
+        stone.position.set(bx + Math.cos(ea) * ed, 0.06, bz + Math.sin(ea) * ed);
+        stone.rotation.set(rngGround() * 2, rngGround() * 6, rngGround() * 2);
+        stone.scale.set(0.8 + rngGround() * 1.1, 0.42 + rngGround() * 0.4, 0.7 + rngGround() * 0.9);
+        stone.receiveShadow = true;
+        groundDetailsGroup.add(stone);
+      }
     }
   }
 
-  // Instanced flat desert rock slabs & flagstone plates outside the central plateau
-  const slabCount = 96;
-  const slabGeo = new THREE.CylinderGeometry(0.85, 1.08, 0.14, 7);
+  // Instanced sculpted layered rock outcrops (replaces flat 7-sided cardboard pancakes!)
+  const slabCount = 92;
+  const slabGeo = createSculptedRockOutcropGeometry();
   const slabMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     map: wastelandPBR.map,
     bumpMap: wastelandPBR.bumpMap,
-    bumpScale: 0.35,
+    bumpScale: 0.44,
     roughnessMap: wastelandPBR.roughnessMap,
-    roughness: 0.96,
-    metalness: 0.05,
+    roughness: 0.95,
+    metalness: 0.06,
+    flatShading: true,
   });
   const slabInstanced = new THREE.InstancedMesh(slabGeo, slabMat, slabCount);
   slabInstanced.receiveShadow = true;
@@ -469,7 +722,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   let placedSlabs = 0;
   let slabAttempts = 0;
 
-  while (placedSlabs < slabCount && slabAttempts < 400) {
+  while (placedSlabs < slabCount && slabAttempts < 420) {
     slabAttempts++;
     const sx = (rngGround() * 2 - 1) * (halfArena - 6);
     const sz = (rngGround() * 2 - 1) * (halfArena - 6);
@@ -477,25 +730,25 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     if (sr < 27) continue;
     if (Math.abs(sx) < 5.5 || Math.abs(sz) < 5.5) continue;
 
-    const scaleX = 1.1 + rngGround() * 2.6;
-    const scaleZ = 0.9 + rngGround() * 2.2;
-    const scaleY = 0.45 + rngGround() * 0.85;
-    dummy.position.set(sx, 0.02, sz);
+    const scaleX = 1.0 + rngGround() * 2.1;
+    const scaleZ = 0.85 + rngGround() * 1.85;
+    const scaleY = 0.55 + rngGround() * 0.95;
+    dummy.position.set(sx, 0.0, sz);
     dummy.rotation.set(
-      (rngGround() - 0.5) * 0.06,
+      (rngGround() - 0.5) * 0.08,
       rngGround() * Math.PI * 2,
-      (rngGround() - 0.5) * 0.06
+      (rngGround() - 0.5) * 0.08
     );
     dummy.scale.set(scaleX, scaleY, scaleZ);
     dummy.updateMatrix();
     slabInstanced.setMatrixAt(placedSlabs, dummy.matrix);
 
-    // Biome-tinted flat desert rock slabs
-    if (sx < 0 && sz < 0) slabColor.set('#96694c'); // Ashen rust sandstone
-    else if (sx >= 0 && sz < 0) slabColor.set('#557382'); // Crystal slate
-    else if (sx < 0 && sz >= 0) slabColor.set('#7d7061'); // Relay limestone-bronze
-    else slabColor.set('#3d303c'); // Obsidian basalt
-    slabColor.multiplyScalar(0.84 + rngGround() * 0.32);
+    // Rich biome-matched sedimentary rock hues
+    if (sx < 0 && sz < 0) slabColor.set('#9e6847'); // Ashen ironstone
+    else if (sx >= 0 && sz < 0) slabColor.set('#55788a'); // Crystal slate
+    else if (sx < 0 && sz >= 0) slabColor.set('#806f5d'); // Relay limestone
+    else slabColor.set('#3e2d40'); // Obsidian basalt
+    slabColor.multiplyScalar(0.84 + rngGround() * 0.3);
     slabInstanced.setColorAt(placedSlabs, slabColor);
     placedSlabs++;
   }
@@ -503,6 +756,71 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   slabInstanced.instanceMatrix.needsUpdate = true;
   if (slabInstanced.instanceColor) slabInstanced.instanceColor.needsUpdate = true;
   groundDetailsGroup.add(slabInstanced);
+
+  // Micro-detail Layer 1: 210 Instanced angular desert scree rocks & roadside stones (+1 Draw Call)
+  const screeCount = 210;
+  const screeGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  const screeInstanced = new THREE.InstancedMesh(screeGeo, slabMat, screeCount);
+  screeInstanced.receiveShadow = true;
+  screeInstanced.name = 'WastelandScreeStones';
+  let placedScree = 0;
+  for (let i = 0; i < screeCount * 2 && placedScree < screeCount; i++) {
+    const sx = (rngGround() * 2 - 1) * (halfArena - 5);
+    const sz = (rngGround() * 2 - 1) * (halfArena - 5);
+    if (Math.hypot(sx, sz) < 25) continue;
+    if (Math.abs(sx) < 4.2 || Math.abs(sz) < 4.2) continue;
+    const sc = 0.45 + rngGround() * 1.15;
+    dummy.position.set(sx, 0.04 * sc, sz);
+    dummy.rotation.set(rngGround() * 3, rngGround() * 6, rngGround() * 3);
+    dummy.scale.set(sc * (0.85 + rngGround() * 0.55), sc * (0.35 + rngGround() * 0.35), sc * (0.8 + rngGround() * 0.5));
+    dummy.updateMatrix();
+    screeInstanced.setMatrixAt(placedScree, dummy.matrix);
+    if (sx < 0 && sz < 0) slabColor.set('#8a583d');
+    else if (sx >= 0 && sz < 0) slabColor.set('#4c6e80');
+    else if (sx < 0 && sz >= 0) slabColor.set('#756657');
+    else slabColor.set('#35263a');
+    slabColor.multiplyScalar(0.76 + rngGround() * 0.38);
+    screeInstanced.setColorAt(placedScree, slabColor);
+    placedScree++;
+  }
+  screeInstanced.count = placedScree;
+  screeInstanced.instanceMatrix.needsUpdate = true;
+  if (screeInstanced.instanceColor) screeInstanced.instanceColor.needsUpdate = true;
+  groundDetailsGroup.add(screeInstanced);
+
+  // Micro-detail Layer 2: 68 Instanced half-buried weathered steel ribs & debris (+1 Draw Call)
+  const debrisCount = 68;
+  const debrisGeo = new THREE.BoxGeometry(1.1, 0.14, 0.24);
+  const debrisMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: cargoRustPBR.map,
+    bumpMap: cargoRustPBR.bumpMap,
+    bumpScale: 0.28,
+    roughness: 0.85,
+    metalness: 0.62,
+  });
+  const debrisInstanced = new THREE.InstancedMesh(debrisGeo, debrisMat, debrisCount);
+  debrisInstanced.receiveShadow = true;
+  debrisInstanced.name = 'WastelandMetalDebris';
+  let placedDebris = 0;
+  for (let i = 0; i < debrisCount * 3 && placedDebris < debrisCount; i++) {
+    const dx = (rngGround() * 2 - 1) * (halfArena - 8);
+    const dz = (rngGround() * 2 - 1) * (halfArena - 8);
+    if (Math.hypot(dx, dz) < 28) continue;
+    if (Math.abs(dx) < 5.0 || Math.abs(dz) < 5.0) continue;
+    dummy.position.set(dx, 0.05, dz);
+    dummy.rotation.set((rngGround() - 0.5) * 0.35, rngGround() * Math.PI * 2, (rngGround() - 0.5) * 0.28);
+    dummy.scale.set(0.6 + rngGround() * 1.4, 0.8 + rngGround() * 0.6, 0.7 + rngGround() * 1.1);
+    dummy.updateMatrix();
+    debrisInstanced.setMatrixAt(placedDebris, dummy.matrix);
+    slabColor.set(i % 2 === 0 ? '#784830' : '#4a5565').multiplyScalar(0.8 + rngGround() * 0.3);
+    debrisInstanced.setColorAt(placedDebris, slabColor);
+    placedDebris++;
+  }
+  debrisInstanced.count = placedDebris;
+  debrisInstanced.instanceMatrix.needsUpdate = true;
+  if (debrisInstanced.instanceColor) debrisInstanced.instanceColor.needsUpdate = true;
+  groundDetailsGroup.add(debrisInstanced);
 
   // ==========================================================================
   // 2. MONUMENTAL OUTPOST DAWN CITADEL PLATFORM (r = 22m) & GLSL TACTICAL GRID
@@ -856,16 +1174,40 @@ export function createWastelandEnvironment(): WastelandEnvironment {
       curb.receiveShadow = true;
       roadGroup.add(curb);
 
-      // Sloped outer end bollard cap at r = 31.8m
+      // Sloped outer end bollard cap + sculpted armored gateway pylon at r = 31.8m
       const endCap = new THREE.Mesh(curbEndCapGeo, darkTrimMat);
       endCap.position.set(curbX, 0.14, -31.8);
       endCap.castShadow = true;
       roadGroup.add(endCap);
 
+      // Heavy chamfered causeway gateway pylon flanking the 6.2m lane (outside road clearance)
+      const gatePlinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 1.35), concreteDeckMat);
+      gatePlinth.position.set(curbX + side * 0.42, 0.18, -31.6);
+      gatePlinth.receiveShadow = true;
+      roadGroup.add(gatePlinth);
+
+      const gatePylon = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.35, 0.78), bastionArmorMat);
+      gatePylon.position.set(curbX + side * 0.46, 0.92, -31.6);
+      gatePylon.rotation.z = -side * 0.12;
+      gatePylon.castShadow = true;
+      gatePylon.receiveShadow = true;
+      roadGroup.add(gatePylon);
+
+      const gateStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 0.82), cyanConduitMat);
+      gateStrip.position.set(curbX + side * 0.2, 0.96, -31.6);
+      roadGroup.add(gateStrip);
+
       // End-cap amber entry beacon
-      const entryLens = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.32), amberBeaconMat);
-      entryLens.position.set(curbX, 0.30, -31.8);
+      const entryLens = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.34), amberBeaconMat);
+      entryLens.position.set(curbX + side * 0.46, 1.64, -31.6);
       roadGroup.add(entryLens);
+
+      // Sand-drifted concrete transition apron feathers the causeway cleanly into desert earth
+      const apronSlab = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.04, 2.2), concreteDeckMat);
+      apronSlab.position.set(side * 1.4, 0.008, -33.1);
+      apronSlab.rotation.x = 0.012;
+      apronSlab.receiveShadow = true;
+      roadGroup.add(apronSlab);
 
       // 5 sequential recessed runway guide-lights along each rail (r = 17.5m to r = 30.5m)
       for (let step = 0; step < 5; step++) {
@@ -1106,6 +1448,17 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     plinth.position.y = 1.25;
     plinth.castShadow = true;
     pGroup.add(plinth);
+
+    // Scattered shattered concrete chunks grounding the overpass footing naturally into sand
+    for (let r = 0; r < 5; r++) {
+      const ra = (r / 5) * Math.PI * 2 + 0.4;
+      const chunk = new THREE.Mesh(ejectaRockGeo, ruinedConcreteMat);
+      chunk.position.set(Math.cos(ra) * (2.1 + (r % 2) * 0.6), 0.14, Math.sin(ra) * (1.7 + (r % 3) * 0.45));
+      chunk.scale.set(1.6 + (r % 2) * 0.8, 0.75 + (r % 3) * 0.25, 1.3 + (r % 2) * 0.6);
+      chunk.rotation.set(r * 0.4, ra, r * 0.3);
+      chunk.receiveShadow = true;
+      pGroup.add(chunk);
+    }
 
     // Fluted twin-column pier shaft + rusted steel seismic collar
     for (const sx of [-0.62, 0.62]) {
@@ -1582,18 +1935,33 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     const mGroup = new THREE.Group();
     mGroup.position.set(mx, 0, mz);
 
-    // Scorched radial blast soot mark
-    const soot = new THREE.Mesh(blastDecalGeo, scorchDecalMat);
+    // Scorched radial blast impact pit + ejecta rays
+    const soot = new THREE.Mesh(blastDecalGeo, craterDecalMat);
     soot.position.y = 0.018;
-    soot.scale.set(8.6, 1, 8.6);
+    soot.scale.set(7.6, 1, 7.2);
+    soot.rotation.y = (mx * 0.13 + mz * 0.07) % (Math.PI * 2);
     mGroup.add(soot);
 
-    // Jagged upturned crater lip
-    const rim = new THREE.Mesh(blastRimGeo, scorchedBasaltMat);
-    rim.position.y = 0.12;
-    rim.scale.set(5.4, 1.25, 5.1);
+    // Grounded biome-matched fractured slate impact lip (replaces oversized black ring)
+    const rim = new THREE.Mesh(blastRimGeo, craterRimCrystalMat);
+    rim.position.y = 0.0;
+    rim.scale.set(3.45, 1.25, 3.2);
+    rim.rotation.y = mx * 0.21;
     rim.receiveShadow = true;
     mGroup.add(rim);
+
+    // Sculpted ejected basalt chunks around the meteor impact ridge
+    for (let rk = 0; rk < 5; rk++) {
+      const ra = (rk / 5) * Math.PI * 2 + mx * 0.11;
+      const rd = 2.0 + (rk % 2) * 0.75;
+      const chunk = new THREE.Mesh(ejectaRockGeo, rk % 2 === 0 ? craterRockMat : scorchedBasaltMat);
+      chunk.position.set(Math.cos(ra) * rd, 0.16, Math.sin(ra) * rd);
+      chunk.scale.set(1.6 + (rk % 3) * 0.55, 0.85 + (rk % 2) * 0.45, 1.35 + (rk % 2) * 0.4);
+      chunk.rotation.set(0.3 * rk, ra, -0.25 * rk);
+      chunk.castShadow = true;
+      chunk.receiveShadow = true;
+      mGroup.add(chunk);
+    }
 
     // Cracked alien meteor boulder with glowing turquoise crystal fissures
     const meteor = new THREE.Mesh(new THREE.IcosahedronGeometry(1.85, 0), scorchedBasaltMat);
