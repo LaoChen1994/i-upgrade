@@ -2028,6 +2028,59 @@ async function main() {
     }
 
     // ========================================================================
+    // TEST 16: V9.0 Boss Arrival Cutscene, Off-Screen Locator & Wave 10 Chain-Kill Fix
+    // ========================================================================
+    console.log('\n--- Test 16: V9.0 Boss Arrival Cutscene, Off-Screen Locator & Wave 10 Victory Fix ---');
+    {
+      // Pick card 0 from the Star-Vault Relic Draft to return cleanly to playing
+      await page.click('[data-testid="draft-card-0"]');
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot().screen === 'playing',
+        null,
+        { timeout: 5000 }
+      );
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(0, 12);
+        window.__GAME_DEBUG__.spawnBoss('overlord_leviathan');
+      });
+      await waitForFrames(page, 10);
+
+      const introSnap = await getSnap(page);
+      const introVisible = await page.locator('[data-testid="boss-intro-overlay"]').isVisible();
+      assert(
+        introVisible && introSnap.bossIntro !== null && introSnap.bossIntro.distanceMeters > 0,
+        'Boss spawn triggers cinematic Boss Arrival Cutscene with direction & distance',
+        `visible=${introVisible}, dir=${introSnap.bossIntro?.directionLabel ?? 'none'}, dist=${introSnap.bossIntro?.distanceMeters ?? 0}m`
+      );
+      await saveShot(page, '36-v9-boss-arrival-cutscene.png');
+
+      // Skip Boss Intro via Space and move far away to verify Off-Screen Boss Directional Locator
+      await page.keyboard.press('Space');
+      await waitForFrames(page, 4);
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(0, 62));
+      await waitForFrames(page, 6);
+      const locatorVisible = await page.locator('[data-testid="boss-locator"]').isVisible();
+      const locSnap = await getSnap(page);
+      assert(
+        locatorVisible && locSnap.bossLocator?.offscreen === true,
+        'Off-screen Boss displays persistent directional edge locator arrow on HUD',
+        `visible=${locatorVisible}, dir=${locSnap.bossLocator?.directionLabel ?? 'none'}, dist=${locSnap.bossLocator?.distanceMeters ?? 0}m`
+      );
+      await saveShot(page, '37-v9-boss-offscreen-locator.png');
+
+      // Regression test: Wave 10 Boss + 14 chilled enemies + Cryo Shatter 4pc chain-kill -> clean Victory!
+      const chainRes = await page.evaluate(() => window.__GAME_DEBUG__.testWave10ChainKill?.());
+      await waitForFrames(page, 8);
+      const summaryVisible = await page.locator('#modal-summary').isVisible();
+      assert(
+        chainRes?.enemiesAfter === 0 && chainRes?.screen === 'victory' && summaryVisible,
+        'Wave 10 Boss + Cryo Shatter 4pc chain-kill completes cleanly to Victory screen (0 freeze)',
+        `enemiesAfter=${chainRes?.enemiesAfter}, screen=${chainRes?.screen}, summaryVisible=${summaryVisible}`
+      );
+      await saveShot(page, '38-v9-wave10-victory-clean.png');
+    }
+
+    // ========================================================================
     // FINAL RUNTIME ERROR CHECK
     // ========================================================================
     console.log('\n--- Runtime Health & Zero-Error Verification ---');

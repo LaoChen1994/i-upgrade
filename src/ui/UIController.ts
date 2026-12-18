@@ -298,6 +298,15 @@ export class UIController {
   private centerBannerEl!: HTMLElement;
   private centerBannerTitleEl!: HTMLElement;
   private centerBannerSubEl!: HTMLElement;
+  private bossIntroOverlayEl!: HTMLElement;
+  private bossIntroDirEl!: HTMLElement;
+  private bossIntroNameEl!: HTMLElement;
+  private bossIntroCallsignEl!: HTMLElement;
+  private bossIntroTipEl!: HTMLElement;
+  private bossIntroBarEl!: HTMLElement;
+  private bossLocatorEl!: HTMLElement;
+  private bossLocatorArrowEl!: HTMLElement;
+  private bossLocatorTextEl!: HTMLElement;
   private floatingLayerEl!: HTMLElement;
 
   // Draft refs
@@ -1065,6 +1074,35 @@ export class UIController {
           <div class="telemetry-body" id="hud-telemetry-body"></div>
         </aside>
 
+        <!-- V9.0 BOSS ARRIVAL CINEMATIC CUTSCENE OVERLAY (Camera Pans to Boss) -->
+        <div class="boss-intro-overlay hidden" id="boss-intro-overlay" data-testid="boss-intro-overlay" aria-live="assertive">
+          <div class="boss-letterbox boss-letterbox-top"></div>
+          <div class="boss-intro-card interactive" data-action="skip-boss-intro" data-testid="boss-intro-card" title="点击或按 Space 跳过过场">
+            <div class="boss-intro-meta-row">
+              <span class="boss-intro-badge mono">⚠ 领主降临</span>
+              <span class="boss-intro-dir mono" id="boss-intro-dir">📍 东南方向 · 62m</span>
+            </div>
+            <div class="boss-intro-title-row">
+              <strong class="boss-intro-name" id="boss-intro-name">裂隙巨兽</strong>
+              <span class="boss-intro-callsign mono" id="boss-intro-callsign">RIFT BEHEMOTH</span>
+            </div>
+            <p class="boss-intro-tip" id="boss-intro-tip"></p>
+            <div class="boss-intro-foot">
+              <div class="boss-intro-progress-track">
+                <div class="boss-intro-progress-fill" id="boss-intro-bar"></div>
+              </div>
+              <span class="boss-intro-skip mono">按 Space / 点击跳过</span>
+            </div>
+          </div>
+          <div class="boss-letterbox boss-letterbox-bottom"></div>
+        </div>
+
+        <!-- V9.0 PERSISTENT OFF-SCREEN BOSS DIRECTIONAL LOCATOR -->
+        <div class="boss-locator hidden" id="boss-locator" data-testid="boss-locator" aria-live="polite">
+          <span class="boss-locator-arrow" id="boss-locator-arrow">➤</span>
+          <span class="boss-locator-text mono" id="boss-locator-text">☠ 领主 54m</span>
+        </div>
+
         <!-- V7 CINEMA / PHOTO MODE HINT PILL -->
         <button
           type="button"
@@ -1359,6 +1397,15 @@ export class UIController {
     this.centerBannerEl = q('#center-banner');
     this.centerBannerTitleEl = q('#center-banner-title');
     this.centerBannerSubEl = q('#center-banner-sub');
+    this.bossIntroOverlayEl = q('#boss-intro-overlay');
+    this.bossIntroDirEl = q('#boss-intro-dir');
+    this.bossIntroNameEl = q('#boss-intro-name');
+    this.bossIntroCallsignEl = q('#boss-intro-callsign');
+    this.bossIntroTipEl = q('#boss-intro-tip');
+    this.bossIntroBarEl = q('#boss-intro-bar');
+    this.bossLocatorEl = q('#boss-locator');
+    this.bossLocatorArrowEl = q('#boss-locator-arrow');
+    this.bossLocatorTextEl = q('#boss-locator-text');
     this.floatingLayerEl = q('#floating-layer');
 
     // Draft
@@ -1592,6 +1639,10 @@ export class UIController {
 
       case 'clear-mutators':
         this.controller.clearMutators();
+        break;
+
+      case 'skip-boss-intro':
+        this.controller.skipBossIntro();
         break;
 
       case 'start-daily-trial':
@@ -2973,8 +3024,34 @@ export class UIController {
       this.gearDropToastEl.classList.remove('hidden');
     }
 
-    // Center Wave / Boss Alert Banner (hidden when modals cover the screen)
-    const showBanner = snapshot.screen === 'playing' && Boolean(snapshot.bannerText);
+    // V9.0 Boss Arrival Cinematic Overlay & Persistent Off-Screen Boss Locator
+    const intro = snapshot.screen === 'playing' ? snapshot.bossIntro : null;
+    if (!intro) {
+      this.bossIntroOverlayEl.classList.add('hidden');
+    } else {
+      this.bossIntroOverlayEl.style.setProperty('--boss-accent', intro.accentColor || '#ef4444');
+      this.bossIntroDirEl.textContent = `📍 ${intro.directionLabel} · ${intro.distanceMeters}m`;
+      this.bossIntroNameEl.textContent = intro.name;
+      this.bossIntroCallsignEl.textContent = intro.callsign;
+      this.bossIntroTipEl.textContent = intro.tip;
+      this.bossIntroBarEl.style.width = `${Math.round(intro.progress * 100)}%`;
+      this.bossIntroOverlayEl.classList.remove('hidden');
+    }
+
+    const loc = snapshot.screen === 'playing' && !intro ? snapshot.bossLocator : null;
+    if (!loc || !loc.offscreen) {
+      this.bossLocatorEl.classList.add('hidden');
+    } else {
+      this.bossLocatorEl.style.setProperty('--boss-accent', loc.accentColor || '#ef4444');
+      this.bossLocatorEl.style.left = `${(loc.screenX * 100).toFixed(1)}%`;
+      this.bossLocatorEl.style.top = `${(loc.screenY * 100).toFixed(1)}%`;
+      this.bossLocatorArrowEl.style.transform = `rotate(${loc.angleDeg.toFixed(1)}deg)`;
+      this.bossLocatorTextEl.textContent = `☠ ${loc.name} · ${loc.directionLabel} ${loc.distanceMeters}m`;
+      this.bossLocatorEl.classList.remove('hidden');
+    }
+
+    // Center Wave / Boss Alert Banner (hidden when modals or Boss Intro cover the screen)
+    const showBanner = snapshot.screen === 'playing' && !intro && Boolean(snapshot.bannerText);
     const bKey = showBanner ? `${snapshot.bannerText}|${snapshot.bannerSubtext ?? ''}|${snapshot.bannerAccent}` : '';
     if (bKey !== this.lastBannerKey) {
       this.lastBannerKey = bKey;
