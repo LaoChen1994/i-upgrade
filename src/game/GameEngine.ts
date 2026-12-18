@@ -87,6 +87,8 @@ import type {
   ActiveSynergyStatus,
   AudioSettings,
   BossHudSnapshot,
+  BossIntroSnapshot,
+  BossLocatorSnapshot,
   ComputedStats,
   DraftState,
   FloatingTextEvent,
@@ -373,6 +375,26 @@ export class GameEngine implements IGameController {
   private dysonAutoFlareTimer = 12.0;
   private orbitalArrayTimer = 1.6;
   private voidNovaDepth = 0;
+  private cryoShatterDepth = 0;
+  private loggedFrameErrors = new Set<string>();
+  private webglContextLost = false;
+
+  // V9.0 Boss Arrival Cinematic Camera Cutscene & Off-Screen Locator
+  private bossIntroTimer = 0;
+  private bossIntroDuration = 2.6;
+  private bossIntroBossUid: number | null = null;
+  private bossIntroStartX = 0;
+  private bossIntroStartZ = 0;
+  private bossIntroTargetX = 0;
+  private bossIntroTargetZ = 0;
+  private bossIntroMeta: {
+    enemyId: EnemyId;
+    name: string;
+    callsign: string;
+    tip: string;
+    accentColor: string;
+  } | null = null;
+  private readonly tempBossProjVec = new THREE.Vector3();
 
   // Dyson Power Grid, Megastructure, Relays, Drones & Weather (V4)
   private powerProducedMw: number = POWER_CONSTANTS.beaconBasePowerMw;
@@ -520,6 +542,19 @@ export class GameEngine implements IGameController {
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.display = 'block';
     this.container.appendChild(this.renderer.domElement);
+
+    // Graceful WebGL context loss/restore guard so driver hiccups never freeze the game blank
+    this.renderer.domElement.addEventListener('webglcontextlost', (ev) => {
+      ev.preventDefault();
+      this.webglContextLost = true;
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.webglContextLost = false;
+      const rw = this.container.clientWidth || window.innerWidth || 1280;
+      const rh = this.container.clientHeight || window.innerHeight || 720;
+      this.renderer.setSize(rw, rh);
+      this.postFX?.setSize(rw, rh);
+    });
 
     // Scene & Fog
     this.scene = new THREE.Scene();
@@ -921,15 +956,11 @@ export class GameEngine implements IGameController {
     this.dysonAutoFlareTimer = 12.0;
     this.orbitalArrayTimer = 1.6;
     this.voidNovaDepth = 0;
+    this.cryoShatterDepth = 0;
+    this.bossIntroTimer = 0;
+    this.bossIntroBossUid = null;
+    this.bossIntroMeta = null;
     this.pendingTitanAftershocks = [];
-    this.solarisMatrixTimer = 0;
-    this.solarisMatrixPulseAccum = 0;
-    this.solarisMatrixMidNovaFired = false;
-    this.solarisMatrixGroup.visible = false;
-    this.usedSolarisMatrixThisRun = false;
-    this.dysonAutoFlareTimer = 12.0;
-    this.orbitalArrayTimer = 1.6;
-    this.voidNovaDepth = 0;
     this.currentWaveConfig = getWaveConfig(1);
     this.prepTimeTotal = this.computePrepDuration(this.currentWaveConfig);
     this.prepTimeRemaining = this.prepTimeTotal;
@@ -1201,6 +1232,10 @@ export class GameEngine implements IGameController {
     this.dysonAutoFlareTimer = 12.0;
     this.orbitalArrayTimer = 1.6;
     this.voidNovaDepth = 0;
+    this.cryoShatterDepth = 0;
+    this.bossIntroTimer = 0;
+    this.bossIntroBossUid = null;
+    this.bossIntroMeta = null;
     this.upgradeSystem.reset(
       profile.metaLevels,
       profile.selectedMechId,
@@ -1652,6 +1687,7 @@ export class GameEngine implements IGameController {
       const burstDmg = Math.round(stats.playerDamage * 3.2);
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const enemy = this.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
         const d = dist2D(this.playerX, this.playerZ, enemy.x, enemy.z);
         if (d <= burstRadius) {
           const push = ENEMIES[enemy.enemyId].isBoss ? 0.9 : 4.2;
@@ -1746,6 +1782,14 @@ export class GameEngine implements IGameController {
     this.executeSuperweaponImpact(this.superweaponBaseDamage, true);
     this.broadcastSnapshot();
     return true;
+  }
+
+  public skipBossIntro(): void {
+    if (this.bossIntroTimer <= 0) return;
+    this.bossIntroTimer = 0;
+    this.bossIntroBossUid = null;
+    this.bossIntroMeta = null;
+    this.broadcastSnapshot();
   }
 
   public setTouchMoveVector(dx: number, dz: number): void {
@@ -2691,33 +2735,54 @@ export class GameEngine implements IGameController {
   private readonly frameLoop = (nowMs: number): void => {
     if (this.disposed) return;
 
-    const rawDt = Math.max(0.001, (nowMs - this.lastFrameMs) / 1000);
-    this.lastFrameMs = nowMs;
-    const dt = Math.min(0.05, rawDt); // Clamped delta-time for deterministic physics
+    try {
+      const rawDt = Math.max(0.001, (nowMs - this.lastFrameMs) / 1000);
+      this.lastFrameMs = nowMs;
+      const dt = Math.min(0.05, Number.isFinite(rawDt) ? rawDt : 0.016); // Clamped delta-time for deterministic physics
 
-    // Smoothed FPS counter
-    const instFps = 1 / Math.max(0.004, rawDt);
-    this.fpsSmoothed = lerp(this.fpsSmoothed, instFps, 0.12);
+      // Smoothed FPS counter
+      const instFps = 1 / Math.max(0.004, Number.isFinite(rawDt) ? rawDt : 0.016);
+      this.fpsSmoothed = lerp(this.fpsSmoothed, instFps, 0.12);
 
-    this.updateFrame(dt);
+      this.updateFrame(dt);
 
-    // Smart shadow map refresh scheduling (cuts shadow-pass draw calls by 50% under heavy load/medium/software)
-    if (this.renderer.shadowMap.enabled) {
-      this.shadowFrameTick += 1;
-      const isSw = this.postFX.getIsSoftwareGpu();
-      const shadowInterval = isSw
-        ? 3
-        : this.activeQuality === 'medium' || this.enemies.length >= 16 || this.superweaponActiveTimer > 0
-          ? 2
-          : 1;
-      if (this.shadowFrameTick % shadowInterval === 0) {
-        this.renderer.shadowMap.needsUpdate = true;
+      if (!this.webglContextLost) {
+        // Smart shadow map refresh scheduling (cuts shadow-pass draw calls by 50% under heavy load/medium/software)
+        if (this.renderer.shadowMap.enabled) {
+          this.shadowFrameTick += 1;
+          const isSw = this.postFX.getIsSoftwareGpu();
+          const shadowInterval = isSw
+            ? 3
+            : this.activeQuality === 'medium' || this.enemies.length >= 16 || this.superweaponActiveTimer > 0
+              ? 2
+              : 1;
+          if (this.shadowFrameTick % shadowInterval === 0) {
+            this.renderer.shadowMap.needsUpdate = true;
+          }
+        }
+
+        this.postFX.render();
+      }
+    } catch (err) {
+      const sig = err instanceof Error ? `${err.name}:${err.message}` : String(err);
+      if (!this.loggedFrameErrors.has(sig)) {
+        this.loggedFrameErrors.add(sig);
+        console.error('[GameEngine] Frame recovery error:', err);
+      }
+      // Recover camera/player coordinates if any NaN crept in
+      if (!Number.isFinite(this.playerX) || !Number.isFinite(this.playerZ)) {
+        this.playerX = 0;
+        this.playerZ = 9;
+      }
+      if (!Number.isFinite(this.cameraTarget.x) || !Number.isFinite(this.cameraTarget.z)) {
+        this.cameraTarget.set(this.playerX, 0, this.playerZ);
+      }
+      this.cameraShake = 0;
+    } finally {
+      if (!this.disposed) {
+        this.rafId = window.requestAnimationFrame(this.frameLoop);
       }
     }
-
-    this.postFX.render();
-
-    this.rafId = window.requestAnimationFrame(this.frameLoop);
   };
 
   private updateFrame(dt: number): void {
@@ -3046,19 +3111,74 @@ export class GameEngine implements IGameController {
   }
 
   private updateCamera(dt: number): void {
+    // Sanitize coordinates to guarantee camera can NEVER go NaN
+    if (!Number.isFinite(this.playerX) || !Number.isFinite(this.playerZ)) {
+      this.playerX = 0;
+      this.playerZ = 9;
+    }
+    if (!Number.isFinite(this.cameraTarget.x) || !Number.isFinite(this.cameraTarget.z)) {
+      this.cameraTarget.set(this.playerX, 0, this.playerZ);
+    }
+
     // Look slightly ahead of Echo-7 along aim/velocity direction
     const leadX = Math.sin(this.playerAimAngle) * 1.8 + this.playerVx * 0.14;
     const leadZ = Math.cos(this.playerAimAngle) * 1.8 + this.playerVz * 0.14;
-    const desiredX = this.playerX + clamp(leadX, -3.5, 3.5);
-    const desiredZ = this.playerZ + clamp(leadZ, -3.5, 3.5);
+    const desiredX = this.playerX + clamp(Number.isFinite(leadX) ? leadX : 0, -3.5, 3.5);
+    const desiredZ = this.playerZ + clamp(Number.isFinite(leadZ) ? leadZ : 0, -3.5, 3.5);
 
-    const smooth = 1 - Math.exp(-8.5 * dt);
-    this.cameraTarget.x = lerp(this.cameraTarget.x, desiredX, smooth);
-    this.cameraTarget.z = lerp(this.cameraTarget.z, desiredZ, smooth);
+    let camHeight = this.zoomHeight;
+
+    // V9.0 Boss Arrival Cinematic Camera Pan -> Spotlight Hold -> Smooth Return
+    if (this.bossIntroTimer > 0) {
+      const liveBoss =
+        this.bossIntroBossUid !== null
+          ? this.enemies.find((e) => e.uid === this.bossIntroBossUid && e.hp > 0)
+          : undefined;
+      if (!liveBoss) {
+        this.bossIntroTimer = 0;
+        this.bossIntroBossUid = null;
+        this.bossIntroMeta = null;
+      } else {
+        this.bossIntroTargetX = liveBoss.x;
+        this.bossIntroTargetZ = liveBoss.z;
+        this.bossIntroTimer = Math.max(0, this.bossIntroTimer - dt);
+
+        const p = 1 - this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration);
+        const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+        if (p < 0.24) {
+          const t = smoothstep(p / 0.24);
+          this.cameraTarget.x = lerp(this.bossIntroStartX, this.bossIntroTargetX, t);
+          this.cameraTarget.z = lerp(this.bossIntroStartZ, this.bossIntroTargetZ, t);
+          camHeight = lerp(this.zoomHeight, Math.max(18.5, this.zoomHeight - 3.6), t);
+        } else if (p < 0.76) {
+          const holdT = (p - 0.24) / 0.52;
+          const drift = Math.sin(holdT * Math.PI) * 1.2;
+          this.cameraTarget.x = this.bossIntroTargetX + drift;
+          this.cameraTarget.z = this.bossIntroTargetZ;
+          camHeight = Math.max(18.5, this.zoomHeight - 3.6);
+        } else {
+          const t = smoothstep((p - 0.76) / 0.24);
+          this.cameraTarget.x = lerp(this.bossIntroTargetX, desiredX, t);
+          this.cameraTarget.z = lerp(this.bossIntroTargetZ, desiredZ, t);
+          camHeight = lerp(Math.max(18.5, this.zoomHeight - 3.6), this.zoomHeight, t);
+        }
+
+        if (this.bossIntroTimer <= 0) {
+          this.bossIntroBossUid = null;
+          this.bossIntroMeta = null;
+        }
+      }
+    } else {
+      const smooth = 1 - Math.exp(-8.5 * dt);
+      this.cameraTarget.x = lerp(this.cameraTarget.x, desiredX, smooth);
+      this.cameraTarget.z = lerp(this.cameraTarget.z, desiredZ, smooth);
+    }
 
     // Camera Shake
     let shakeX = 0;
     let shakeY = 0;
+    if (!Number.isFinite(this.cameraShake)) this.cameraShake = 0;
     if (this.cameraShake > 0.01) {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 3.8);
       const amp = this.cameraShake * this.cameraShake * 0.9;
@@ -3066,10 +3186,10 @@ export class GameEngine implements IGameController {
       shakeY = (Math.random() - 0.5) * 2 * amp;
     }
 
-    const offsetZ = this.zoomHeight * 0.8846; // (0, 26, 23) at zoomHeight = 26
+    const offsetZ = camHeight * 0.8846; // (0, 26, 23) at zoomHeight = 26
     this.camera.position.set(
       this.cameraTarget.x + shakeX,
-      this.zoomHeight + shakeY,
+      camHeight + shakeY,
       this.cameraTarget.z + offsetZ
     );
     this.camera.lookAt(this.cameraTarget.x, 0.8, this.cameraTarget.z);
@@ -3320,6 +3440,9 @@ export class GameEngine implements IGameController {
   private triggerVictory(): void {
     this.screen = 'victory';
     this.phase = 'day';
+    this.bossIntroTimer = 0;
+    this.bossIntroBossUid = null;
+    this.bossIntroMeta = null;
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -3342,6 +3465,9 @@ export class GameEngine implements IGameController {
   private triggerDefeat(reason: string): void {
     if (this.screen === 'defeat') return;
     this.screen = 'defeat';
+    this.bossIntroTimer = 0;
+    this.bossIntroBossUid = null;
+    this.bossIntroMeta = null;
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -3617,6 +3743,7 @@ export class GameEngine implements IGameController {
       this.addCameraShake(0.38);
       for (let i = this.enemies.length - 1; i >= 0; i--) {
         const enemy = this.enemies[i];
+        if (!enemy || enemy.hp <= 0) continue;
         if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= decoyRadius + ENEMIES[enemy.enemyId].collisionRadius) {
           this.damageEnemy(enemy, decoyDmg, 'player', true, undefined, '#c084fc');
         }
@@ -4015,7 +4142,7 @@ export class GameEngine implements IGameController {
   }
 
   private damagePlayer(rawAmount: number): void {
-    if (this.playerInvulnTimer > 0 || this.screen !== 'playing') return;
+    if (this.playerInvulnTimer > 0 || this.bossIntroTimer > 0 || this.screen !== 'playing') return;
     const amount = Math.max(1, Math.round(rawAmount));
     this.playerLastDamagedTime = this.simTime;
     this.playerHitFlash = 1.0;
@@ -4036,8 +4163,8 @@ export class GameEngine implements IGameController {
     this.spawnFloatingText(this.playerX, 2.2, this.playerZ, `-${amount}`, '#f87171', 1.05);
   }
 
-  private damageBeaconInternal(rawAmount: number): void {
-    if (this.screen !== 'playing' || rawAmount <= 0) return;
+  private damageBeaconInternal(rawAmount: number, bypassIntroShield = false): void {
+    if (this.screen !== 'playing' || rawAmount <= 0 || (!bypassIntroShield && this.bossIntroTimer > 0)) return;
     const amount = Math.max(1, Math.round(rawAmount));
     this.beaconHp = Math.max(0, this.beaconHp - amount);
     this.addCameraShake(0.28);
@@ -4151,6 +4278,7 @@ export class GameEngine implements IGameController {
         const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
+          if (!enemy || enemy.hp <= 0) continue;
           if (dist2D(strike.x, strike.z, enemy.x, enemy.z) <= strike.radius + ENEMIES[enemy.enemyId].collisionRadius) {
             this.applyBurnToEnemy(enemy, burnDps, pCfg.orbitalBurnDurationSec);
             this.damageEnemy(enemy, strike.damage, 'player', true, undefined, '#38bdf8');
@@ -4294,6 +4422,7 @@ export class GameEngine implements IGameController {
         zone.tickAccum -= 0.4;
         for (let j = this.enemies.length - 1; j >= 0; j--) {
           const enemy = this.enemies[j];
+          if (!enemy || enemy.hp <= 0) continue;
           if (dist2D(zone.x, zone.z, enemy.x, enemy.z) <= zone.radius) {
             this.applyBurnToEnemy(enemy, zone.dps, 2.0);
             this.damageEnemy(
@@ -4337,6 +4466,7 @@ export class GameEngine implements IGameController {
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
+      if (!enemy || enemy.hp <= 0) continue;
       if (dist2D(slamX, slamZ, enemy.x, enemy.z) <= slamRadius + ENEMIES[enemy.enemyId].collisionRadius) {
         hitCount += 1;
         enemy.stunTimer = Math.max(enemy.stunTimer, 1.8);
@@ -4394,6 +4524,7 @@ export class GameEngine implements IGameController {
 
       for (let j = this.enemies.length - 1; j >= 0; j--) {
         const enemy = this.enemies[j];
+        if (!enemy || enemy.hp <= 0) continue;
         if (dist2D(shock.x, shock.z, enemy.x, enemy.z) <= shock.radius + ENEMIES[enemy.enemyId].collisionRadius) {
           hitCount += 1;
           this.applyBurnToEnemy(enemy, shock.burnDps, 3.5);
@@ -4982,7 +5113,7 @@ export class GameEngine implements IGameController {
           const domeOrigin = new THREE.Vector3(this.playerX, 1.4, this.playerZ);
           for (let i = this.enemies.length - 1; i >= 0; i--) {
             const enemy = this.enemies[i];
-            if (enemy.hp <= 0) continue;
+            if (!enemy || enemy.hp <= 0) continue;
             if (dist2D(this.playerX, this.playerZ, enemy.x, enemy.z) <= 7.5) {
               zappedAny = true;
               this.vfx.spawnLightning(
@@ -5070,6 +5201,7 @@ export class GameEngine implements IGameController {
           audioEngine.playExplosion(false);
           for (let i = this.enemies.length - 1; i >= 0; i--) {
             const enemy = this.enemies[i];
+            if (!enemy || enemy.hp <= 0) continue;
             if (dist2D(tx, tz, enemy.x, enemy.z) <= splashR + ENEMIES[enemy.enemyId].collisionRadius) {
               this.damageEnemy(enemy, missileDmg, 'player', false, undefined, '#fb923c');
             }
@@ -6117,15 +6249,65 @@ export class GameEngine implements IGameController {
     if (cfg.isBoss) {
       audioEngine.setGameIntensity('boss');
       this.vfx.spawnShockwave(new THREE.Vector3(x, 0.2, z), 9.0, '#ef4444', 0.8);
+      if (this.screen === 'playing' && !this.isDebugKill) {
+        this.triggerBossArrivalIntro(entity);
+      }
     }
 
     return entity;
   }
 
+  private getDirectionLabelFromOrigin(dx: number, dz: number): string {
+    const angleDeg = (Math.atan2(dz, dx) * 180) / Math.PI; // 0=E, 90=S, -90=N, 180=W
+    if (angleDeg >= -22.5 && angleDeg < 22.5) return '正东方向';
+    if (angleDeg >= 22.5 && angleDeg < 67.5) return '东南方向';
+    if (angleDeg >= 67.5 && angleDeg < 112.5) return '正南方向';
+    if (angleDeg >= 112.5 && angleDeg < 157.5) return '西南方向';
+    if (angleDeg >= 157.5 || angleDeg < -157.5) return '正西方向';
+    if (angleDeg >= -157.5 && angleDeg < -112.5) return '西北方向';
+    if (angleDeg >= -112.5 && angleDeg < -67.5) return '正北方向';
+    return '东北方向';
+  }
+
+  private triggerBossArrivalIntro(boss: EnemyEntity): void {
+    const cfg = ENEMIES[boss.enemyId];
+    const tipMap: Partial<Record<EnemyId, string>> = {
+      rift_behemoth: '巨型近战领主！躲开红色震地重击与冲锋，拉扯输出优先集火！',
+      overlord_leviathan: '终极虚空领主！会释放连环虚空轰炸并召唤虫群，躲红圈全火力斩杀！',
+      void_sovereign: '星蚀暗影领主！会瞬移突袭并降下星陨风暴，留好冲刺与天基大招！',
+    };
+
+    this.bossIntroTimer = this.bossIntroDuration;
+    this.bossIntroBossUid = boss.uid;
+    this.bossIntroStartX = this.cameraTarget.x;
+    this.bossIntroStartZ = this.cameraTarget.z;
+    this.bossIntroTargetX = boss.x;
+    this.bossIntroTargetZ = boss.z;
+    this.bossIntroMeta = {
+      enemyId: boss.enemyId,
+      name: cfg.name,
+      callsign: cfg.callsign,
+      tip: tipMap[boss.enemyId] ?? '强敌领主降临！注意躲避红圈技能并集中火力击破！',
+      accentColor: cfg.accentColor || '#ef4444',
+    };
+
+    // Dramatic arrival drop-in beacon beam + double GLSL shockwaves right at the Boss
+    const bossPos = new THREE.Vector3(boss.x, 0.2, boss.z);
+    this.vfx.spawnOrbitalBeam(bossPos, 4.4);
+    this.vfx.spawnShockwave(bossPos, 11.5, cfg.accentColor || '#ef4444', 1.0);
+    this.vfx.spawnShockwave(bossPos, 7.2, '#fde047', 0.72);
+    this.addCameraShake(0.85);
+    this.broadcastSnapshot();
+  }
+
   private updateEnemies(dt: number): void {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      if (enemy.hp <= 0) continue;
+      if (!enemy || enemy.hp <= 0) continue;
+      if (!Number.isFinite(enemy.x) || !Number.isFinite(enemy.z)) {
+        enemy.x = 0;
+        enemy.z = -30;
+      }
       const cfg = ENEMIES[enemy.enemyId];
 
       // Status effect timers
@@ -6514,8 +6696,10 @@ export class GameEngine implements IGameController {
               this.playerStunTimer = Math.max(this.playerStunTimer, 1.1);
             }
             for (let t = this.towers.length - 1; t >= 0; t--) {
-              if (dist2D(boss.x, boss.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
-                this.damageTower(this.towers[t], skillDmg);
+              const tw = this.towers[t];
+              if (!tw || tw.hp <= 0) continue;
+              if (dist2D(boss.x, boss.z, tw.x, tw.z) <= sk.radius) {
+                this.damageTower(tw, skillDmg);
               }
             }
             if (dist2D(boss.x, boss.z, 0, 0) <= sk.radius + BEACON_COLLISION_RADIUS) {
@@ -7102,19 +7286,28 @@ export class GameEngine implements IGameController {
 
     // Cryo Shatter 4pc Evolution: chilled/frozen enemies explode in Frost Shatter Nova!
     if (
+      !this.isDebugKill &&
       (stats.flags['synergy_cryo_shatter_evo'] ?? 0) > 0 &&
-      (enemy.chillTimer > 0 || enemy.freezeTimer > 0)
+      (enemy.chillTimer > 0 || enemy.freezeTimer > 0) &&
+      this.cryoShatterDepth < 3
     ) {
       this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.2, enemy.z), 4.5, '#22d3ee', 0.45);
       audioEngine.playCryoPulse();
-      for (let j = this.enemies.length - 1; j >= 0; j--) {
-        const other = this.enemies[j];
-        if (dist2D(enemy.x, enemy.z, other.x, other.z) <= 4.5) {
-          other.freezeTimer = Math.max(other.freezeTimer, 1.2);
-          other.chillTimer = Math.max(other.chillTimer, 2.5);
-          other.chillStrength = Math.max(other.chillStrength, 0.45);
-          this.damageEnemy(other, 95, 'player', false, undefined, '#22d3ee');
+      this.cryoShatterDepth += 1;
+      try {
+        const shatterTargets = this.enemies.slice();
+        for (let j = 0; j < shatterTargets.length; j++) {
+          const other = shatterTargets[j];
+          if (!other || other.hp <= 0) continue;
+          if (dist2D(enemy.x, enemy.z, other.x, other.z) <= 4.5) {
+            other.freezeTimer = Math.max(other.freezeTimer, 1.2);
+            other.chillTimer = Math.max(other.chillTimer, 2.5);
+            other.chillStrength = Math.max(other.chillStrength, 0.45);
+            this.damageEnemy(other, 95, 'player', false, undefined, '#22d3ee');
+          }
         }
+      } finally {
+        this.cryoShatterDepth = Math.max(0, this.cryoShatterDepth - 1);
       }
     }
 
@@ -7127,8 +7320,9 @@ export class GameEngine implements IGameController {
       this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.22, enemy.z), novaRadius, '#a855f7', 0.45);
       this.voidNovaDepth += 1;
       try {
-        for (let j = this.enemies.length - 1; j >= 0; j--) {
-          const other = this.enemies[j];
+        const novaTargets = this.enemies.slice();
+        for (let j = 0; j < novaTargets.length; j++) {
+          const other = novaTargets[j];
           if (!other || other.hp <= 0) continue;
           if (
             dist2D(enemy.x, enemy.z, other.x, other.z) <=
@@ -7325,6 +7519,7 @@ export class GameEngine implements IGameController {
 
           for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
             const enemy = this.enemies[eIdx];
+            if (!enemy || enemy.hp <= 0) continue;
             if (
               dist2D(proj.targetX, proj.targetZ, enemy.x, enemy.z) <=
               proj.splashRadius + ENEMIES[enemy.enemyId].collisionRadius
@@ -7396,6 +7591,7 @@ export class GameEngine implements IGameController {
 
           for (let eIdx = this.enemies.length - 1; eIdx >= 0; eIdx--) {
             const enemy = this.enemies[eIdx];
+            if (!enemy || enemy.hp <= 0) continue;
             if (proj.hitEnemyIds.has(enemy.uid)) continue;
             const hitR = ENEMIES[enemy.enemyId].collisionRadius + 0.42;
             if (distSq2D(proj.x, proj.z, enemy.x, enemy.z) <= hitR * hitR) {
@@ -7466,8 +7662,10 @@ export class GameEngine implements IGameController {
                 this.vfx.spawnShockwave(new THREE.Vector3(hitX, 0.2, hitZ), 4.2, '#a855f7', 0.42);
                 audioEngine.playTeslaZap();
                 for (let k = this.enemies.length - 1; k >= 0; k--) {
-                  if (dist2D(hitX, hitZ, this.enemies[k].x, this.enemies[k].z) <= 4.2) {
-                    this.damageEnemy(this.enemies[k], 120, 'player', true, undefined, '#c084fc');
+                  const boltTarget = this.enemies[k];
+                  if (!boltTarget || boltTarget.hp <= 0) continue;
+                  if (dist2D(hitX, hitZ, boltTarget.x, boltTarget.z) <= 4.2) {
+                    this.damageEnemy(boltTarget, 120, 'player', true, undefined, '#c084fc');
                   }
                 }
               }
@@ -9227,8 +9425,10 @@ export class GameEngine implements IGameController {
       }
     }
 
-    // Active Boss HUD Snapshot
+    // Active Boss HUD Snapshot + Boss Arrival Intro + Persistent Off-Screen Locator
     let activeBoss: BossHudSnapshot | null = null;
+    let bossIntro: BossIntroSnapshot | null = null;
+    let bossLocator: BossLocatorSnapshot | null = null;
     const boss = this.enemies.find((e) => ENEMIES[e.enemyId].isBoss);
     if (boss) {
       const bCfg = ENEMIES[boss.enemyId];
@@ -9239,6 +9439,63 @@ export class GameEngine implements IGameController {
         hp: Math.max(0, Math.ceil(boss.hp)),
         maxHp: boss.maxHp,
         activeSkillName: boss.activeSkill ? boss.activeSkill.skill.name : null,
+      };
+
+      const distMeters = Math.round(dist2D(this.playerX, this.playerZ, boss.x, boss.z));
+      const directionLabel = this.getDirectionLabelFromOrigin(
+        boss.x - this.playerX,
+        boss.z - this.playerZ
+      );
+
+      if (this.bossIntroTimer > 0 && this.bossIntroMeta) {
+        bossIntro = {
+          enemyId: this.bossIntroMeta.enemyId,
+          name: this.bossIntroMeta.name,
+          callsign: this.bossIntroMeta.callsign,
+          directionLabel,
+          distanceMeters: distMeters,
+          tip: this.bossIntroMeta.tip,
+          accentColor: this.bossIntroMeta.accentColor,
+          progress: clamp(1 - this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration), 0, 1),
+        };
+      }
+
+      // Project Boss world position to screen for persistent off-screen directional pointer
+      this.tempBossProjVec.set(boss.x, boss.y + 2.0, boss.z).project(this.camera);
+      let nx = this.tempBossProjVec.x;
+      let ny = this.tempBossProjVec.y;
+      const behind = this.tempBossProjVec.z > 1;
+      if (behind) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const offscreen = behind || Math.abs(nx) > 0.88 || Math.abs(ny) > 0.82;
+      const sxRaw = nx * 0.5 + 0.5;
+      const syRaw = -ny * 0.5 + 0.5;
+      const dxScreen = sxRaw - 0.5;
+      const dyScreen = syRaw - 0.5;
+      const angleDeg = (Math.atan2(dyScreen, dxScreen) * 180) / Math.PI;
+      // Clamp onto clean viewport perimeter box
+      const halfW = 0.43;
+      const halfH = 0.34;
+      const scaleEdge = Math.max(
+        Math.abs(dxScreen) / halfW,
+        Math.abs(dyScreen) / halfH,
+        1
+      );
+      const clampedX = clamp(0.5 + dxScreen / scaleEdge, 0.08, 0.92);
+      const topFloor = Math.abs(clampedX - 0.5) < 0.24 ? 0.23 : 0.14;
+      const clampedY = clamp(0.5 + dyScreen / scaleEdge, topFloor, 0.80);
+
+      bossLocator = {
+        name: bCfg.name,
+        directionLabel,
+        distanceMeters: distMeters,
+        screenX: clampedX,
+        screenY: clampedY,
+        angleDeg,
+        offscreen,
+        accentColor: bCfg.accentColor || '#ef4444',
       };
     }
 
@@ -9421,6 +9678,8 @@ export class GameEngine implements IGameController {
       synergies,
 
       activeBoss,
+      bossIntro,
+      bossLocator,
       activeTransmission: this.narrative.getActiveTransmission(),
       discoveredLogToast: this.narrative.getActiveLogToast(),
       activeAchievementToast: this.activeAchievementToast,
@@ -9761,6 +10020,10 @@ export class GameEngine implements IGameController {
 
     if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
       e.preventDefault();
+      if (this.bossIntroTimer > 0 && e.code === 'Space') {
+        this.skipBossIntro();
+        return;
+      }
       this.triggerDash();
       return;
     }
@@ -9897,6 +10160,7 @@ export class GameEngine implements IGameController {
         try {
           for (let i = this.enemies.length - 1; i >= 0; i--) {
             const e = this.enemies[i];
+            if (!e || e.hp <= 0) continue;
             e.shield = 0;
             const exactKillDmg = Math.ceil(e.hp / Math.max(0.15, 1 - e.armor)) + 1;
             this.damageEnemy(e, exactKillDmg, 'player', false);
@@ -9941,7 +10205,7 @@ export class GameEngine implements IGameController {
         };
       },
       damageBeacon: (amount: number) => {
-        this.damageBeaconInternal(amount);
+        this.damageBeaconInternal(amount, true);
         this.checkEndConditions();
         this.broadcastSnapshot();
       },
@@ -10012,6 +10276,61 @@ export class GameEngine implements IGameController {
           : this.worldVaults.find((v) => v.state === 'sealed');
         if (!target) return false;
         return this.awakenVaultEntity(target);
+      },
+      testWave10ChainKill: () => {
+        // Regression test for V9.0: Wave 10 Boss + 14 chilled clustered enemies + Cryo Shatter 4pc chain-kill!
+        this.waveNumber = TOTAL_CAMPAIGN_WAVES;
+        this.isEndless = false;
+        this.currentWaveConfig = getWaveConfig(TOTAL_CAMPAIGN_WAVES);
+        this.phase = 'night';
+        this.activeSpawnGroups = [];
+        this.bossIntroTimer = 0;
+        for (let i = this.enemies.length - 1; i >= 0; i--) {
+          const e = this.enemies[i];
+          if (!e.isGuardian && !e.vaultId) {
+            this.entitiesRoot.remove(e.rig.group);
+            disposeObject3D(e.rig.group);
+            this.enemies.splice(i, 1);
+          }
+        }
+        // Grant Cryo Shatter 4pc Evolution flag (triggering nested shatter explosions)
+        this.upgradeSystem.addUpgrade('cryo_tipped_rounds');
+        this.upgradeSystem.addUpgrade('cryo_vent_dash');
+        this.upgradeSystem.addUpgrade('rail_piercer');
+        this.upgradeSystem.addUpgrade('permafrost_emitters');
+
+        // Spawn Wave 10 Boss + 14 tightly clustered chilled enemies around (0, -18)
+        const boss = this.spawnEnemyAt('overlord_leviathan', 0, -18, 1.0);
+        this.bossIntroTimer = 0;
+        boss.hp = 50;
+        boss.shield = 0;
+        boss.chillTimer = 4.0;
+        boss.freezeTimer = 2.0;
+
+        for (let k = 0; k < 14; k++) {
+          const ang = (k / 14) * Math.PI * 2;
+          const rad = 1.2 + (k % 3) * 0.9;
+          const m = this.spawnEnemyAt('skitterling', Math.cos(ang) * rad, -18 + Math.sin(ang) * rad, 1.0);
+          m.hp = 35;
+          m.shield = 0;
+          m.chillTimer = 4.0;
+          m.freezeTimer = 2.0;
+        }
+
+        // Kill the Boss with real (non-debug) damage so Cryo Shatter 4pc chains across all 14 enemies!
+        this.isDebugKill = false;
+        this.damageEnemy(boss, 200, 'player', true, undefined, '#22d3ee');
+        for (const rem of this.enemies.slice()) {
+          if (!rem.isGuardian && !rem.vaultId && rem.hp > 0) {
+            this.damageEnemy(rem, 9999, 'player', false);
+          }
+        }
+        this.updateWaveDirector(0.016);
+        this.broadcastSnapshot();
+        return {
+          enemiesAfter: this.enemies.filter((e) => !e.isGuardian && !e.vaultId).length,
+          screen: this.screen,
+        };
       },
       getRenderStats: () => ({
         calls: this.renderer.info.render.calls,

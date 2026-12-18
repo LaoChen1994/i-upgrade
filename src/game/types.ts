@@ -193,6 +193,28 @@ export interface BossHudSnapshot {
   activeSkillName: string | null;
 }
 
+export interface BossIntroSnapshot {
+  enemyId: EnemyId;
+  name: string;
+  callsign: string;
+  directionLabel: string;
+  distanceMeters: number;
+  tip: string;
+  accentColor: string;
+  progress: number; // 0..1
+}
+
+export interface BossLocatorSnapshot {
+  name: string;
+  directionLabel: string;
+  distanceMeters: number;
+  screenX: number; // 0..1 normalized viewport
+  screenY: number; // 0..1 normalized viewport
+  angleDeg: number; // arrow rotation in degrees (0 = right, 90 = down)
+  offscreen: boolean;
+  accentColor: string;
+}
+
 export interface MinimapBlip {
   x: number;
   z: number;
@@ -361,6 +383,8 @@ export interface GameStateSnapshot {
 
   // Boss & Narrative
   activeBoss: BossHudSnapshot | null;
+  bossIntro: BossIntroSnapshot | null;
+  bossLocator: BossLocatorSnapshot | null;
   activeTransmission: NarrativeTransmission | null;
   discoveredLogToast: FieldLogEntry | null;
   activeAchievementToast: AchievementConfig | null;

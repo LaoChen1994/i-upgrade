@@ -49,6 +49,7 @@ export interface IGameController {
   triggerOrbitalStrikeMode(): void;
   triggerOverclockPulse(): void;
   triggerSuperweapon(): boolean;
+  skipBossIntro(): void;
   setTouchMoveVector(dx: number, dz: number): void;
   adjustCameraZoom(delta: number): void;
 
