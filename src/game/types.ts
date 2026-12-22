@@ -204,6 +204,15 @@ export interface BossIntroSnapshot {
   progress: number; // 0..1
 }
 
+export interface OnboardingProgressSnapshot {
+  moved: boolean;
+  builtTower: boolean;
+  usedSkill: boolean;
+  startedWave: boolean;
+  completedCount: number;
+  rewardGranted: boolean;
+}
+
 export interface BossLocatorSnapshot {
   name: string;
   directionLabel: string;
@@ -385,6 +394,7 @@ export interface GameStateSnapshot {
   activeBoss: BossHudSnapshot | null;
   bossIntro: BossIntroSnapshot | null;
   bossLocator: BossLocatorSnapshot | null;
+  onboarding: OnboardingProgressSnapshot;
   activeTransmission: NarrativeTransmission | null;
   discoveredLogToast: FieldLogEntry | null;
   activeAchievementToast: AchievementConfig | null;
