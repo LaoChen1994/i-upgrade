@@ -170,6 +170,24 @@ const TEMP_VEC3 = new THREE.Vector3();
 const TEMP_VEC3_B = new THREE.Vector3();
 const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+// Cinematic Title Screen (frames Hero Mech + Ark Beacon in open right 56% viewport)
+const TITLE_CAM_BASE_X = -6.0;
+const TITLE_CAM_BASE_Y = 5.4;
+const TITLE_CAM_BASE_Z = 20.6;
+const TITLE_LOOK_BASE_X = -4.0;
+const TITLE_LOOK_BASE_Y = 4.1;
+const TITLE_LOOK_BASE_Z = 4.2;
+const TITLE_HERO_YAW = -0.24;
+
+// Armory 3D Showcase (low 3/4 hero portrait in open left 52%, facing away from Beacon)
+const ARMORY_CAM_X = -5.08;
+const ARMORY_CAM_Y = 2.55;
+const ARMORY_CAM_Z = 4.94;
+const ARMORY_LOOK_X = -1.23;
+const ARMORY_LOOK_Y = 1.35;
+const ARMORY_LOOK_Z = 10.26;
+const ARMORY_HERO_YAW = -1.94;
+
 function createEmptyRunStats(): RunStats {
   return {
     score: 0,
@@ -201,6 +219,8 @@ export class GameEngine implements IGameController {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly beaconLight: THREE.PointLight;
   private readonly playerLight: THREE.PointLight;
+  private readonly armoryKeyLight: THREE.PointLight;
+  private readonly armoryRimLight: THREE.PointLight;
 
   // World Groups & Art Systems
   private environment!: WastelandEnvironment;
@@ -263,7 +283,7 @@ export class GameEngine implements IGameController {
   private disposed = false;
   private lastFrameMs = 0;
   private simTime = 0;
-  private dioramaAngle = 0.4;
+  private dioramaAngle = 0;
   private nightFactor = 0.15;
   private broadcastAccum = 0;
   private fpsSmoothed = 60;
@@ -274,8 +294,12 @@ export class GameEngine implements IGameController {
   // Camera State
   private zoomHeight = 22.5;
   private readonly cameraTarget = new THREE.Vector3(0, 0, 8.5);
-  private readonly titleCamLookAt = new THREE.Vector3(0, 3.8, 0);
-  private armoryShowcaseYaw = 0.28;
+  private readonly titleCamLookAt = new THREE.Vector3(
+    TITLE_LOOK_BASE_X,
+    TITLE_LOOK_BASE_Y,
+    TITLE_LOOK_BASE_Z
+  );
+  private armoryShowcaseYaw = TITLE_HERO_YAW;
   private cameraShake = 0;
 
   // Input State
@@ -574,8 +598,8 @@ export class GameEngine implements IGameController {
     const width = this.container.clientWidth || window.innerWidth || 1280;
     const height = this.container.clientHeight || window.innerHeight || 720;
     this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 950);
-    this.camera.position.set(0, 20, 25);
-    this.camera.lookAt(0, 3.5, 0);
+    this.camera.position.set(TITLE_CAM_BASE_X, TITLE_CAM_BASE_Y, TITLE_CAM_BASE_Z + 0.85);
+    this.camera.lookAt(TITLE_LOOK_BASE_X, TITLE_LOOK_BASE_Y, TITLE_LOOK_BASE_Z);
 
     // Lights
     this.hemiLight = new THREE.HemisphereLight(DAY_HEMI_SKY, DAY_HEMI_GROUND, 1.15);
@@ -601,6 +625,16 @@ export class GameEngine implements IGameController {
     this.playerLight = new THREE.PointLight('#7dd3fc', 2.4, 18, 1.5);
     this.playerLight.position.set(0, 2.6, 8.5);
     this.scene.add(this.playerLight);
+
+    // Dedicated Armory Mech-Bay Studio Lights (warm golden key + crisp cool cyan rim)
+    // Intensity remains 0 outside Armory to avoid WebGL shader recompiles on mode toggle.
+    this.armoryKeyLight = new THREE.PointLight('#ffe4b5', 0, 15, 1.35);
+    this.armoryKeyLight.position.set(-2.5, 3.65, 5.2);
+    this.scene.add(this.armoryKeyLight);
+
+    this.armoryRimLight = new THREE.PointLight('#38bdf8', 0, 14, 1.35);
+    this.armoryRimLight.position.set(2.8, 3.15, 10.7);
+    this.scene.add(this.armoryRimLight);
 
     // Shared Projectile Resources (HDR-boosted for crisp UnrealBloom glow)
     const bulletGeo = new THREE.CapsuleGeometry(0.11, 0.52, 4, 8);
@@ -948,6 +982,8 @@ export class GameEngine implements IGameController {
     this.isArmoryPreviewing = false;
     this.armoryPreviewYaw = 0;
     this.armoryDragActive = false;
+    this.armoryKeyLight.intensity = 0;
+    this.armoryRimLight.intensity = 0;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.funnelBitsTimer = 0.6;
@@ -1221,6 +1257,8 @@ export class GameEngine implements IGameController {
     this.isArmoryPreviewing = false;
     this.armoryPreviewYaw = 0;
     this.armoryDragActive = false;
+    this.armoryKeyLight.intensity = 0;
+    this.armoryRimLight.intensity = 0;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.equippedBackUnit = profile.equippedGear.back_unit;
@@ -1259,7 +1297,11 @@ export class GameEngine implements IGameController {
     this.playerX = 0;
     this.playerZ = 8.5;
     this.playerAimAngle = 0;
-    this.titleCamLookAt.set(0, 3.8, 0);
+    this.dioramaAngle = 0;
+    this.armoryShowcaseYaw = TITLE_HERO_YAW;
+    this.titleCamLookAt.set(TITLE_LOOK_BASE_X, TITLE_LOOK_BASE_Y, TITLE_LOOK_BASE_Z);
+    this.camera.position.set(TITLE_CAM_BASE_X, TITLE_CAM_BASE_Y, TITLE_CAM_BASE_Z + 0.85);
+    this.camera.lookAt(this.titleCamLookAt);
     this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear, profile.equipmentRanks);
     this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
@@ -2188,6 +2230,19 @@ export class GameEngine implements IGameController {
       this.recomputePowerGrid();
     } else {
       this.powerProducedMw = this.computeTitlePowerProducedMw();
+      // Immediately orient newly selected Mech toward the active Title or Armory camera
+      if (this.isArmoryPreviewing) {
+        this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+        this.armoryPreviewYaw = 0;
+      } else {
+        this.armoryShowcaseYaw = TITLE_HERO_YAW;
+      }
+      const accent = MECHS[id]?.accentColor ?? '#38bdf8';
+      this.survivorRig.group.position.set(0, 0, 8.5);
+      this.survivorRig.update(this.simTime, 0, 0, this.armoryShowcaseYaw, false, 0);
+      this.survivorRig.group.rotation.y = this.armoryShowcaseYaw;
+      this.vfx.spawnShockwave(new THREE.Vector3(0, 0.24, 8.5), 3.9, accent, 0.44);
+      this.vfx.spawnBurst(new THREE.Vector3(0, 1.35, 8.5), accent, 14, 6.5, 0.22);
     }
     audioEngine.playWeaponSwitch();
     this.broadcastSnapshot();
@@ -2294,10 +2349,15 @@ export class GameEngine implements IGameController {
     if (this.isArmoryPreviewing === active) return;
     this.isArmoryPreviewing = active;
     if (active) {
+      this.armoryDragActive = false;
+      this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+      this.armoryPreviewYaw = 0;
       this.survivorRig.setEvolutionTier(this.armoryPreviewEvoTier);
+      this.survivorRig.group.rotation.y = ARMORY_HERO_YAW;
     } else {
       this.armoryDragActive = false;
       this.armoryPreviewYaw = 0;
+      this.armoryShowcaseYaw = TITLE_HERO_YAW;
       const actualTier =
         this.screen === 'title' ? 0 : getEvolutionTierForLevel(this.level);
       this.survivorRig.setEvolutionTier(actualTier);
@@ -2423,6 +2483,19 @@ export class GameEngine implements IGameController {
       this.recomputePowerGrid();
     } else {
       this.powerProducedMw = this.computeTitlePowerProducedMw();
+      // Immediately orient newly selected Mech toward the active Title or Armory camera
+      if (this.isArmoryPreviewing) {
+        this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+        this.armoryPreviewYaw = 0;
+      } else {
+        this.armoryShowcaseYaw = TITLE_HERO_YAW;
+      }
+      const accent = MECHS[profile.selectedMechId]?.accentColor ?? '#38bdf8';
+      this.survivorRig.group.position.set(0, 0, 8.5);
+      this.survivorRig.update(this.simTime, 0, 0, this.armoryShowcaseYaw, false, 0);
+      this.survivorRig.group.rotation.y = this.armoryShowcaseYaw;
+      this.vfx.spawnShockwave(new THREE.Vector3(0, 0.24, 8.5), 3.9, accent, 0.44);
+      this.vfx.spawnBurst(new THREE.Vector3(0, 1.35, 8.5), accent, 14, 6.5, 0.22);
     }
     audioEngine.playWeaponSwitch();
     this.broadcastSnapshot();
@@ -3003,28 +3076,38 @@ export class GameEngine implements IGameController {
     const smooth = 1 - Math.exp(-5.5 * dt);
 
     if (this.isArmoryPreviewing) {
-      // Dramatic Hero Close-Up framing the Mech on the LEFT side (angled clear of Beacon core glare)
-      TEMP_VEC3.set(3.2, 3.8, 14.8);
-      TEMP_VEC3_B.set(2.3, 1.5, 8.5);
-      this.camera.position.lerp(TEMP_VEC3, smooth);
-      this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
+      // Dramatic low 3/4 Hero Portrait framing Mech in left 52% over open dusk wasteland (clear of Beacon)
+      const armorySmooth = 1 - Math.exp(-7.2 * dt);
+      TEMP_VEC3.set(ARMORY_CAM_X, ARMORY_CAM_Y, ARMORY_CAM_Z);
+      TEMP_VEC3_B.set(ARMORY_LOOK_X, ARMORY_LOOK_Y, ARMORY_LOOK_Z);
+      this.camera.position.lerp(TEMP_VEC3, armorySmooth);
+      this.titleCamLookAt.lerp(TEMP_VEC3_B, armorySmooth);
       this.camera.lookAt(this.titleCamLookAt);
       if (!this.armoryDragActive) {
-        this.armoryShowcaseYaw += dt * 0.36;
+        this.armoryShowcaseYaw += dt * 0.22;
       }
     } else {
-      this.dioramaAngle += dt * 0.14;
-      const radius = 27.5;
-      const camX = Math.cos(this.dioramaAngle) * radius;
-      const camZ = Math.sin(this.dioramaAngle) * radius;
-      TEMP_VEC3.set(camX, 18.5 + Math.sin(this.simTime * 0.45) * 1.1, camZ);
-      TEMP_VEC3_B.set(0, 3.8, 0);
+      // Hero Title Diorama: subtle front-corridor parallax framing Mech + Ark Beacon in open right 56%
+      this.dioramaAngle += dt * 0.28;
+      const swayX = Math.sin(this.dioramaAngle) * 1.9;
+      const swayY = Math.sin(this.dioramaAngle * 0.72) * 0.38;
+      const swayZ = Math.cos(this.dioramaAngle * 0.85) * 0.85;
+      TEMP_VEC3.set(
+        TITLE_CAM_BASE_X + swayX,
+        TITLE_CAM_BASE_Y + swayY,
+        TITLE_CAM_BASE_Z + swayZ
+      );
+      TEMP_VEC3_B.set(
+        TITLE_LOOK_BASE_X + swayX * 0.22,
+        TITLE_LOOK_BASE_Y,
+        TITLE_LOOK_BASE_Z
+      );
       this.camera.position.lerp(TEMP_VEC3, smooth);
       this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
       this.camera.lookAt(this.titleCamLookAt);
       this.armoryShowcaseYaw = lerpAngle(
         this.armoryShowcaseYaw,
-        Math.sin(this.simTime * 0.5) * 0.35,
+        TITLE_HERO_YAW + Math.sin(this.simTime * 0.48) * 0.14,
         smooth
       );
     }
@@ -3071,10 +3154,11 @@ export class GameEngine implements IGameController {
     this.sunLight.color.copy(DAY_SUN_COLOR).lerp(targetSun, nf);
     this.sunLight.intensity = lerp(2.55, 1.52, nf);
 
+    const armoryStudioActive = this.screen === 'title' && this.isArmoryPreviewing;
     this.hemiLight.color.copy(DAY_HEMI_SKY).lerp(NIGHT_HEMI_SKY, nf);
     this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nf);
     this.hemiLight.intensity = lerp(1.28, 1.05, nf);
-    this.scene.environmentIntensity = lerp(0.98, 0.56, nf);
+    this.scene.environmentIntensity = armoryStudioActive ? 1.24 : lerp(0.98, 0.56, nf);
 
     // Keep shadow frustum anchored smoothly between Outpost and Player
     const focusX = this.screen === 'title' ? 0 : this.playerX * 0.45;
@@ -3094,9 +3178,21 @@ export class GameEngine implements IGameController {
     }
     this.beaconLight.intensity = 5.5 + nf * 4.5 + Math.sin(this.simTime * 3.0) * 0.6;
 
-    this.playerLight.position.set(this.playerX, 2.8, this.playerZ);
-    this.playerLight.intensity =
-      this.screen === 'title' && this.isArmoryPreviewing ? 5.2 : 2.2 + nf * 4.2;
+    const mechX = this.screen === 'title' ? 0 : this.playerX;
+    const mechZ = this.screen === 'title' ? 8.5 : this.playerZ;
+    this.playerLight.position.set(mechX, 2.8, mechZ);
+    this.playerLight.intensity = armoryStudioActive ? 3.4 : 2.2 + nf * 4.2;
+
+    // Dedicated Armory Studio Lighting Boost (warm key + cool cyan rim, smoothly zeroed outside Armory)
+    const studioSmooth = 1 - Math.exp(-7.5 * dt);
+    const targetKey = armoryStudioActive ? 7.6 : 0;
+    const targetRim = armoryStudioActive ? 6.8 : 0;
+    this.armoryKeyLight.intensity = lerp(this.armoryKeyLight.intensity, targetKey, studioSmooth);
+    this.armoryRimLight.intensity = lerp(this.armoryRimLight.intensity, targetRim, studioSmooth);
+    if (!armoryStudioActive && this.armoryKeyLight.intensity < 0.02) {
+      this.armoryKeyLight.intensity = 0;
+      this.armoryRimLight.intensity = 0;
+    }
   }
 
   private updateAmbientDust(_dt: number): void {
@@ -3140,8 +3236,10 @@ export class GameEngine implements IGameController {
     const desiredZ = this.playerZ + clamp(Number.isFinite(leadZ) ? leadZ : 0, -3.5, 3.5);
 
     let camHeight = this.zoomHeight;
+    let offsetZMult = 0.8846; // (0, 26, 23) at zoomHeight = 26
+    let lookY = 0.8;
 
-    // V9.0 Boss Arrival Cinematic Camera Pan -> Spotlight Hold -> Smooth Return
+    // V9.0 Boss Arrival Cinematic Camera Pan -> Full-Body Hero Framing -> Smooth Return
     if (this.bossIntroTimer > 0) {
       const liveBoss =
         this.bossIntroBossUid !== null
@@ -3159,23 +3257,37 @@ export class GameEngine implements IGameController {
         const p = 1 - this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration);
         const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
+        // Scale pullback, elevation & vertical target from Boss height so head/crown never clip
+        const bCfg = ENEMIES[liveBoss.enemyId];
+        const scaleFactor = clamp((bCfg.visualScale - 2.4) / 1.5, 0, 1.2);
+        const introHeight = Math.max(
+          this.zoomHeight + 1.8 + scaleFactor * 4.2,
+          23.5 + scaleFactor * 3.8 + (bCfg.isFlying ? 1.2 : 0)
+        );
+        const introOffsetZMult = 0.8846 + (0.195 + scaleFactor * 0.065);
+        const introLookY = 2.0 + scaleFactor * 0.85 + (bCfg.isFlying ? 0.35 : 0);
+
+        let introBlend = 1;
         if (p < 0.24) {
           const t = smoothstep(p / 0.24);
+          introBlend = t;
           this.cameraTarget.x = lerp(this.bossIntroStartX, this.bossIntroTargetX, t);
           this.cameraTarget.z = lerp(this.bossIntroStartZ, this.bossIntroTargetZ, t);
-          camHeight = lerp(this.zoomHeight, Math.max(18.5, this.zoomHeight - 3.6), t);
         } else if (p < 0.76) {
           const holdT = (p - 0.24) / 0.52;
           const drift = Math.sin(holdT * Math.PI) * 1.2;
           this.cameraTarget.x = this.bossIntroTargetX + drift;
           this.cameraTarget.z = this.bossIntroTargetZ;
-          camHeight = Math.max(18.5, this.zoomHeight - 3.6);
         } else {
           const t = smoothstep((p - 0.76) / 0.24);
+          introBlend = 1 - t;
           this.cameraTarget.x = lerp(this.bossIntroTargetX, desiredX, t);
           this.cameraTarget.z = lerp(this.bossIntroTargetZ, desiredZ, t);
-          camHeight = lerp(Math.max(18.5, this.zoomHeight - 3.6), this.zoomHeight, t);
         }
+
+        camHeight = lerp(this.zoomHeight, introHeight, introBlend);
+        offsetZMult = lerp(0.8846, introOffsetZMult, introBlend);
+        lookY = lerp(0.8, introLookY, introBlend);
 
         if (this.bossIntroTimer <= 0) {
           this.bossIntroBossUid = null;
@@ -3199,13 +3311,13 @@ export class GameEngine implements IGameController {
       shakeY = (Math.random() - 0.5) * 2 * amp;
     }
 
-    const offsetZ = camHeight * 0.8846; // (0, 26, 23) at zoomHeight = 26
+    const offsetZ = camHeight * offsetZMult;
     this.camera.position.set(
       this.cameraTarget.x + shakeX,
       camHeight + shakeY,
       this.cameraTarget.z + offsetZ
     );
-    this.camera.lookAt(this.cameraTarget.x, 0.8, this.cameraTarget.z);
+    this.camera.lookAt(this.cameraTarget.x, lookY, this.cameraTarget.z);
   }
 
   private addCameraShake(amount: number): void {
@@ -5469,7 +5581,21 @@ export class GameEngine implements IGameController {
     this.dispatchBuilderDrone(snapped.x, 1.3, snapped.z);
 
     audioEngine.playBuild();
-    this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    // Avoid cluttering the center wave banner with redundant tower name popups during build/day phase
+    let suppressBuildLabel = false;
+    if (this.bannerTimer > 0 && this.phase === 'day') {
+      TEMP_VEC3_B.set(snapped.x, 1.75, snapped.z).project(this.camera);
+      const w = this.container.clientWidth || window.innerWidth || 1280;
+      const h = this.container.clientHeight || window.innerHeight || 720;
+      const sx = (TEMP_VEC3_B.x * 0.5 + 0.5) * w;
+      const sy = (-TEMP_VEC3_B.y * 0.5 + 0.5) * h;
+      if (Math.abs(sx - w * 0.5) < w * 0.25 && sy > h * 0.17 && sy < h * 0.39) {
+        suppressBuildLabel = true;
+      }
+    }
+    if (!suppressBuildLabel) {
+      this.spawnFloatingText(snapped.x, 1.75, snapped.z, cfg.name, cfg.accentColor, 0.88);
+    }
     this.markOnboardingStep('builtTower');
     this.broadcastSnapshot();
     return true;
@@ -8210,6 +8336,15 @@ export class GameEngine implements IGameController {
       duration: 0.95,
     };
     this.projectFloatingText(ev);
+    // Light anti-collision vertical stagger so rapid popups never stack illegibly
+    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+      const other = this.floatingTexts[i];
+      if (other.age > 0.45) continue;
+      if (Math.abs(other.screenX - ev.screenX) < 54 && Math.abs(other.screenY - ev.screenY) < 22) {
+        ev.worldY += 0.52;
+        this.projectFloatingText(ev);
+      }
+    }
     this.floatingTexts.push(ev);
   }
 
@@ -8240,6 +8375,15 @@ export class GameEngine implements IGameController {
     const height = this.container.clientHeight || window.innerHeight || 720;
     ft.screenX = (TEMP_VEC3_B.x * 0.5 + 0.5) * width;
     ft.screenY = (-TEMP_VEC3_B.y * 0.5 + 0.5) * height;
+    // Keep floating labels clear of the center wave banner while active
+    if (
+      this.bannerTimer > 0 &&
+      Math.abs(ft.screenX - width * 0.5) < width * 0.23 &&
+      ft.screenY > height * 0.19 &&
+      ft.screenY < height * 0.36
+    ) {
+      ft.screenY = ft.screenY < height * 0.275 ? height * 0.175 : height * 0.38;
+    }
     ft.visible = inFront && ft.screenX >= -60 && ft.screenX <= width + 60 && ft.screenY >= -40 && ft.screenY <= height + 40;
   }
 

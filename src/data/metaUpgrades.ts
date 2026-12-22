@@ -233,7 +233,7 @@ export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   endless_rush: {
     id: 'endless_rush',
     name: '极速爽刷',
-    callsign: 'ASHEN OVERDRIVE',
+    callsign: 'OVERDRIVE',
     description: '开局多送钱 + 免费抽 1 张强化卡，资源经验狂涨，碎片 +60%！',
     accentColor: '#c084fc',
     enemyHpMult: 1.2,
