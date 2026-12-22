@@ -19,14 +19,14 @@ interface BloomPreset {
 
 const BLOOM_PRESETS: Record<'high' | 'medium', BloomPreset> = {
   high: {
-    threshold: 0.94,
-    strength: 0.36,
-    radius: 0.34,
+    threshold: 0.90,
+    strength: 0.38,
+    radius: 0.36,
   },
   medium: {
-    threshold: 0.98,
-    strength: 0.24,
-    radius: 0.26,
+    threshold: 0.94,
+    strength: 0.26,
+    radius: 0.28,
   },
 };
 
@@ -38,10 +38,10 @@ const BLOOM_PRESETS: Record<'high' | 'medium', BloomPreset> = {
  * Generates a real prefiltered PBR Image-Based Lighting (IBL) reflection map via
  * `THREE.PMREMGenerator` over a bespoke procedural desert/studio dome:
  * - Warm terracotta/amber sunlit wasteland horizon & ground bounce
- * - Cool slate-azure twilight zenith sky
- * - High-HDR desert sun reflector disc for crisp specular glints on titanium & chitin
- * - Cool cyan studio rim card opposite the sun for clear silhouette separation
- * - Subtle overhead fill card so isometric top bevels gleam cleanly
+ * - Deep twilight indigo-slate zenith sky for high metallic bevel contrast
+ * - High-HDR desert sun reflector disc for crisp specular glints on ceramic, titanium & chitin
+ * - Cool twilight-cyan studio rim card opposite the sun for clear silhouette separation
+ * - Balanced overhead fill & subtle front tungsten kick so isometric armor bevels gleam cleanly
  *
  * Assign the returned texture to `scene.environment` and dispose it when tearing down the scene.
  */
@@ -61,11 +61,11 @@ export function createWastelandEnvironmentMap(
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      uZenithColor: { value: new THREE.Color('#1c2d4a') },
-      uMidSkyColor: { value: new THREE.Color('#6b83a3') },
-      uHorizonColor: { value: new THREE.Color('#e6a972') },
-      uGroundColor: { value: new THREE.Color('#5c3d2b') },
-      uNadirColor: { value: new THREE.Color('#241812') },
+      uZenithColor: { value: new THREE.Color('#14243e') },
+      uMidSkyColor: { value: new THREE.Color('#5e7a9c') },
+      uHorizonColor: { value: new THREE.Color('#eaa66c') },
+      uGroundColor: { value: new THREE.Color('#5b3b28') },
+      uNadirColor: { value: new THREE.Color('#1e1410') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -87,27 +87,31 @@ export function createWastelandEnvironmentMap(
         float y = vDir.y;
         vec3 col;
         if (y >= 0.0) {
-          float midT = smoothstep(0.0, 0.34, y);
-          float topT = smoothstep(0.28, 0.92, y);
+          float midT = smoothstep(0.0, 0.32, y);
+          float topT = smoothstep(0.24, 0.90, y);
           col = mix(uHorizonColor, uMidSkyColor, midT);
           col = mix(col, uZenithColor, topT);
         } else {
-          float gT = smoothstep(0.0, -0.35, y);
-          float nT = smoothstep(-0.25, -0.95, y);
+          float gT = smoothstep(0.0, -0.34, y);
+          float nT = smoothstep(-0.24, -0.94, y);
           col = mix(uHorizonColor * 0.72, uGroundColor, gT);
           col = mix(col, uNadirColor, nT);
         }
 
-        // Subtle warm desert sun scattering glow around key azimuth
+        // Crisp desert horizon reflection band (gives metallic bevels an authentic horizon line)
+        float horizonGlow = exp(-pow(y * 7.5, 2.0));
+        col += vec3(0.42, 0.25, 0.12) * horizonGlow;
+
+        // Warm desert sun scattering lobe + sharp specular sun glint around key azimuth
         vec3 sunDir = normalize(vec3(0.58, 0.64, 0.42));
         float sunDot = max(0.0, dot(vDir, sunDir));
-        col += vec3(1.5, 1.05, 0.62) * pow(sunDot, 10.0) * 1.1;
-        col += vec3(3.2, 2.35, 1.45) * pow(sunDot, 64.0);
+        col += vec3(1.65, 1.12, 0.64) * pow(sunDot, 12.0) * 1.18;
+        col += vec3(4.2, 2.95, 1.75) * pow(sunDot, 96.0);
 
-        // Cool cyan-blue rim scattering opposite the sun
+        // Cool twilight-cyan rim scattering opposite the sun for crisp silhouette separation
         vec3 rimDir = normalize(vec3(-0.62, 0.38, -0.52));
         float rimDot = max(0.0, dot(vDir, rimDir));
-        col += vec3(0.42, 0.76, 1.18) * pow(rimDot, 6.0) * 0.75;
+        col += vec3(0.38, 0.86, 1.42) * pow(rimDot, 7.5) * 0.95;
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -137,22 +141,25 @@ export function createWastelandEnvironmentMap(
     tempMats.push(mat);
   };
 
-  // High-energy warm golden sun key card (crisp metallic specular highlight)
-  addSoftbox(14, 14, [26, 32, 20], [5.8, 4.3, 2.7]);
+  // High-energy warm golden desert-sun key card (razor-crisp titanium & ceramic specular highlight)
+  addSoftbox(13, 13, [26, 31, 20], [6.4, 4.55, 2.75]);
 
   // Warm amber horizon desert bounce strip (gives lower metallic bevels rich ochre warmth)
-  addSoftbox(42, 7, [22, 4, -22], [1.9, 1.25, 0.78]);
+  addSoftbox(44, 6, [24, 4.5, -18], [2.15, 1.35, 0.78]);
 
-  // Cool twilight cyan rim softbox (contrasts warm sun on gunmetal & alien carapace)
-  addSoftbox(24, 15, [-28, 18, -24], [1.25, 2.15, 3.4]);
+  // Cool twilight-cyan rim softbox (contrasts warm sun on brushed ceramic, gunmetal & chitin)
+  addSoftbox(26, 14, [-28, 17, -24], [1.35, 2.48, 3.85]);
 
-  // Subtle overhead studio fill strip so top armor plates read clearly from isometric camera
-  addSoftbox(26, 26, [-4, 42, 6], [1.35, 1.48, 1.72]);
+  // Sculpted overhead cool-neutral fill strip so top armor plates read clearly from isometric camera
+  addSoftbox(24, 18, [-6, 42, 8], [1.24, 1.44, 1.78]);
 
-  // Secondary warm terracotta ground bounce card beneath
-  addSoftbox(38, 38, [0, -34, 0], [0.85, 0.54, 0.36]);
+  // Subtle low-angle front-left warm tungsten kick (glints cleanly across chest armor & gun barrels)
+  addSoftbox(16, 6, [-18, 5, 24], [1.42, 0.96, 0.60]);
 
-  const envRT = pmrem.fromScene(envScene, 0.035);
+  // Secondary warm terracotta desert ground bounce card beneath
+  addSoftbox(38, 38, [0, -34, 0], [0.84, 0.52, 0.34]);
+
+  const envRT = pmrem.fromScene(envScene, 0.025);
   const envTexture = envRT.texture;
 
   // Clean up temporary geometry, materials, and generator (keep envRT.texture alive!)

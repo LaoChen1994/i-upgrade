@@ -24,6 +24,7 @@ import {
   getGlowSpriteTexture,
   getSciFiArmorPBR,
   getSolarCellTexture,
+  getWastelandPBR,
 } from './textures';
 import { createRangeRingMesh } from './rangeRing';
 import { createTowerMesh } from './towers';
@@ -79,6 +80,70 @@ interface CachedResourceMeshSpec {
 const resourceStaticCache = new Map<'scrap' | 'crystal', CachedResourceMeshSpec[]>();
 const pickupPrototypeCache = new Map<'scrap' | 'crystal' | 'xp' | 'heal', THREE.Group>();
 
+// ============================================================================
+// Cached Grounded Dark Radial Contact Shadow Discs (Zero Per-Entity Allocs)
+// ============================================================================
+
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+let cachedContactShadowGeo: THREE.PlaneGeometry | null = null;
+const contactShadowMatCache = new Map<number, THREE.MeshBasicMaterial>();
+
+function getContactShadowTexture(): THREE.CanvasTexture {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const cx = size * 0.5;
+  const grad = ctx.createRadialGradient(cx, cx, 3, cx, cx, cx);
+  grad.addColorStop(0.0, 'rgba(10, 7, 5, 0.82)');
+  grad.addColorStop(0.42, 'rgba(12, 9, 7, 0.50)');
+  grad.addColorStop(0.75, 'rgba(14, 10, 8, 0.18)');
+  grad.addColorStop(1.0, 'rgba(14, 10, 8, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  cachedContactShadowTex = tex;
+  return tex;
+}
+
+function createContactShadowDisc(diameter: number, opacity: number, yOffset = 0.025): THREE.Mesh {
+  if (!cachedContactShadowGeo) {
+    cachedContactShadowGeo = new THREE.PlaneGeometry(1, 1);
+    cachedContactShadowGeo.rotateX(-Math.PI / 2);
+    cachedContactShadowGeo.userData.shared = true;
+  }
+  const key = Math.round(opacity * 100);
+  let mat = contactShadowMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      color: '#120d0a',
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    mat.userData.shared = true;
+    contactShadowMatCache.set(key, mat);
+  }
+  const disc = new THREE.Mesh(cachedContactShadowGeo, mat);
+  disc.name = 'GroundedContactShadow';
+  disc.position.y = yOffset;
+  disc.scale.set(diameter, 1, diameter);
+  disc.castShadow = false;
+  disc.receiveShadow = false;
+  disc.renderOrder = 1;
+  return disc;
+}
+
 export function createResourceNodeMesh(
   kind: 'scrap' | 'crystal' | 'relic' | 'field_log'
 ): ResourceNodeRig {
@@ -96,38 +161,54 @@ export function createResourceNodeMesh(
 
   switch (kind) {
     // ------------------------------------------------------------------------
-    // A. SCRAP — Downed Sci-Fi Rover / Dropship Wreckage + Amber Salvage Diode
+    // A. SCRAP — Weathered Industrial Military Wreckage / Supply Pod + Salvage Beacon
     // ------------------------------------------------------------------------
     case 'scrap': {
-      const rustArmorPBR = getSciFiArmorPBR('#7c4a2d', '#f59e0b', true);
+      const rustArmorPBR = getSciFiArmorPBR('#614435', '#8c6542', true);
+      const wastelandPBR = getWastelandPBR();
       const hullMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#e6cfc2',
+          color: '#d4beb0',
           map: rustArmorPBR.map,
           bumpMap: rustArmorPBR.bumpMap,
-          bumpScale: 0.055,
+          bumpScale: 0.06,
           roughnessMap: rustArmorPBR.roughnessMap,
-          roughness: 0.44,
-          metalness: 0.72,
+          roughness: 0.56,
+          metalness: 0.68,
         })
       );
 
       const darkGirderMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#383230',
-          roughness: 0.56,
-          metalness: 0.78,
+          color: '#2c292b',
+          roughness: 0.54,
+          metalness: 0.8,
+        })
+      );
+
+      const supplyPodMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#5a636d',
+          map: rustArmorPBR.map,
+          bumpMap: rustArmorPBR.bumpMap,
+          bumpScale: 0.05,
+          roughness: 0.52,
+          metalness: 0.72,
         })
       );
 
       const scorchedDirtMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#5c4033',
-          roughness: 0.94,
-          metalness: 0.06,
+          color: '#593e30',
+          bumpMap: wastelandPBR.bumpMap,
+          bumpScale: 0.25,
+          roughness: 0.95,
+          metalness: 0.05,
+          flatShading: true,
         })
       );
 
@@ -136,15 +217,21 @@ export function createResourceNodeMesh(
         new THREE.MeshStandardMaterial({
           color: '#fef08a',
           emissive: '#f59e0b',
-          emissiveIntensity: 1.9,
+          emissiveIntensity: 1.45,
           roughness: 0.14,
           metalness: 0.2,
         })
       );
 
+      // Grounded dark radial contact shadow disc (zero floating / pasted-on look)
+      const scrapShadow = createContactShadowDisc(4.2, 0.64, 0.025);
+      group.add(scrapShadow);
+      animatedNodes.push(scrapShadow);
+
       const cachedSpecs = resourceStaticCache.get('scrap');
       const matsBySlot: Record<string, THREE.Material> = {
         hull: hullMat,
+        pod: supplyPodMat,
         girder: darkGirderMat,
         dirt: scorchedDirtMat,
       };
@@ -160,60 +247,102 @@ export function createResourceNodeMesh(
       } else {
         cacheMatMap = new Map<THREE.Material, string>([
           [hullMat, 'hull'],
+          [supplyPodMat, 'pod'],
           [darkGirderMat, 'girder'],
           [scorchedDirtMat, 'dirt'],
         ]);
 
-      // Impact dirt berm mound
+      // Sculpted impact dirt berm + displaced earth clods embedding wreckage into desert floor
       const mound = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.35, 1.72, 0.26, 9),
+        new THREE.CylinderGeometry(1.18, 1.78, 0.24, 9),
         scorchedDirtMat
       );
-      mound.position.y = 0.12;
+      mound.position.y = 0.11;
       group.add(mound);
 
-      // Tilted oxidized dropship hull bulkhead slab
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2 + 0.35;
+        const r = 1.15 + (i % 3) * 0.24;
+        const clod = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.28 + (i % 2) * 0.11, 0),
+          scorchedDirtMat
+        );
+        clod.scale.set(1.45, 0.48 + (i % 3) * 0.12, 1.15);
+        clod.position.set(Math.cos(a) * r, 0.09, Math.sin(a) * r);
+        clod.rotation.set(i * 0.4, a, i * 0.25);
+        group.add(clod);
+      }
+
+      // Tilted oxidized military supply-pod / dropship hull bulkhead slab
       const mainHull = new THREE.Mesh(
         createBeveledExtrude(
           [
-            [-0.95, 0],
+            [-0.96, 0],
             [0.88, 0],
-            [0.64, 1.05],
-            [-0.42, 1.25],
-            [-1.08, 0.52],
+            [0.66, 1.06],
+            [-0.44, 1.24],
+            [-1.08, 0.54],
           ],
-          0.95,
+          0.98,
           0.05,
           0.05
         ),
         hullMat
       );
-      mainHull.position.set(-0.18, 0.22, -0.05);
-      mainHull.rotation.set(0.18, 0.42, -0.34);
+      mainHull.position.set(-0.2, 0.2, -0.06);
+      mainHull.rotation.set(0.18, 0.42, -0.32);
       scaleContainer.add(mainHull);
 
-      // Secondary torn armored wing panel resting against wreckage
+      // Heavy bolted steel rib bands clamping across the supply pod hull
+      for (const ribX of [-0.52, 0.16]) {
+        const hullRib = new THREE.Mesh(
+          new THREE.BoxGeometry(0.14, 1.14, 1.08),
+          darkGirderMat
+        );
+        hullRib.position.set(-0.2 + ribX * 0.85, 0.68, -0.06 + ribX * 0.32);
+        hullRib.rotation.set(0.18, 0.42, -0.32);
+        scaleContainer.add(hullRib);
+      }
+
+      // Half-buried military supply cargo crate leaning on the starboard flank
+      const supplyCrate = new THREE.Mesh(
+        new THREE.BoxGeometry(0.86, 0.56, 0.68),
+        supplyPodMat
+      );
+      supplyCrate.position.set(-0.62, 0.3, 0.62);
+      supplyCrate.rotation.set(0.14, -0.52, 0.24);
+      scaleContainer.add(supplyCrate);
+
+      const crateStrap = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 0.14, 0.72),
+        darkGirderMat
+      );
+      crateStrap.position.copy(supplyCrate.position);
+      crateStrap.rotation.copy(supplyCrate.rotation);
+      scaleContainer.add(crateStrap);
+
+      // Secondary torn armored wing / bulkhead hatch panel resting against wreckage
       const wingPlate = new THREE.Mesh(
         createBeveledExtrude(
           [
-            [-0.65, 0],
-            [0.65, 0],
-            [0.42, 0.92],
-            [-0.52, 0.78],
+            [-0.68, 0],
+            [0.68, 0],
+            [0.44, 0.96],
+            [-0.54, 0.8],
           ],
           0.16,
           0.025,
           0.025
         ),
-        hullMat
+        supplyPodMat
       );
-      wingPlate.position.set(0.62, 0.16, 0.42);
+      wingPlate.position.set(0.64, 0.16, 0.44);
       wingPlate.rotation.set(-0.48, -0.65, 0.22);
       scaleContainer.add(wingPlate);
 
       // Broken turbine intake ring with bent fan blades
       const turbineGroup = new THREE.Group();
-      turbineGroup.position.set(0.46, 0.62, -0.34);
+      turbineGroup.position.set(0.46, 0.62, -0.36);
       turbineGroup.rotation.set(0.32, 0.55, 0.28);
       scaleContainer.add(turbineGroup);
 
@@ -254,13 +383,13 @@ export function createResourceNodeMesh(
 
       // Protruding twisted steel structural girders
       const girderSpecs: Array<[number, number, number, number, number, number, number]> = [
-        [-0.58, 0.86, 0.42, 0.45, 0.22, 0.52, 1.35],
-        [0.12, 0.98, 0.18, -0.32, 0.5, -0.44, 1.18],
-        [-0.36, 0.48, -0.68, 0.72, -0.3, 0.16, 1.05],
+        [-0.58, 0.86, 0.42, 0.45, 0.22, 0.52, 1.32],
+        [0.12, 0.98, 0.18, -0.32, 0.5, -0.44, 1.15],
+        [-0.36, 0.48, -0.68, 0.72, -0.3, 0.16, 1.02],
       ];
       for (const [x, y, z, rx, ry, rz, len] of girderSpecs) {
         const girder = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, len, 0.14),
+          new THREE.BoxGeometry(0.11, len, 0.13),
           darkGirderMat
         );
         girder.position.set(x, y, z);
@@ -268,33 +397,40 @@ export function createResourceNodeMesh(
         scaleContainer.add(girder);
       }
 
-      // Glowing amber salvage beacon diode pulsing on top mast
+      // Armored salvage beacon mast with protective lamp guard collar
       const beaconMast = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.03, 0.045, 0.72, 6),
+        new THREE.CylinderGeometry(0.035, 0.055, 0.78, 6),
         darkGirderMat
       );
       beaconMast.position.set(-0.22, 1.48, -0.04);
-      beaconMast.rotation.z = -0.18;
+      beaconMast.rotation.z = -0.16;
       scaleContainer.add(beaconMast);
+
+      const beaconGuard = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.14, 0.1, 6),
+        darkGirderMat
+      );
+      beaconGuard.position.set(-0.16, 1.78, -0.04);
+      scaleContainer.add(beaconGuard);
       }
 
       const beaconDiode = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.13, 0),
+        new THREE.OctahedronGeometry(0.12, 0),
         beaconDiodeMat
       );
-      beaconDiode.position.set(-0.15, 1.86, -0.04);
+      beaconDiode.position.set(-0.15, 1.9, -0.04);
       scaleContainer.add(beaconDiode);
 
       const diodeHaloMat = new THREE.SpriteMaterial({
         map: getGlowSpriteTexture(),
-        color: '#fbbf24',
+        color: '#f59e0b',
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.55,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const diodeHalo = new THREE.Sprite(diodeHaloMat);
-      diodeHalo.scale.set(1.55, 1.55, 1);
+      diodeHalo.scale.set(1.35, 1.35, 1);
       diodeHalo.position.copy(beaconDiode.position);
       scaleContainer.add(diodeHalo);
 
@@ -302,52 +438,80 @@ export function createResourceNodeMesh(
       animators.push((time, _dt, hpRatio) => {
         const s = 0.48 + Math.max(0, Math.min(1, hpRatio)) * 0.52;
         scaleContainer.scale.setScalar(s);
-        const pulse = 0.5 + 0.5 * Math.sin(time * 4.8);
-        beaconDiodeMat.emissiveIntensity = 1.2 + pulse * 1.3;
-        diodeHaloMat.opacity = 0.42 + pulse * 0.46;
-        beaconDiode.rotation.y = time * 1.6;
+        // Crisp industrial salvage beacon double-blink pulse
+        const cycle = (time * 0.95) % 1.0;
+        const blink = cycle < 0.14 || (cycle > 0.22 && cycle < 0.34) ? 1.0 : 0.18;
+        beaconDiodeMat.emissiveIntensity = 0.55 + blink * 1.45;
+        diodeHaloMat.opacity = 0.18 + blink * 0.52;
+        beaconDiode.rotation.y = time * 1.4;
       });
       break;
     }
 
     // ------------------------------------------------------------------------
-    // B. CRYSTAL — Volcanic Obsidian Crater + 8 Faceted Spires + Orbiting Shards
+    // B. CRYSTAL — Layered Jagged Basalt Crater + Faceted Quartz Crystal Spires
     // ------------------------------------------------------------------------
     case 'crystal': {
+      const wastelandPBR = getWastelandPBR();
       const obsidianMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#1b1e28',
-          roughness: 0.56,
-          metalness: 0.28,
+          color: '#202633',
+          bumpMap: wastelandPBR.bumpMap,
+          bumpScale: 0.32,
+          roughness: 0.84,
+          metalness: 0.18,
+          flatShading: true,
         })
       );
 
+      const basaltRimMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#2e3848',
+          bumpMap: wastelandPBR.bumpMap,
+          bumpScale: 0.28,
+          roughness: 0.88,
+          metalness: 0.14,
+          flatShading: true,
+        })
+      );
+
+      // Refined faceted crystalline quartz (specular highlights + luminous inner depth without white blowout)
       const crystalMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#67e8f9',
-          emissive: '#06b6d4',
-          emissiveIntensity: 1.75,
-          roughness: 0.12,
-          metalness: 0.22,
+          color: '#3ec6dc',
+          emissive: '#0891b2',
+          emissiveIntensity: 0.72,
+          roughness: 0.16,
+          metalness: 0.18,
+          flatShading: true,
         })
       );
 
+      // Luminous core crystal heart (subtle selective bloom on central hero spire & shards)
       const brightTipMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#cffafe',
+          color: '#9eeef8',
           emissive: '#22d3ee',
-          emissiveIntensity: 2.05,
-          roughness: 0.1,
+          emissiveIntensity: 1.08,
+          roughness: 0.16,
           metalness: 0.18,
+          flatShading: true,
         })
       );
+
+      // Grounded dark radial contact shadow disc
+      const crystalShadow = createContactShadowDisc(3.9, 0.64, 0.025);
+      group.add(crystalShadow);
+      animatedNodes.push(crystalShadow);
 
       const cachedCrystalSpecs = resourceStaticCache.get('crystal');
       const crystalMatsBySlot: Record<string, THREE.Material> = {
         obsidian: obsidianMat,
+        basalt: basaltRimMat,
         crystal: crystalMat,
         brightTip: brightTipMat,
       };
@@ -363,127 +527,156 @@ export function createResourceNodeMesh(
       } else {
         cacheMatMap = new Map<THREE.Material, string>([
           [obsidianMat, 'obsidian'],
+          [basaltRimMat, 'basalt'],
           [crystalMat, 'crystal'],
           [brightTipMat, 'brightTip'],
         ]);
 
-      // Volcanic obsidian crater rock base sculpted from jagged rock ring
-      const craterBase = new THREE.Mesh(
-        new THREE.CylinderGeometry(1.05, 1.56, 0.42, 7),
+      // Sculpted layered jagged dark-basalt rock crater cradling the quartz cluster
+      const innerBed = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.92, 1.48, 0.34, 8),
         obsidianMat
       );
-      craterBase.position.y = 0.2;
-      group.add(craterBase);
+      innerBed.position.y = 0.16;
+      group.add(innerBed);
 
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + 0.3;
-        const boulder = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(0.36 + (i % 2) * 0.1, 0),
-          obsidianMat
+      // 8 asymmetric jagged layered dark-basalt rock crags forming an organic crater rim
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + (i % 2) * 0.18;
+        const rad = 0.96 + (i % 3) * 0.16;
+        const crag = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.42 + (i % 3) * 0.08, 0),
+          i % 2 === 0 ? obsidianMat : basaltRimMat
         );
-        boulder.scale.set(1.25, 0.65, 1.0);
-        boulder.position.set(
-          Math.cos(a) * 1.02,
-          0.22,
-          Math.sin(a) * 1.02
+        crag.scale.set(1.32, 0.56 + (i % 3) * 0.18, 0.92);
+        crag.position.set(
+          Math.cos(a) * rad,
+          0.18 + (i % 2) * 0.08,
+          Math.sin(a) * rad
         );
-        boulder.rotation.set(i * 0.7, a, 0.2);
-        group.add(boulder);
+        crag.rotation.set(Math.sin(a) * 0.34, a + 0.4, -Math.cos(a) * 0.34);
+        group.add(crag);
+
+        // Lower outer fractured basalt scree wedge stepping down smoothly into desert dirt
+        const wedge = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.28, 0),
+          basaltRimMat
+        );
+        wedge.scale.set(1.5, 0.34, 1.1);
+        wedge.position.set(
+          Math.cos(a + 0.35) * (rad + 0.42),
+          0.08,
+          Math.sin(a + 0.35) * (rad + 0.42)
+        );
+        wedge.rotation.set(0.15, a, -0.15);
+        group.add(wedge);
       }
 
-      // Luminous inner crater pool seam
+      // Recessed luminous mineral vein fissure bed at crater heart
       const seamDisc = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.68, 0.76, 0.08, 7),
+        new THREE.CylinderGeometry(0.62, 0.72, 0.06, 7),
         crystalMat
       );
-      seamDisc.position.y = 0.42;
+      seamDisc.position.y = 0.34;
       group.add(seamDisc);
 
-      // 8 asymmetric multi-faceted angled crystal spires (5/6-sided tapered cones)
+      // 9 asymmetric faceted crystalline quartz spires (hexagonal/pentagonal shafts + pointed tips)
       const spireSpecs: Array<[number, number, number, number, number, number, number, number]> = [
         // [x, z, radius, height, sides, rx, rz, ry]
-        [0.0, 0.0, 0.36, 2.38, 6, 0.06, -0.05, 0.2],
-        [0.44, 0.22, 0.25, 1.72, 5, 0.28, -0.34, 0.8],
-        [-0.46, 0.26, 0.24, 1.62, 6, 0.32, 0.3, 1.5],
-        [0.14, -0.48, 0.23, 1.55, 5, -0.36, -0.14, 2.1],
-        [-0.48, -0.36, 0.2, 1.32, 5, -0.34, 0.38, 0.4],
-        [0.64, -0.26, 0.18, 1.18, 6, -0.26, -0.5, 2.8],
-        [-0.12, 0.58, 0.19, 1.15, 5, 0.48, 0.12, 1.1],
-        [0.42, 0.58, 0.14, 0.88, 5, 0.52, -0.42, 0.6],
+        [0.0, 0.0, 0.34, 2.34, 6, 0.06, -0.05, 0.2],
+        [0.42, 0.22, 0.24, 1.72, 6, 0.26, -0.32, 0.8],
+        [-0.44, 0.24, 0.23, 1.64, 5, 0.3, 0.28, 1.5],
+        [0.14, -0.46, 0.22, 1.54, 6, -0.34, -0.14, 2.1],
+        [-0.46, -0.34, 0.19, 1.32, 5, -0.32, 0.36, 0.4],
+        [0.62, -0.24, 0.17, 1.18, 6, -0.26, -0.48, 2.8],
+        [-0.12, 0.56, 0.18, 1.14, 5, 0.46, 0.12, 1.1],
+        [0.4, 0.56, 0.14, 0.9, 5, 0.5, -0.42, 0.6],
+        [-0.56, 0.02, 0.15, 0.98, 6, 0.12, 0.48, 2.3],
       ];
 
       spireSpecs.forEach(([x, z, r, h, sides, rx, rz, ry], idx) => {
         const spireGroup = new THREE.Group();
-        spireGroup.position.set(x, 0.34, z);
+        spireGroup.position.set(x, 0.28, z);
         spireGroup.rotation.set(rx, ry, rz);
 
-        // Lower hexagonal prism shaft + pointed crystal termination
-        const shaftH = h * 0.55;
-        const tipH = h * 0.45;
+        // Tapered hexagonal/pentagonal quartz shaft + sharp crystal pyramid termination
+        const shaftH = h * 0.58;
+        const tipH = h * 0.42;
         const mat = idx === 0 ? brightTipMat : crystalMat;
 
         const shaft = new THREE.Mesh(
-          new THREE.CylinderGeometry(r * 0.88, r, shaftH, sides),
+          new THREE.CylinderGeometry(r * 0.84, r, shaftH, sides),
           mat
         );
         shaft.position.y = shaftH * 0.5;
         spireGroup.add(shaft);
 
         const tip = new THREE.Mesh(
-          new THREE.CylinderGeometry(0, r * 0.88, tipH, sides),
+          new THREE.CylinderGeometry(0, r * 0.84, tipH, sides),
           mat
         );
         tip.position.y = shaftH + tipH * 0.5;
         spireGroup.add(tip);
 
+        // Dark basalt mineral collar anchoring the crystal root into the crater rock
+        if (idx < 4) {
+          const collar = new THREE.Mesh(
+            new THREE.CylinderGeometry(r * 1.12, r * 1.28, 0.22, sides),
+            obsidianMat
+          );
+          collar.position.y = 0.08;
+          spireGroup.add(collar);
+        }
+
         scaleContainer.add(spireGroup);
       });
       }
 
-      // 2 tiny orbiting levitating crystal shards
+      // 2 slender orbiting levitating crystal shards
       const orbitGroup = new THREE.Group();
-      orbitGroup.position.y = 1.68;
+      orbitGroup.position.y = 1.66;
       scaleContainer.add(orbitGroup);
 
       const shards: THREE.Mesh[] = [];
       for (let i = 0; i < 2; i++) {
         const a = i * Math.PI;
         const shard = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.14, 0),
+          new THREE.OctahedronGeometry(0.13, 0),
           brightTipMat
         );
-        shard.scale.set(0.62, 1.75, 0.62);
-        shard.position.set(Math.cos(a) * 0.92, i === 0 ? 0.18 : -0.14, Math.sin(a) * 0.92);
+        shard.scale.set(0.58, 1.72, 0.58);
+        shard.position.set(Math.cos(a) * 0.9, i === 0 ? 0.18 : -0.14, Math.sin(a) * 0.9);
         orbitGroup.add(shard);
         shards.push(shard);
       }
 
-      // Soft turquoise HDR glow halo
+      // Restrained turquoise atmospheric glow halo (preserves crisp crystal facets)
       const crystalHaloMat = new THREE.SpriteMaterial({
         map: getGlowSpriteTexture(),
         color: '#22d3ee',
         transparent: true,
-        opacity: 0.68,
+        opacity: 0.4,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
       const crystalHalo = new THREE.Sprite(crystalHaloMat);
-      crystalHalo.scale.set(3.2, 3.2, 1);
-      crystalHalo.position.y = 1.45;
+      crystalHalo.scale.set(2.8, 2.8, 1);
+      crystalHalo.position.y = 1.42;
       scaleContainer.add(crystalHalo);
 
       animatedNodes.push(orbitGroup);
       animators.push((time, dt, hpRatio) => {
         const s = 0.45 + Math.max(0, Math.min(1, hpRatio)) * 0.55;
         scaleContainer.scale.setScalar(s);
-        orbitGroup.rotation.y += dt * 1.45;
+        orbitGroup.rotation.y += dt * 1.4;
         shards.forEach((sh, i) => {
-          sh.rotation.y = time * 2.6 + i;
-          sh.position.y = (i === 0 ? 0.18 : -0.14) + Math.sin(time * 3.4 + i * 2.2) * 0.14;
+          sh.rotation.y = time * 2.4 + i;
+          sh.position.y = (i === 0 ? 0.18 : -0.14) + Math.sin(time * 3.2 + i * 2.2) * 0.13;
         });
-        const shimmer = 0.5 + 0.5 * Math.sin(time * 3.1);
-        crystalMat.emissiveIntensity = 1.55 + shimmer * 0.35;
-        crystalHaloMat.opacity = 0.52 + shimmer * 0.24;
+        const shimmer = 0.5 + 0.5 * Math.sin(time * 2.9);
+        crystalMat.emissiveIntensity = 0.62 + shimmer * 0.24;
+        brightTipMat.emissiveIntensity = 0.94 + shimmer * 0.26;
+        crystalHaloMat.opacity = 0.3 + shimmer * 0.16;
       });
       break;
     }
@@ -525,6 +718,11 @@ export function createResourceNodeMesh(
           metalness: 0.2,
         })
       );
+
+      // Grounded dark radial contact shadow disc under the re-entry crater
+      const relicShadow = createContactShadowDisc(4.1, 0.62, 0.025);
+      group.add(relicShadow);
+      animatedNodes.push(relicShadow);
 
       // Scorched crater ring on ground
       const craterRim = new THREE.Mesh(
@@ -704,14 +902,19 @@ export function createResourceNodeMesh(
       const solarWingMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#ffffff',
+          color: '#344960',
           map: getSolarCellTexture(),
-          emissive: '#1e3a8a',
-          emissiveIntensity: 0.35,
-          roughness: 0.18,
-          metalness: 0.55,
+          emissive: '#0c2542',
+          emissiveIntensity: 0.2,
+          roughness: 0.2,
+          metalness: 0.76,
         })
       );
+
+      // Grounded dark radial contact shadow disc beneath tripod feet
+      const logShadow = createContactShadowDisc(2.55, 0.58, 0.025);
+      group.add(logShadow);
+      animatedNodes.push(logShadow);
 
       const cyanLedMat = registerFlashable(
         flashables,
@@ -1010,11 +1213,12 @@ export function createPickupMesh(
   } else if (kind === 'crystal') {
     // Double-terminated faceted cyan aether crystal shard
     const shardMat = new THREE.MeshStandardMaterial({
-      color: '#a5f3fc',
-      emissive: '#06b6d4',
-      emissiveIntensity: 1.85,
-      roughness: 0.1,
-      metalness: 0.22,
+      color: '#67e8f9',
+      emissive: '#0891b2',
+      emissiveIntensity: 1.18,
+      roughness: 0.16,
+      metalness: 0.18,
+      flatShading: true,
     });
 
     const crystalGroup = new THREE.Group();
@@ -1149,8 +1353,12 @@ export function createPickupMesh(
     group.add(halo);
   }
 
-  // Merge static sub-meshes & mark shared so every enemy drop is a 0-alloc clone
-  mergeStaticMeshesInGroup(group);
+  // Grounded dark radial contact shadow disc resting at world y ≈ 0.025 when pickup settles at y = 0.45
+  const pickupShadow = createContactShadowDisc(0.92, 0.48, -0.425);
+  group.add(pickupShadow);
+
+  // Merge static sub-meshes (skipping shared contact shadow) & mark shared so every enemy drop is a 0-alloc clone
+  mergeStaticMeshesInGroup(group, { skip: [pickupShadow] });
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.geometry.userData.shared = true;

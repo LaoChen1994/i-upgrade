@@ -359,6 +359,204 @@ function trackPBR(set: PBRTextureSet, cacheSet: Set<THREE.Texture>): PBRTextureS
 }
 
 // ============================================================================
+// Cached Outpost Military Deck PBR (No Harsh Stripes) & Grounded AO Decal Tex
+// ============================================================================
+
+let cachedOutpostDeckPBR: PBRTextureSet | null = null;
+let cachedGroundAOTexture: THREE.CanvasTexture | null = null;
+
+/**
+ * Generates a realistic weathered military titanium-concrete aerospace deck PBR set
+ * with chamfered dark-gunmetal panel seams, subtle grime/dust pooling, micro-scratches,
+ * and understated stenciled tactical alignment ticks (zero harsh cartoon stripes).
+ */
+function getOutpostMilitaryDeckPBR(): PBRTextureSet {
+  if (cachedOutpostDeckPBR) return cachedOutpostDeckPBR;
+
+  const size = 256;
+  const makeCanvas = () => {
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    return [c, c.getContext('2d')!] as const;
+  };
+
+  const [mapC, mapCtx] = makeCanvas();
+  const [bumpC, bumpCtx] = makeCanvas();
+  const [roughC, roughCtx] = makeCanvas();
+  const rng = createSeededRng(90417);
+
+  // Base dark weathered military titanium-slate deck
+  mapCtx.fillStyle = '#3d4550';
+  mapCtx.fillRect(0, 0, size, size);
+  bumpCtx.fillStyle = '#848484';
+  bumpCtx.fillRect(0, 0, size, size);
+  roughCtx.fillStyle = '#b4b4b4';
+  roughCtx.fillRect(0, 0, size, size);
+
+  // Brushed metallic horizontal micro-grain & subtle tonal variation
+  for (let i = 0; i < 190; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const len = 18 + rng() * 72;
+    const bright = rng() > 0.5;
+    mapCtx.strokeStyle = bright ? 'rgba(220, 232, 245, 0.045)' : 'rgba(12, 16, 22, 0.065)';
+    mapCtx.lineWidth = 0.8 + rng() * 1.1;
+    mapCtx.beginPath();
+    mapCtx.moveTo(x, y);
+    mapCtx.lineTo(x + len, y);
+    mapCtx.stroke();
+
+    roughCtx.strokeStyle = bright ? 'rgba(130, 130, 130, 0.22)' : 'rgba(200, 200, 200, 0.20)';
+    roughCtx.lineWidth = 1.2;
+    roughCtx.beginPath();
+    roughCtx.moveTo(x, y);
+    roughCtx.lineTo(x + len, y);
+    roughCtx.stroke();
+  }
+
+  // 2x2 interlocking heavy aerospace deck plates with beveled expansion seams
+  const plates: Array<[number, number, number, number]> = [
+    [6, 6, 118, 118],
+    [132, 6, 118, 118],
+    [6, 132, 118, 118],
+    [132, 132, 118, 118],
+  ];
+
+  for (let pIdx = 0; pIdx < plates.length; pIdx++) {
+    const [px, py, pw, ph] = plates[pIdx];
+    const shade = pIdx % 2 === 0 ? 'rgba(255, 255, 255, 0.025)' : 'rgba(0, 0, 0, 0.035)';
+
+    // Dark recessed expansion seam groove
+    mapCtx.strokeStyle = 'rgba(12, 16, 22, 0.72)';
+    mapCtx.lineWidth = 3;
+    mapCtx.strokeRect(px - 2, py - 2, pw + 4, ph + 4);
+    bumpCtx.strokeStyle = '#202020';
+    bumpCtx.lineWidth = 4;
+    bumpCtx.strokeRect(px - 2, py - 2, pw + 4, ph + 4);
+    roughCtx.strokeStyle = '#e6e6e6';
+    roughCtx.lineWidth = 4;
+    roughCtx.strokeRect(px - 2, py - 2, pw + 4, ph + 4);
+
+    // Subtle plate tonal offset
+    mapCtx.fillStyle = shade;
+    mapCtx.fillRect(px, py, pw, ph);
+    bumpCtx.fillStyle = '#9c9c9c';
+    bumpCtx.fillRect(px + 2, py + 2, pw - 4, ph - 4);
+
+    // Subtle worn chamfer highlight along top/left bevel edge
+    mapCtx.strokeStyle = 'rgba(176, 192, 208, 0.16)';
+    mapCtx.lineWidth = 1.2;
+    mapCtx.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
+    roughCtx.strokeStyle = '#767676';
+    roughCtx.lineWidth = 2;
+    roughCtx.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
+
+    // 4 recessed tie-down anchor bolts per deck plate
+    for (const bx of [px + 10, px + pw - 10]) {
+      for (const by of [py + 10, py + ph - 10]) {
+        mapCtx.fillStyle = 'rgba(14, 18, 24, 0.65)';
+        mapCtx.beginPath();
+        mapCtx.arc(bx, by, 3.0, 0, Math.PI * 2);
+        mapCtx.fill();
+        mapCtx.fillStyle = 'rgba(148, 162, 178, 0.45)';
+        mapCtx.beginPath();
+        mapCtx.arc(bx, by, 1.5, 0, Math.PI * 2);
+        mapCtx.fill();
+
+        bumpCtx.fillStyle = '#303030';
+        bumpCtx.beginPath();
+        bumpCtx.arc(bx, by, 3.0, 0, Math.PI * 2);
+        bumpCtx.fill();
+      }
+    }
+  }
+
+  // Subtle low-contrast stenciled tactical crosshairs & drainage louver slots
+  mapCtx.strokeStyle = 'rgba(162, 180, 196, 0.22)';
+  mapCtx.lineWidth = 1.4;
+  mapCtx.beginPath();
+  mapCtx.moveTo(120, 128);
+  mapCtx.lineTo(136, 128);
+  mapCtx.moveTo(128, 120);
+  mapCtx.lineTo(128, 136);
+  mapCtx.stroke();
+
+  // Subtle stenciled deck bay corner bracket ticks (weathered warm-grey, zero loud neon)
+  mapCtx.strokeStyle = 'rgba(186, 174, 152, 0.2)';
+  mapCtx.lineWidth = 1.6;
+  mapCtx.strokeRect(22, 22, 14, 4);
+  mapCtx.strokeRect(220, 230, 14, 4);
+
+  // Wind-blown wasteland ochre dust & subtle oil grime pooling near panel seams
+  for (let i = 0; i < 36; i++) {
+    const gx = rng() * size;
+    const gy = rng() * size;
+    const gr = 10 + rng() * 28;
+    const isDust = rng() > 0.42;
+    const grad = mapCtx.createRadialGradient(gx, gy, 1, gx, gy, gr);
+    grad.addColorStop(0, isDust ? 'rgba(138, 106, 80, 0.14)' : 'rgba(16, 18, 22, 0.16)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    mapCtx.fillStyle = grad;
+    mapCtx.beginPath();
+    mapCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+    mapCtx.fill();
+
+    const rGrad = roughCtx.createRadialGradient(gx, gy, 1, gx, gy, gr);
+    rGrad.addColorStop(0, 'rgba(232, 232, 232, 0.24)');
+    rGrad.addColorStop(1, 'rgba(232, 232, 232, 0)');
+    roughCtx.fillStyle = rGrad;
+    roughCtx.beginPath();
+    roughCtx.arc(gx, gy, gr, 0, Math.PI * 2);
+    roughCtx.fill();
+  }
+
+  const setup = (canvas: HTMLCanvasElement, srgb: boolean) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+
+  cachedOutpostDeckPBR = {
+    map: setup(mapC, true),
+    bumpMap: setup(bumpC, false),
+    roughnessMap: setup(roughC, false),
+  };
+  return cachedOutpostDeckPBR;
+}
+
+/** Cached soft dark radial contact AO decal texture for grounding wasteland rocks, ruins & props */
+function getGroundAODecalTexture(): THREE.CanvasTexture {
+  if (cachedGroundAOTexture) return cachedGroundAOTexture;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const cx = size * 0.5;
+  const grad = ctx.createRadialGradient(cx, cx, 4, cx, cx, cx);
+  grad.addColorStop(0.0, 'rgba(12, 8, 6, 0.82)');
+  grad.addColorStop(0.42, 'rgba(14, 10, 8, 0.54)');
+  grad.addColorStop(0.74, 'rgba(18, 12, 9, 0.20)');
+  grad.addColorStop(1.0, 'rgba(18, 12, 9, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  cachedGroundAOTexture = tex;
+  return tex;
+}
+
+// ============================================================================
 // Main Wasteland Environment Builder
 // ============================================================================
 
@@ -377,19 +575,27 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   // Acquire & register all shared procedural PBR texture sets
   const wastelandPBR = trackPBR(getWastelandPBR(), cachedTextures);
   const concretePBR = trackPBR(getConcreteDeckPBR(), cachedTextures);
-  const citadelArmorPBR = trackPBR(getSciFiArmorPBR('#4c5b6b', '#38bdf8', true), cachedTextures);
-  const bastionArmorPBR = trackPBR(getSciFiArmorPBR('#384452', '#fb923c', true), cachedTextures);
-  const cargoRustPBR = trackPBR(getSciFiArmorPBR('#6b3a24', '#f59e0b', true), cachedTextures);
-  const cargoSlatePBR = trackPBR(getSciFiArmorPBR('#3d5669', '#fb923c', true), cachedTextures);
-  const relaySteelPBR = trackPBR(getSciFiArmorPBR('#556577', '#38bdf8', true), cachedTextures);
-  const bunkerDoorPBR = trackPBR(getSciFiArmorPBR('#43505e', '#f59e0b', true), cachedTextures);
+  const outpostDeckPBR = trackPBR(getOutpostMilitaryDeckPBR(), cachedTextures);
+  const bastionArmorPBR = trackPBR(getSciFiArmorPBR('#323c47', '#4a5766', true), cachedTextures);
+  const cargoRustPBR = trackPBR(getSciFiArmorPBR('#6b3a24', '#8f623a', true), cachedTextures);
+  const cargoSlatePBR = trackPBR(getSciFiArmorPBR('#3d5669', '#5a7487', true), cachedTextures);
+  const relaySteelPBR = trackPBR(getSciFiArmorPBR('#556577', '#6c8094', true), cachedTextures);
+  const bunkerDoorPBR = trackPBR(getSciFiArmorPBR('#43505e', '#756854', true), cachedTextures);
 
   const glowTex = getGlowSpriteTexture();
   const smokeTex = getSoftSmokeTexture();
   const craterTex = getCraterDecalTexture();
+  const groundAOTex = getGroundAODecalTexture();
   cachedTextures.add(glowTex);
   cachedTextures.add(smokeTex);
   cachedTextures.add(craterTex);
+  cachedTextures.add(groundAOTex);
+
+  // Grounded dark radial AO skirt decals collected across rock outcrops, ruins & landmarks (+1 Draw Call)
+  const groundAODecals: Array<{ x: number; z: number; sx: number; sz: number; rotY: number }> = [];
+  const addGroundAO = (x: number, z: number, sx: number, sz = sx, rotY = 0): void => {
+    groundAODecals.push({ x, z, sx, sz, rotY });
+  };
 
   const halfArena = GAME_CONSTANTS.arenaHalfSize; // 90
   const plateauRadius = GAME_CONSTANTS.beaconPlateauRadius; // 22
@@ -750,6 +956,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     else slabColor.set('#3e2d40'); // Obsidian basalt
     slabColor.multiplyScalar(0.84 + rngGround() * 0.3);
     slabInstanced.setColorAt(placedSlabs, slabColor);
+    addGroundAO(sx, sz, scaleX * 2.55, scaleZ * 2.55, dummy.rotation.y);
     placedSlabs++;
   }
   slabInstanced.count = placedSlabs;
@@ -830,78 +1037,81 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   group.add(outpostGroup);
 
   const concreteDeckMat = new THREE.MeshStandardMaterial({
-    color: '#c4cdd6',
+    color: '#9ba2aa',
     map: concretePBR.map,
     bumpMap: concretePBR.bumpMap,
-    bumpScale: 0.22,
+    bumpScale: 0.24,
     roughnessMap: concretePBR.roughnessMap,
-    roughness: 0.95,
-    metalness: 0.22,
+    roughness: 0.94,
+    metalness: 0.16,
   });
 
+  // Weathered dark military gunmetal-titanium aerospace deck (zero cartoon cyan stripes!)
   const citadelArmorMat = new THREE.MeshStandardMaterial({
-    color: '#b8c7d6',
-    map: citadelArmorPBR.map,
-    bumpMap: citadelArmorPBR.bumpMap,
-    bumpScale: 0.26,
-    roughnessMap: citadelArmorPBR.roughnessMap,
-    roughness: 0.9,
-    metalness: 0.56,
+    color: '#959fa9',
+    map: outpostDeckPBR.map,
+    bumpMap: outpostDeckPBR.bumpMap,
+    bumpScale: 0.24,
+    roughnessMap: outpostDeckPBR.roughnessMap,
+    roughness: 0.84,
+    metalness: 0.48,
   });
 
   const bastionArmorMat = new THREE.MeshStandardMaterial({
-    color: '#b0bac4',
+    color: '#9aa4ae',
     map: bastionArmorPBR.map,
     bumpMap: bastionArmorPBR.bumpMap,
-    bumpScale: 0.28,
+    bumpScale: 0.26,
     roughnessMap: bastionArmorPBR.roughnessMap,
-    roughness: 0.88,
-    metalness: 0.62,
+    roughness: 0.86,
+    metalness: 0.58,
   });
 
   const darkTrimMat = new THREE.MeshStandardMaterial({
-    color: '#202833',
-    roughness: 0.48,
-    metalness: 0.72,
+    color: '#1c232d',
+    roughness: 0.5,
+    metalness: 0.74,
   });
 
+  // Low-glare tactical cyan recessed conduit guide lights (0.52-0.84 range, zero blinding neon)
   const cyanConduitMat = new THREE.MeshStandardMaterial({
-    color: '#38bdf8',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.85,
-    roughness: 0.22,
-    metalness: 0.18,
+    color: '#6bb4cf',
+    emissive: '#0e7490',
+    emissiveIntensity: 0.58,
+    roughness: 0.26,
+    metalness: 0.22,
   });
 
+  // Warm tungsten military perimeter floodlight sconce & beacon lens material
   const amberBeaconMat = new THREE.MeshStandardMaterial({
-    color: '#fed7aa',
-    emissive: '#fb923c',
-    emissiveIntensity: 1.15,
-    roughness: 0.2,
-    metalness: 0.15,
+    color: '#ffedd5',
+    emissive: '#d97706',
+    emissiveIntensity: 0.76,
+    roughness: 0.22,
+    metalness: 0.16,
   });
 
   const runwayLightEvenMat = new THREE.MeshStandardMaterial({
-    color: '#7dd3fc',
-    emissive: '#0ea5e9',
-    emissiveIntensity: 0.95,
-    roughness: 0.2,
-    metalness: 0.15,
+    color: '#fde68a',
+    emissive: '#d97706',
+    emissiveIntensity: 0.62,
+    roughness: 0.24,
+    metalness: 0.18,
   });
 
   const runwayLightOddMat = new THREE.MeshStandardMaterial({
     color: '#7dd3fc',
-    emissive: '#0284c7',
-    emissiveIntensity: 0.95,
-    roughness: 0.2,
-    metalness: 0.15,
+    emissive: '#0e7490',
+    emissiveIntensity: 0.58,
+    roughness: 0.24,
+    metalness: 0.18,
   });
 
   pulsingMaterials.push(
-    { mat: cyanConduitMat, baseEmissive: 0.78, nightBoost: 0.52, speed: 2.0, phase: 0.0 },
-    { mat: amberBeaconMat, baseEmissive: 1.35, nightBoost: 1.4, speed: 3.1, phase: 1.2 },
-    { mat: runwayLightEvenMat, baseEmissive: 1.2, nightBoost: 1.4, speed: 3.6, phase: 0.0 },
-    { mat: runwayLightOddMat, baseEmissive: 1.2, nightBoost: 1.4, speed: 3.6, phase: Math.PI }
+    { mat: cyanConduitMat, baseEmissive: 0.46, nightBoost: 0.26, speed: 1.8, phase: 0.0 },
+    { mat: amberBeaconMat, baseEmissive: 0.62, nightBoost: 0.42, speed: 2.6, phase: 1.2 },
+    { mat: runwayLightEvenMat, baseEmissive: 0.52, nightBoost: 0.28, speed: 3.0, phase: 0.0 },
+    { mat: runwayLightOddMat, baseEmissive: 0.48, nightBoost: 0.28, speed: 3.0, phase: Math.PI }
   );
 
   // Tier 1: Outer chamfered octagonal heavy concrete deck (r = 22m, flat top at y = 0.015)
@@ -915,22 +1125,22 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   const outerOctTopGeo = new THREE.CircleGeometry(plateauRadius, 8);
   outerOctTopGeo.rotateX(-Math.PI / 2);
   outerOctTopGeo.rotateY(Math.PI / 8);
-  applyPlanarXZUVs(outerOctTopGeo, 7.5);
+  applyPlanarXZUVs(outerOctTopGeo, 8.2);
   const outerOctTop = new THREE.Mesh(outerOctTopGeo, concreteDeckMat);
   outerOctTop.position.y = 0.015;
   outerOctTop.receiveShadow = true;
   outpostGroup.add(outerOctTop);
 
   // Subtle recessed octagonal expansion ring at r = 16.5m
-  const midRingGeo = new THREE.RingGeometry(16.1, 16.55, 8);
+  const midRingGeo = new THREE.RingGeometry(16.18, 16.58, 8);
   midRingGeo.rotateX(-Math.PI / 2);
   midRingGeo.rotateY(Math.PI / 8);
   const midRing = new THREE.Mesh(midRingGeo, darkTrimMat);
   midRing.position.y = 0.019;
   outpostGroup.add(midRing);
 
-  // Tier 2: Inner octagonal heavy titanium sci-fi armor core deck (r = 12.6m, y = 0.024)
-  const innerDeckBezelGeo = new THREE.RingGeometry(12.2, 12.95, 8);
+  // Tier 2: Inner octagonal weathered gunmetal-titanium aerospace core deck (r = 12.6m, y = 0.024)
+  const innerDeckBezelGeo = new THREE.RingGeometry(12.22, 12.92, 8);
   innerDeckBezelGeo.rotateX(-Math.PI / 2);
   innerDeckBezelGeo.rotateY(Math.PI / 8);
   const innerDeckBezel = new THREE.Mesh(innerDeckBezelGeo, darkTrimMat);
@@ -940,23 +1150,23 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   const innerDeckGeo = new THREE.CircleGeometry(12.35, 8);
   innerDeckGeo.rotateX(-Math.PI / 2);
   innerDeckGeo.rotateY(Math.PI / 8);
-  applyPlanarXZUVs(innerDeckGeo, 5.5);
+  applyPlanarXZUVs(innerDeckGeo, 6.2);
   const innerDeck = new THREE.Mesh(innerDeckGeo, citadelArmorMat);
   innerDeck.position.y = 0.024;
   innerDeck.receiveShadow = true;
   outpostGroup.add(innerDeck);
 
-  // Tier 3: Ark Beacon central energy collar & conduit ring (r = 5.5m)
-  const arkCollarGeo = new THREE.RingGeometry(4.9, 6.25, 16);
+  // Tier 3: Ark Beacon central energy collar & restrained tactical conduit ring (r = 5.5m)
+  const arkCollarGeo = new THREE.RingGeometry(4.88, 6.22, 16);
   arkCollarGeo.rotateX(-Math.PI / 2);
   const arkCollar = new THREE.Mesh(arkCollarGeo, darkTrimMat);
   arkCollar.position.y = 0.027;
   outpostGroup.add(arkCollar);
 
-  const conduitRingGeo = new THREE.RingGeometry(5.32, 5.78, 32);
+  const conduitRingGeo = new THREE.RingGeometry(5.44, 5.66, 32);
   conduitRingGeo.rotateX(-Math.PI / 2);
   const conduitRing = new THREE.Mesh(conduitRingGeo, cyanConduitMat);
-  conduitRing.position.y = 0.032;
+  conduitRing.position.y = 0.031;
   outpostGroup.add(conduitRing);
 
   // 8 heavy clamp plates anchoring the Ark Beacon conduit ring
@@ -969,50 +1179,66 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     outpostGroup.add(clamp);
   }
 
-  // Recessed glowing cyan power conduit strips radiating from Ark Beacon to all 4 cardinal causeways
-  // plus 4 diagonal feeder conduits to the diagonal bastion corners
-  const cardinalTrenchGeo = new THREE.BoxGeometry(0.68, 0.022, 24.8);
-  const cardinalStripGeo = new THREE.BoxGeometry(0.24, 0.026, 24.4);
+  // Dark gunmetal recessed deck cable channels with slender low-glare tactical guide strips
+  // and periodic armored floor grate cross-ties (zero thick distracting neon lines)
+  const cardinalTrenchGeo = new THREE.BoxGeometry(0.54, 0.02, 24.4);
+  const cardinalStripGeo = new THREE.BoxGeometry(0.11, 0.023, 24.0);
+  const channelCrossTieGeo = new THREE.BoxGeometry(0.62, 0.028, 0.34);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2;
     const conduitGrp = new THREE.Group();
     conduitGrp.rotation.y = a;
 
     const trench = new THREE.Mesh(cardinalTrenchGeo, darkTrimMat);
-    trench.position.set(0, 0.022, -18.2);
+    trench.position.set(0, 0.021, -18.2);
     conduitGrp.add(trench);
 
     const strip = new THREE.Mesh(cardinalStripGeo, cyanConduitMat);
-    strip.position.set(0, 0.028, -18.2);
+    strip.position.set(0, 0.025, -18.2);
     conduitGrp.add(strip);
+
+    for (let zTie = -8.2; zTie >= -28.0; zTie -= 3.6) {
+      const tie = new THREE.Mesh(channelCrossTieGeo, bastionArmorMat);
+      tie.position.set(0, 0.026, zTie);
+      conduitGrp.add(tie);
+    }
 
     outpostGroup.add(conduitGrp);
   }
 
-  const diagTrenchGeo = new THREE.BoxGeometry(0.46, 0.02, 15.2);
-  const diagStripGeo = new THREE.BoxGeometry(0.16, 0.024, 14.8);
+  const diagTrenchGeo = new THREE.BoxGeometry(0.36, 0.018, 14.8);
+  const diagStripGeo = new THREE.BoxGeometry(0.075, 0.022, 14.4);
+  const diagTieGeo = new THREE.BoxGeometry(0.42, 0.025, 0.28);
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const diagGrp = new THREE.Group();
     diagGrp.rotation.y = a;
 
     const trench = new THREE.Mesh(diagTrenchGeo, darkTrimMat);
-    trench.position.set(0, 0.021, -13.6);
+    trench.position.set(0, 0.02, -13.6);
     diagGrp.add(trench);
 
     const strip = new THREE.Mesh(diagStripGeo, cyanConduitMat);
-    strip.position.set(0, 0.026, -13.6);
+    strip.position.set(0, 0.024, -13.6);
     diagGrp.add(strip);
+
+    for (let zTie = -7.8; zTie >= -19.2; zTie -= 3.8) {
+      const tie = new THREE.Mesh(diagTieGeo, bastionArmorMat);
+      tie.position.set(0, 0.025, zTie);
+      diagGrp.add(tie);
+    }
 
     outpostGroup.add(diagGrp);
   }
 
-  // Chamfered outer retaining curbs along the 8 octagonal sides (wide cutouts on N/S/E/W for causeways)
+  // Beveled concrete-steel perimeter retaining curbs along the 8 octagonal sides (wide cutouts on N/S/E/W)
   const octApothem = plateauRadius * Math.cos(Math.PI / 8); // ~20.32m
   const octSideLen = 2 * plateauRadius * Math.sin(Math.PI / 8); // ~16.84m
-  const diagCurbGeo = new THREE.BoxGeometry(octSideLen - 2.4, 0.24, 0.72);
-  const cardCurbHalfGeo = new THREE.BoxGeometry((octSideLen - 7.6) * 0.5 - 1.1, 0.24, 0.72);
-  const curbCapGeo = new THREE.BoxGeometry(octSideLen - 2.6, 0.06, 0.44);
+  const diagCurbGeo = new THREE.BoxGeometry(octSideLen - 2.4, 0.26, 0.78);
+  const diagCurbBevelGeo = new THREE.BoxGeometry(octSideLen - 2.5, 0.08, 0.5);
+  const cardCurbHalfGeo = new THREE.BoxGeometry((octSideLen - 7.6) * 0.5 - 1.1, 0.26, 0.78);
+  const cardCurbBevelGeo = new THREE.BoxGeometry((octSideLen - 7.6) * 0.5 - 1.2, 0.08, 0.5);
+  const curbGussetGeo = new THREE.BoxGeometry(0.32, 0.3, 0.96);
 
   for (let i = 0; i < 8; i++) {
     const edgeAngle = (i / 8) * Math.PI * 2;
@@ -1025,40 +1251,59 @@ export function createWastelandEnvironment(): WastelandEnvironment {
       const halfSpan = (octSideLen - 7.6) * 0.5 - 1.1;
       const offsetX = 3.8 + halfSpan * 0.5;
       for (const side of [-1, 1]) {
-        const curb = new THREE.Mesh(cardCurbHalfGeo, bastionArmorMat);
-        curb.position.set(side * offsetX, 0.12, -octApothem - 0.12);
+        const curb = new THREE.Mesh(cardCurbHalfGeo, concreteDeckMat);
+        curb.position.set(side * offsetX, 0.13, -octApothem - 0.12);
         curb.castShadow = true;
         curb.receiveShadow = true;
         edgeGroup.add(curb);
+
+        const cap = new THREE.Mesh(cardCurbBevelGeo, darkTrimMat);
+        cap.position.set(side * offsetX, 0.28, -octApothem - 0.12);
+        edgeGroup.add(cap);
       }
     } else {
-      // Full diagonal fortified retaining curb
-      const curb = new THREE.Mesh(diagCurbGeo, bastionArmorMat);
-      curb.position.set(0, 0.12, -octApothem - 0.12);
+      // Full diagonal fortified beveled concrete-steel retaining curb
+      const curb = new THREE.Mesh(diagCurbGeo, concreteDeckMat);
+      curb.position.set(0, 0.13, -octApothem - 0.12);
       curb.castShadow = true;
       curb.receiveShadow = true;
       edgeGroup.add(curb);
 
-      const cap = new THREE.Mesh(curbCapGeo, darkTrimMat);
-      cap.position.set(0, 0.26, -octApothem - 0.12);
+      const cap = new THREE.Mesh(diagCurbBevelGeo, darkTrimMat);
+      cap.position.set(0, 0.28, -octApothem - 0.12);
       edgeGroup.add(cap);
+
+      // Steel reinforcement gussets + warm tungsten low curb marker sconce at midpoint
+      for (const gx of [-4.2, 0, 4.2]) {
+        const gusset = new THREE.Mesh(curbGussetGeo, bastionArmorMat);
+        gusset.position.set(gx, 0.15, -octApothem - 0.12);
+        edgeGroup.add(gusset);
+      }
+      const sconceLens = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, 0.12), amberBeaconMat);
+      sconceLens.position.set(0, 0.2, -octApothem + 0.3);
+      edgeGroup.add(sconceLens);
     }
 
     outpostGroup.add(edgeGroup);
   }
 
-  // 8 Heavy Corner Bastion Buttresses with glowing amber/cyan perimeter runway warning beacons
-  const buttressPlinthGeo = new THREE.CylinderGeometry(0.95, 1.32, 0.42, 6);
-  const buttressBodyGeo = new THREE.BoxGeometry(1.18, 0.92, 1.48);
-  const buttressFinGeo = new THREE.BoxGeometry(0.32, 0.85, 1.75);
-  const beaconCageGeo = new THREE.CylinderGeometry(0.32, 0.36, 0.42, 6);
-  const beaconLensGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.3, 8);
+  // 8 Heavy Corner Bastion Buttresses with warm tungsten floodlight sconces & perimeter beacons
+  const buttressPlinthGeo = new THREE.CylinderGeometry(0.98, 1.38, 0.42, 6);
+  const buttressBodyGeo = new THREE.BoxGeometry(1.18, 0.96, 1.48);
+  const buttressFinGeo = new THREE.BoxGeometry(0.32, 0.88, 1.75);
+  const sconceHoodGeo = new THREE.BoxGeometry(0.76, 0.16, 0.36);
+  const sconceBulbGeo = new THREE.BoxGeometry(0.58, 0.09, 0.14);
+  const beaconCageGeo = new THREE.CylinderGeometry(0.3, 0.35, 0.42, 6);
+  const beaconLensGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.28, 8);
   const beaconCapGeo = new THREE.CylinderGeometry(0.34, 0.38, 0.12, 6);
+  const tungstenPoolGeo = new THREE.PlaneGeometry(5.2, 5.2);
+  tungstenPoolGeo.rotateX(-Math.PI / 2);
 
   for (let i = 0; i < 8; i++) {
     const cornerAngle = (i / 8) * Math.PI * 2 + Math.PI / 8;
     const bx = Math.cos(cornerAngle) * (plateauRadius + 0.15);
     const bz = Math.sin(cornerAngle) * (plateauRadius + 0.15);
+    addGroundAO(bx, bz, 3.6, 3.6, cornerAngle);
 
     const bastion = new THREE.Group();
     bastion.position.set(bx, 0, bz);
@@ -1083,38 +1328,68 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     fin.castShadow = true;
     bastion.add(fin);
 
-    // Perimeter warning beacon housing + glowing HDR lens
+    // Inward-facing warm tungsten floodlight sconce illuminating the perimeter deck
+    const sconceHood = new THREE.Mesh(sconceHoodGeo, darkTrimMat);
+    sconceHood.position.set(0, 1.02, -0.74);
+    sconceHood.rotation.x = 0.25;
+    bastion.add(sconceHood);
+
+    const sconceBulb = new THREE.Mesh(sconceBulbGeo, amberBeaconMat);
+    sconceBulb.position.set(0, 0.94, -0.72);
+    bastion.add(sconceBulb);
+
+    // Subtle warm tungsten ground wash cast inward onto the perimeter deck
+    const washMat = new THREE.MeshBasicMaterial({
+      map: glowTex,
+      color: '#f59e0b',
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const wash = new THREE.Mesh(tungstenPoolGeo, washMat);
+    wash.position.set(0, 0.029, -1.9);
+    bastion.add(wash);
+    pulsingSprites.push({
+      mat: washMat,
+      baseOpacity: 0.1,
+      nightBoost: 0.24,
+      speed: 2.0,
+      phase: i * 0.75,
+    });
+
+    // Perimeter warning beacon housing + low-glare tungsten/cyan lens
     const isAmber = i % 2 === 0;
     const cage = new THREE.Mesh(beaconCageGeo, darkTrimMat);
-    cage.position.set(0, 1.26, -0.05);
+    cage.position.set(0, 1.28, -0.05);
     bastion.add(cage);
 
     const lens = new THREE.Mesh(beaconLensGeo, isAmber ? amberBeaconMat : cyanConduitMat);
-    lens.position.set(0, 1.32, -0.05);
+    lens.position.set(0, 1.34, -0.05);
     bastion.add(lens);
 
     const cap = new THREE.Mesh(beaconCapGeo, darkTrimMat);
-    cap.position.set(0, 1.52, -0.05);
+    cap.position.set(0, 1.54, -0.05);
     bastion.add(cap);
 
-    // Soft additive runway beacon glow halo
+    // Restrained additive beacon glow halo
     const haloMat = new THREE.SpriteMaterial({
       map: glowTex,
-      color: isAmber ? '#fb923c' : '#38bdf8',
+      color: isAmber ? '#f59e0b' : '#38bdf8',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.28,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const halo = new THREE.Sprite(haloMat);
     halo.position.set(0, 1.38, -0.05);
-    halo.scale.set(2.6, 2.6, 1);
+    halo.scale.set(2.1, 2.1, 1);
     bastion.add(halo);
     pulsingSprites.push({
       mat: haloMat,
-      baseOpacity: 0.32,
-      nightBoost: 0.48,
-      speed: isAmber ? 3.1 : 2.0,
+      baseOpacity: 0.2,
+      nightBoost: 0.34,
+      speed: isAmber ? 2.6 : 1.8,
       phase: i * 0.85,
     });
 
@@ -1125,19 +1400,20 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   const causewayWidth = 6.2;
   const flatCausewayGeo = new THREE.PlaneGeometry(causewayWidth, 12.2);
   flatCausewayGeo.rotateX(-Math.PI / 2);
-  applyPlanarXZUVs(flatCausewayGeo, 4.5);
+  applyPlanarXZUVs(flatCausewayGeo, 5.2);
 
   const rampSlopeGeo = new THREE.PlaneGeometry(causewayWidth, 4.4);
   rampSlopeGeo.rotateX(-Math.PI / 2);
-  applyPlanarXZUVs(rampSlopeGeo, 4.5);
+  applyPlanarXZUVs(rampSlopeGeo, 5.2);
 
-  const steelGrateStripGeo = new THREE.PlaneGeometry(1.6, 14.8);
+  const steelGrateStripGeo = new THREE.PlaneGeometry(1.55, 14.8);
   steelGrateStripGeo.rotateX(-Math.PI / 2);
-  applyPlanarXZUVs(steelGrateStripGeo, 3.2);
+  applyPlanarXZUVs(steelGrateStripGeo, 4.0);
 
-  const curbRailGeo = new THREE.BoxGeometry(0.42, 0.22, 14.8);
-  const curbEndCapGeo = new THREE.BoxGeometry(0.56, 0.28, 0.95);
-  const runwayLedGeo = new THREE.BoxGeometry(0.18, 0.08, 1.05);
+  const curbRailGeo = new THREE.BoxGeometry(0.46, 0.24, 14.8);
+  const curbRailCapGeo = new THREE.BoxGeometry(0.32, 0.06, 14.6);
+  const curbEndCapGeo = new THREE.BoxGeometry(0.58, 0.28, 0.95);
+  const runwayLedGeo = new THREE.BoxGeometry(0.14, 0.05, 0.72);
 
   for (let i = 0; i < 4; i++) {
     const rotY = (i / 4) * Math.PI * 2;
@@ -1150,7 +1426,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     flatDeck.receiveShadow = true;
     roadGroup.add(flatDeck);
 
-    // Dual flanking brushed titanium traction grate strips
+    // Dual flanking weathered dark-gunmetal traction grate strips (zero bright cyan stripes)
     for (const side of [-1, 1]) {
       const grate = new THREE.Mesh(steelGrateStripGeo, citadelArmorMat);
       grate.position.set(side * 1.95, 0.022, -23.4);
@@ -1165,14 +1441,18 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     ramp.receiveShadow = true;
     roadGroup.add(ramp);
 
-    // Low armored curb rails & sequential glowing runway guide-lights on both sides
+    // Low beveled concrete-steel curb rails & low-glare runway guide-lights on both sides
     for (const side of [-1, 1]) {
       const curbX = side * (causewayWidth * 0.5 + 0.24);
-      const curb = new THREE.Mesh(curbRailGeo, bastionArmorMat);
-      curb.position.set(curbX, 0.11, -24.2);
+      const curb = new THREE.Mesh(curbRailGeo, concreteDeckMat);
+      curb.position.set(curbX, 0.12, -24.2);
       curb.castShadow = true;
       curb.receiveShadow = true;
       roadGroup.add(curb);
+
+      const curbTop = new THREE.Mesh(curbRailCapGeo, darkTrimMat);
+      curbTop.position.set(curbX, 0.25, -24.2);
+      roadGroup.add(curbTop);
 
       // Sloped outer end bollard cap + sculpted armored gateway pylon at r = 31.8m
       const endCap = new THREE.Mesh(curbEndCapGeo, darkTrimMat);
@@ -1180,26 +1460,44 @@ export function createWastelandEnvironment(): WastelandEnvironment {
       endCap.castShadow = true;
       roadGroup.add(endCap);
 
+      // Grounded AO decal beneath each causeway gateway pylon
+      const gxLocal = curbX + side * 0.42;
+      const gzLocal = -31.6;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      addGroundAO(
+        gxLocal * cosR + gzLocal * sinR,
+        -gxLocal * sinR + gzLocal * cosR,
+        2.7,
+        3.0,
+        rotY
+      );
+
       // Heavy chamfered causeway gateway pylon flanking the 6.2m lane (outside road clearance)
-      const gatePlinth = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.36, 1.35), concreteDeckMat);
+      const gatePlinth = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.36, 1.38), concreteDeckMat);
       gatePlinth.position.set(curbX + side * 0.42, 0.18, -31.6);
       gatePlinth.receiveShadow = true;
       roadGroup.add(gatePlinth);
 
-      const gatePylon = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.35, 0.78), bastionArmorMat);
+      const gatePylon = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.38, 0.78), bastionArmorMat);
       gatePylon.position.set(curbX + side * 0.46, 0.92, -31.6);
       gatePylon.rotation.z = -side * 0.12;
       gatePylon.castShadow = true;
       gatePylon.receiveShadow = true;
       roadGroup.add(gatePylon);
 
-      const gateStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 0.82), cyanConduitMat);
+      // Recessed dark bezel & restrained tactical guide strip
+      const gateStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.64, 0.8), cyanConduitMat);
       gateStrip.position.set(curbX + side * 0.2, 0.96, -31.6);
       roadGroup.add(gateStrip);
 
-      // End-cap amber entry beacon
-      const entryLens = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.34), amberBeaconMat);
-      entryLens.position.set(curbX + side * 0.46, 1.64, -31.6);
+      // Warm tungsten sconce hood + amber entry beacon atop gateway pylon
+      const entryHood = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.1, 0.46), darkTrimMat);
+      entryHood.position.set(curbX + side * 0.46, 1.66, -31.6);
+      roadGroup.add(entryHood);
+
+      const entryLens = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.1, 0.32), amberBeaconMat);
+      entryLens.position.set(curbX + side * 0.46, 1.58, -31.6);
       roadGroup.add(entryLens);
 
       // Sand-drifted concrete transition apron feathers the causeway cleanly into desert earth
@@ -1209,14 +1507,14 @@ export function createWastelandEnvironment(): WastelandEnvironment {
       apronSlab.receiveShadow = true;
       roadGroup.add(apronSlab);
 
-      // 5 sequential recessed runway guide-lights along each rail (r = 17.5m to r = 30.5m)
+      // 5 sequential recessed low-glare runway guide-lights along each rail (r = 17.5m to r = 30.5m)
       for (let step = 0; step < 5; step++) {
         const zPos = -17.6 - step * 3.15;
         const led = new THREE.Mesh(
           runwayLedGeo,
           step % 2 === 0 ? runwayLightEvenMat : runwayLightOddMat
         );
-        led.position.set(side * (causewayWidth * 0.5 - 0.12), 0.05, zPos);
+        led.position.set(side * (causewayWidth * 0.5 - 0.14), 0.04, zPos);
         roadGroup.add(led);
       }
     }
@@ -1348,21 +1646,23 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     metalness: 0.58,
   });
 
-  // HDR Emissive Biome Accent Materials (calibrated for UnrealBloom)
+  // HDR Emissive Biome Accent Materials (calibrated for refined crystalline speculars & selective Bloom)
   const aetherCrystalMat = new THREE.MeshStandardMaterial({
-    color: '#67e8f9',
-    emissive: '#06b6d4',
-    emissiveIntensity: 1.55,
-    roughness: 0.12,
-    metalness: 0.14,
+    color: '#48cce2',
+    emissive: '#0891b2',
+    emissiveIntensity: 1.05,
+    roughness: 0.16,
+    metalness: 0.18,
+    flatShading: true,
   });
 
   const aetherCrystalDeepMat = new THREE.MeshStandardMaterial({
-    color: '#22d3ee',
-    emissive: '#0891b2',
-    emissiveIntensity: 1.25,
-    roughness: 0.16,
-    metalness: 0.18,
+    color: '#22a8c2',
+    emissive: '#0e7490',
+    emissiveIntensity: 0.82,
+    roughness: 0.18,
+    metalness: 0.2,
+    flatShading: true,
   });
 
   const riftVioletVeinMat = new THREE.MeshStandardMaterial({
@@ -1404,8 +1704,8 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   });
 
   pulsingMaterials.push(
-    { mat: aetherCrystalMat, baseEmissive: 1.35, nightBoost: 1.45, speed: 1.55, phase: 0.4 },
-    { mat: aetherCrystalDeepMat, baseEmissive: 1.1, nightBoost: 1.25, speed: 1.9, phase: 1.7 },
+    { mat: aetherCrystalMat, baseEmissive: 0.96, nightBoost: 0.88, speed: 1.55, phase: 0.4 },
+    { mat: aetherCrystalDeepMat, baseEmissive: 0.74, nightBoost: 0.72, speed: 1.9, phase: 1.7 },
     { mat: riftVioletVeinMat, baseEmissive: 1.45, nightBoost: 1.75, speed: 2.15, phase: 0.9 },
     { mat: riftMagentaVeinMat, baseEmissive: 1.3, nightBoost: 1.6, speed: 2.55, phase: 2.4 },
     { mat: aviationRedMat, baseEmissive: 1.55, nightBoost: 2.2, speed: 2.8, phase: 0.2, mode: 'strobe' },
@@ -1565,6 +1865,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     }
 
     landmarksGroup.add(pGroup);
+    addGroundAO(px, pz, 7.6, 6.4, rotY);
     registerObstacle(px, pz, 2.8);
   }
 
@@ -1637,6 +1938,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     cGroup.add(barrelB);
 
     landmarksGroup.add(cGroup);
+    addGroundAO(cx, cz, 9.2, 5.2, rotY);
     registerObstacle(cx, cz, 2.85);
   }
 
@@ -1762,6 +2064,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     }
 
     landmarksGroup.add(poleGroup);
+    addGroundAO(lx, lz, 2.2, 2.2, rotY);
     registerObstacle(lx, lz, 0.85);
   }
 
@@ -1875,6 +2178,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     }
 
     landmarksGroup.add(clusterGroup);
+    addGroundAO(cx, cz, 6.8 * scale, 6.2 * scale, cx * 0.2);
     registerObstacle(cx, cz, 2.5 * scale);
   }
 
@@ -1919,6 +2223,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     ridgeGroup.add(tooth);
 
     landmarksGroup.add(ridgeGroup);
+    addGroundAO(rx, rz, 8.8 * scale, 5.4 * scale, rotY);
     registerObstacle(rx, rz, 3.0 * scale);
   }
 
@@ -2150,6 +2455,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     });
 
     landmarksGroup.add(dishRoot);
+    addGroundAO(x, z, 9.6 * scale, 9.6 * scale, 0);
     registerObstacle(x, z, 3.6 * scale);
   };
 
@@ -2270,6 +2576,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     });
 
     landmarksGroup.add(tGroup);
+    addGroundAO(tx, tz, 6.2, 6.2, rotY);
     registerObstacle(tx, tz, 2.0);
   }
 
@@ -2330,6 +2637,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     }
 
     landmarksGroup.add(bGroup);
+    addGroundAO(bx, bz, 8.2, 7.0, rotY);
     registerObstacle(bx, bz, 2.75);
   }
 
@@ -2407,6 +2715,7 @@ export function createWastelandEnvironment(): WastelandEnvironment {
     monoGroup.add(veinBranch);
 
     landmarksGroup.add(monoGroup);
+    addGroundAO(mx, mz, 6.4 * scale, 5.8 * scale, rotY);
     registerObstacle(mx, mz, 2.35 * scale);
   }
 
@@ -2659,6 +2968,37 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   riftMotes.name = 'ObsidianRiftMotes';
   group.add(riftMotes);
 
+  // Grounded dark radial contact AO skirt decals beneath all rock outcrops, ruins & landmarks (+1 Draw Call)
+  if (groundAODecals.length > 0) {
+    const aoGeo = new THREE.PlaneGeometry(1, 1);
+    aoGeo.rotateX(-Math.PI / 2);
+    const aoMat = new THREE.MeshBasicMaterial({
+      map: groundAOTex,
+      color: '#140e0b',
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const aoInstanced = new THREE.InstancedMesh(aoGeo, aoMat, groundAODecals.length);
+    aoInstanced.name = 'WastelandPropAOSkirts';
+    aoInstanced.renderOrder = 1;
+    aoInstanced.receiveShadow = false;
+    aoInstanced.castShadow = false;
+
+    for (let i = 0; i < groundAODecals.length; i++) {
+      const d = groundAODecals[i];
+      dummy.position.set(d.x, 0.021, d.z);
+      dummy.rotation.set(0, d.rotY, 0);
+      dummy.scale.set(d.sx, 1, d.sz);
+      dummy.updateMatrix();
+      aoInstanced.setMatrixAt(i, dummy.matrix);
+    }
+    aoInstanced.instanceMatrix.needsUpdate = true;
+    groundDetailsGroup.add(aoInstanced);
+  }
+
   // Batch all static terrain/citadel/prop meshes by material & shadow state (preserves rotatingDishes & pulsingMaterials)
   const envSkip: THREE.Object3D[] = [];
   for (const d of rotatingDishes) {
@@ -2689,9 +3029,9 @@ export function createWastelandEnvironment(): WastelandEnvironment {
   const update = (time: number, dt: number, nightFactor: number): void => {
     const night = Math.max(0, Math.min(1, nightFactor));
 
-    // 1. Tactical GLSL Build Grid radar scan pulse & day/night legibility balance
+    // 1. Tactical GLSL Build Grid radar scan pulse & day/night legibility balance (subtle non-cluttering overlay)
     tacticalGridMat.uniforms.uTime.value = time;
-    tacticalGridMat.uniforms.uOpacity.value = 0.58 - night * 0.14;
+    tacticalGridMat.uniforms.uOpacity.value = 0.36 - night * 0.08;
 
     // 2. Animated GLSL Obsidian Rift lava-violet ground fissures
     for (const f of animatedFissures) {
