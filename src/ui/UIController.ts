@@ -138,6 +138,8 @@ export class UIController {
 
   // Cached DOM references
   private screenTitle!: HTMLElement;
+  private titleShellEl!: HTMLElement;
+  private titleVignetteEl!: HTMLElement;
   private screenHud!: HTMLElement;
   private titleDrawerBackdrop!: HTMLElement;
   private titleDrawerPanel!: HTMLElement;
@@ -1296,6 +1298,8 @@ export class UIController {
     };
 
     this.screenTitle = q('#screen-title');
+    this.titleShellEl = q('#screen-title .title-shell');
+    this.titleVignetteEl = q('#screen-title .title-vignette');
     this.screenHud = q('#screen-hud');
     this.titleDrawerBackdrop = q('#modal-title-drawer');
     this.titleDrawerPanel = q('#title-drawer-panel');
@@ -2226,7 +2230,7 @@ export class UIController {
         this.syncTitleDrawer();
       } else if (!isTitle) {
         this.setArmoryPreviewState(false);
-        this.screenTitle.classList.remove('armory-preview-active');
+        this.applyTitleArmoryVisibility(false);
       }
       if (snapshot.screen !== 'playing' && this.inRunArmoryOpen) {
         this.inRunArmoryOpen = false;
@@ -2347,13 +2351,35 @@ export class UIController {
     this.controller.setArmoryPreview(active);
   }
 
+  private applyTitleArmoryVisibility(active: boolean): void {
+    this.screenTitle.classList.toggle('armory-preview-active', active);
+    if (active) {
+      // Instant frame-0 hide so the left Title Command Column never ghosts behind the 3D Armory showcase
+      this.titleShellEl.style.transition = 'none';
+      this.titleShellEl.style.opacity = '0';
+      this.titleShellEl.style.visibility = 'hidden';
+      this.titleShellEl.style.pointerEvents = 'none';
+      this.titleShellEl.setAttribute('aria-hidden', 'true');
+      this.titleVignetteEl.style.transition = 'none';
+      this.titleVignetteEl.style.opacity = '0.08';
+    } else {
+      this.titleShellEl.style.transition = '';
+      this.titleShellEl.style.opacity = '';
+      this.titleShellEl.style.visibility = '';
+      this.titleShellEl.style.pointerEvents = '';
+      this.titleShellEl.setAttribute('aria-hidden', 'false');
+      this.titleVignetteEl.style.transition = '';
+      this.titleVignetteEl.style.opacity = '';
+    }
+  }
+
   private syncTitleDrawer(): void {
     const snap = this.lastSnapshot;
     const isVisible = snap?.screen === 'title' && this.titleDrawer !== null;
     const isTitleArmory = isVisible && this.titleDrawer === 'armory';
 
+    this.applyTitleArmoryVisibility(isTitleArmory);
     this.setArmoryPreviewState(isTitleArmory);
-    this.screenTitle.classList.toggle('armory-preview-active', isTitleArmory);
     this.titleDrawerBackdrop.classList.toggle('hidden', !isVisible);
     this.titleDrawerBackdrop.classList.toggle('armory-side-mode', isTitleArmory);
     this.titleDrawerPanel.classList.toggle('armory-side-shell', isTitleArmory);
@@ -3135,7 +3161,17 @@ export class UIController {
     } else if (tx.id !== this.lastTransmissionId) {
       this.lastTransmissionId = tx.id;
       this.commsAvatarEl.innerHTML = renderCommsPortraitSvg(tx.speaker);
-      this.commsSpeakerEl.textContent = tx.speaker;
+      const displaySpeaker =
+        tx.speaker === 'ECHO-7'
+          ? tx.speakerTitle.includes('泰坦十号')
+            ? 'TITAN-X'
+            : tx.speakerTitle.includes('女武神九号')
+              ? 'VALKYRIE-9'
+              : tx.speakerTitle.includes('曜阳零号')
+                ? 'SOLARIS-0'
+                : 'ECHO-7'
+          : tx.speaker;
+      this.commsSpeakerEl.textContent = displaySpeaker;
       this.commsSubEl.textContent = tx.speakerTitle;
       this.commsTextEl.textContent = tx.text;
       this.commsToastEl.classList.toggle('is-urgent', tx.priority === 'urgent');
@@ -3248,18 +3284,34 @@ export class UIController {
       activeIds.add(ft.id);
 
       let node = this.floatingNodes.get(ft.id);
+      const isCritPop = ft.scale >= 1.2 && ft.text.endsWith('!');
       if (!node) {
         node = document.createElement('div');
         node.className = 'float-text mono';
         node.textContent = ft.text;
         node.style.color = ft.color;
+        if (isCritPop) {
+          node.style.textShadow =
+            '0 0 10px rgba(250, 204, 21, 0.72), 0 2px 6px rgba(0, 0, 0, 0.94)';
+          node.style.fontWeight = '900';
+        }
         this.floatingLayerEl.appendChild(node);
         this.floatingNodes.set(ft.id, node);
       }
 
       const progress = ft.duration > 0 ? Math.min(1, ft.age / ft.duration) : 0;
       const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
-      const scale = ft.scale * (progress < 0.15 ? 0.85 + (progress / 0.15) * 0.25 : 1);
+      let popMult = 1;
+      if (isCritPop) {
+        if (progress < 0.13) {
+          popMult = 0.62 + (progress / 0.13) * 0.66;
+        } else if (progress < 0.28) {
+          popMult = 1.28 - ((progress - 0.13) / 0.15) * 0.28;
+        }
+      } else if (progress < 0.15) {
+        popMult = 0.85 + (progress / 0.15) * 0.22;
+      }
+      const scale = ft.scale * popMult;
 
       node.style.transform = `translate3d(${ft.screenX.toFixed(1)}px, ${ft.screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
       node.style.opacity = opacity.toFixed(2);

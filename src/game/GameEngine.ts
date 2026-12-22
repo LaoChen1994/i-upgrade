@@ -456,6 +456,9 @@ export class GameEngine implements IGameController {
   private comboCount = 0;
   private comboTimer = 0;
   private hitStopTimer = 0;
+  private hitStopCooldown = 0;
+  private dashCameraImpulseX = 0;
+  private dashCameraImpulseZ = 0;
   private isDebugKill = false;
 
   // Permanent Achievement Medals & Toast Queue (V3)
@@ -495,6 +498,7 @@ export class GameEngine implements IGameController {
   private pendingRocketSalvos: PendingRocketSalvo[] = [];
   private napalmZones: NapalmZone[] = [];
   private floatingTexts: FloatingTextEvent[] = [];
+  private readonly floatingTextSlotOffsets = new Map<number, number>();
 
   // Cached Snapshot
   private latestSnapshot!: GameStateSnapshot;
@@ -1035,6 +1039,9 @@ export class GameEngine implements IGameController {
     this.comboCount = 0;
     this.comboTimer = 0;
     this.hitStopTimer = 0;
+    this.hitStopCooldown = 0;
+    this.dashCameraImpulseX = 0;
+    this.dashCameraImpulseZ = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
@@ -1127,36 +1134,10 @@ export class GameEngine implements IGameController {
     this.recomputePowerGrid();
     this.rebuildWaveWarningChevrons();
 
-    // Audio & Intro Narrative (Mech-aware greeting)
+    // Audio & Intro Narrative (Mech-Specific Deployment Voice + A.R.I.A. Tactical Brief)
     audioEngine.setGameIntensity('day');
     const activeMechId = metaStore.getProfile().selectedMechId;
-    if (activeMechId === 'titan_x') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '泰坦十号出击！按 1-8 或按 B 一键造塔，开打时用 Q「震地大锤」晕怪、E「护盾大罩子」回盾修塔，按 I 可随时换装备。',
-        7.5,
-        'normal'
-      );
-    } else if (activeMechId === 'valkyrie_9') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '女武神九号出击！白天靠高移速跑图捡晶核、占电站；开打用 Q「追踪飞刀雨」和 E「极速狂飙」收割，按 I 随时换装备。',
-        7.5,
-        'normal'
-      );
-    } else if (activeMechId === 'solaris_0') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '曜阳零号出击！自带 +20 电力让炮塔更猛——用 Q「穿透大激光」扫怪、E「金色增幅塔」给炮塔狂加速，按 B 可一键布阵！',
-        7.5,
-        'normal'
-      );
-    } else {
-      this.narrative.trigger('intro');
-    }
+    this.narrative.triggerMechDeployment(activeMechId);
     if (dailyOverride) {
       this.showBanner(
         `今日星穹试炼 · ${dailyOverride.title}`,
@@ -1222,6 +1203,9 @@ export class GameEngine implements IGameController {
     this.comboCount = 0;
     this.comboTimer = 0;
     this.hitStopTimer = 0;
+    this.hitStopCooldown = 0;
+    this.dashCameraImpulseX = 0;
+    this.dashCameraImpulseZ = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
@@ -1826,6 +1810,7 @@ export class GameEngine implements IGameController {
     );
     audioEngine.playSuperlaserFire();
     this.addCameraShake(1.15);
+    this.triggerHitStop(0.04);
     this.showBanner(
       '天基恒星裂解炮 · 轨道裁决',
       '毁灭级恒星光束贯通地表',
@@ -2353,7 +2338,19 @@ export class GameEngine implements IGameController {
       this.armoryShowcaseYaw = ARMORY_HERO_YAW;
       this.armoryPreviewYaw = 0;
       this.survivorRig.setEvolutionTier(this.armoryPreviewEvoTier);
+      this.survivorRig.group.position.set(0, 0, 8.5);
       this.survivorRig.group.rotation.y = ARMORY_HERO_YAW;
+      // Instant clean camera & studio lighting cut so frame 1 never sweeps across the Ark Beacon
+      if (this.screen === 'title') {
+        this.camera.position.set(ARMORY_CAM_X, ARMORY_CAM_Y, ARMORY_CAM_Z);
+        this.titleCamLookAt.set(ARMORY_LOOK_X, ARMORY_LOOK_Y, ARMORY_LOOK_Z);
+        this.camera.lookAt(this.titleCamLookAt);
+        this.scene.environmentIntensity = 1.24;
+        this.playerLight.position.set(0, 2.8, 8.5);
+        this.playerLight.intensity = 3.4;
+        this.armoryKeyLight.intensity = 7.6;
+        this.armoryRimLight.intensity = 6.8;
+      }
     } else {
       this.armoryDragActive = false;
       this.armoryPreviewYaw = 0;
@@ -2361,6 +2358,24 @@ export class GameEngine implements IGameController {
       const actualTier =
         this.screen === 'title' ? 0 : getEvolutionTierForLevel(this.level);
       this.survivorRig.setEvolutionTier(actualTier);
+      if (this.screen === 'title') {
+        const swayX = Math.sin(this.dioramaAngle) * 1.9;
+        const swayY = Math.sin(this.dioramaAngle * 0.72) * 0.38;
+        const swayZ = Math.cos(this.dioramaAngle * 0.85) * 0.85;
+        this.camera.position.set(
+          TITLE_CAM_BASE_X + swayX,
+          TITLE_CAM_BASE_Y + swayY,
+          TITLE_CAM_BASE_Z + swayZ
+        );
+        this.titleCamLookAt.set(
+          TITLE_LOOK_BASE_X + swayX * 0.22,
+          TITLE_LOOK_BASE_Y,
+          TITLE_LOOK_BASE_Z
+        );
+        this.camera.lookAt(this.titleCamLookAt);
+        this.armoryKeyLight.intensity = 0;
+        this.armoryRimLight.intensity = 0;
+      }
     }
     this.broadcastSnapshot();
   }
@@ -2864,6 +2879,8 @@ export class GameEngine implements IGameController {
         this.cameraTarget.set(this.playerX, 0, this.playerZ);
       }
       this.cameraShake = 0;
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
     } finally {
       if (!this.disposed) {
         this.rafId = window.requestAnimationFrame(this.frameLoop);
@@ -2974,6 +2991,9 @@ export class GameEngine implements IGameController {
     );
 
     // Micro-Hitstop: brief crisp impact freeze of sim movement while VFX & camera shake keep ticking
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    }
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       this.updateCamera(dt);
@@ -3311,13 +3331,33 @@ export class GameEngine implements IGameController {
       shakeY = (Math.random() - 0.5) * 2 * amp;
     }
 
+    // Tactile Dash Camera Impulse decay
+    if (!Number.isFinite(this.dashCameraImpulseX) || !Number.isFinite(this.dashCameraImpulseZ)) {
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
+    } else if (
+      Math.abs(this.dashCameraImpulseX) > 0.005 ||
+      Math.abs(this.dashCameraImpulseZ) > 0.005
+    ) {
+      const impDecay = Math.exp(-11.5 * dt);
+      this.dashCameraImpulseX *= impDecay;
+      this.dashCameraImpulseZ *= impDecay;
+    } else {
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
+    }
+
     const offsetZ = camHeight * offsetZMult;
     this.camera.position.set(
-      this.cameraTarget.x + shakeX,
+      this.cameraTarget.x + this.dashCameraImpulseX + shakeX,
       camHeight + shakeY,
-      this.cameraTarget.z + offsetZ
+      this.cameraTarget.z + this.dashCameraImpulseZ + offsetZ
     );
-    this.camera.lookAt(this.cameraTarget.x, lookY, this.cameraTarget.z);
+    this.camera.lookAt(
+      this.cameraTarget.x + this.dashCameraImpulseX * 0.42,
+      lookY,
+      this.cameraTarget.z + this.dashCameraImpulseZ * 0.42
+    );
   }
 
   private addCameraShake(amount: number): void {
@@ -3857,6 +3897,9 @@ export class GameEngine implements IGameController {
     this.dashCooldownRemaining = stats.dashCooldown;
 
     audioEngine.playDash();
+    this.dashCameraImpulseX = this.dashDirX * 1.45;
+    this.dashCameraImpulseZ = this.dashDirZ * 1.45;
+    this.addCameraShake(0.16);
     this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 0.8, this.playerZ), '#38bdf8', 10, 7, 0.22);
 
     // Valkyrie-9 Lv.4 Evolution: Explosive violet decoy shockwave (6.5m) at dash origin during Overdrive
@@ -4402,7 +4445,7 @@ export class GameEngine implements IGameController {
         this.vfx.spawnOrbitalBeam(pos, strike.radius);
         audioEngine.playOrbitalStrike();
         this.addCameraShake(1.15);
-        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+        this.triggerHitStop(0.032);
 
         const killsBefore = this.runStats.enemiesKilled;
         const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
@@ -4633,7 +4676,7 @@ export class GameEngine implements IGameController {
 
     audioEngine.playExplosion(true);
     this.addCameraShake(1.25);
-    this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
+    this.triggerHitStop(0.035);
     this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.25, slamZ), slamRadius, '#ef4444', 0.65);
     this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.35, slamZ), slamRadius * 0.72, '#f59e0b', 0.48);
     this.vfx.spawnExplosion(new THREE.Vector3(slamX, 0.7, slamZ), slamRadius * 0.65, '#f97316');
@@ -4891,7 +4934,7 @@ export class GameEngine implements IGameController {
 
     audioEngine.playSolarLance();
     this.addCameraShake(1.1);
-    this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+    this.triggerHitStop(0.032);
     this.vfx.spawnShockwave(new THREE.Vector3(originX, 0.3, originZ), 5.8, '#facc15', 0.5);
     this.vfx.spawnBurst(new THREE.Vector3(originX, originY, originZ), '#fde047', 16, 10, 0.24);
 
@@ -6465,6 +6508,20 @@ export class GameEngine implements IGameController {
     this.vfx.spawnShockwave(bossPos, 11.5, cfg.accentColor || '#ef4444', 1.0);
     this.vfx.spawnShockwave(bossPos, 7.2, '#fde047', 0.72);
     this.addCameraShake(0.85);
+
+    // Trigger dramatic Boss Encounter Radio Warning + Mech-Specific Counter Comms
+    if (
+      boss.enemyId === 'rift_behemoth' ||
+      boss.enemyId === 'overlord_leviathan' ||
+      boss.enemyId === 'void_sovereign'
+    ) {
+      this.narrative.triggerBossEncounter(
+        boss.enemyId,
+        metaStore.getProfile().selectedMechId,
+        this.waveNumber
+      );
+    }
+
     this.broadcastSnapshot();
   }
 
@@ -7321,8 +7378,16 @@ export class GameEngine implements IGameController {
           enemy.z + (Math.random() - 0.5) * 1.1,
           isCrit ? `${displayDmg}!` : `${displayDmg}`,
           col,
-          isCrit ? 1.25 : 0.92
+          isCrit ? (cfg.isBoss ? 1.38 : 1.28) : 0.92
         );
+      }
+      if (isCrit && !this.isDebugKill) {
+        if (source === 'player') {
+          this.addCameraShake(cfg.isBoss ? 0.16 : 0.075);
+        }
+        if (cfg.isBoss && (enemy.hp <= 0 || finalDamage >= enemy.maxHp * 0.055)) {
+          this.triggerHitStop(enemy.hp <= 0 ? 0.042 : 0.026);
+        }
       }
     }
 
@@ -7424,9 +7489,7 @@ export class GameEngine implements IGameController {
     this.runStats.score += Math.round(baseKillScore * this.getComboScoreMultiplier() * mutMult);
     if (cfg.isBoss) {
       this.runStats.bossesKilled += 1;
-      if (!this.isDebugKill) {
-        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
-      }
+      this.triggerHitStop(0.042);
       const bossChrono = Math.round(cfg.chronoShardDrop * diffCfg.chronoShardMult * mutMult);
       this.runStats.chronoShardsEarned += bossChrono;
       this.spawnFloatingText(enemy.x, 3.6, enemy.z, `+${bossChrono} 时空碎片!`, '#fde047', 1.45);
@@ -7572,6 +7635,7 @@ export class GameEngine implements IGameController {
 
     // V7 Elite Variant bonus bounty (Crystal, XP, Chrono Shards + Achievement)
     if (enemy.eliteAffix) {
+      this.triggerHitStop(0.026);
       const affix = ELITE_AFFIXES[enemy.eliteAffix];
       const bonusChrono = Math.max(1, Math.round(affix.bonusChrono * diffCfg.chronoShardMult * mutMult));
       const bonusCrystal = Math.max(
@@ -8310,6 +8374,23 @@ export class GameEngine implements IGameController {
     this.bannerTimer = durationSec;
   }
 
+  private triggerHitStop(durationSec: number): void {
+    if (this.isDebugKill || this.screen !== 'playing') return;
+    if (this.hitStopCooldown > 0) return;
+    const clamped = clamp(durationSec, 0.025, 0.042);
+    this.hitStopTimer = Math.max(this.hitStopTimer, clamped);
+    this.hitStopCooldown = 0.22;
+  }
+
+  private estimateFloatingTextHalfWidth(ft: FloatingTextEvent): number {
+    // Wide CJK glyphs read ~14-15px at scale 1.0; ASCII/digits ~8.5px
+    let px = 0;
+    for (let i = 0; i < ft.text.length; i++) {
+      px += ft.text.charCodeAt(i) > 255 ? 14.5 : 8.5;
+    }
+    return Math.max(44, px * ft.scale * 0.52 + 10);
+  }
+
   private spawnFloatingText(
     worldX: number,
     worldY: number,
@@ -8319,7 +8400,10 @@ export class GameEngine implements IGameController {
     scale = 1.0
   ): void {
     if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
-      this.floatingTexts.shift();
+      const evicted = this.floatingTexts.shift();
+      if (evicted) {
+        this.floatingTextSlotOffsets.delete(evicted.id);
+      }
     }
     const ev: FloatingTextEvent = {
       id: this.uidCounter++,
@@ -8333,38 +8417,79 @@ export class GameEngine implements IGameController {
       color,
       scale,
       age: 0,
-      duration: 0.95,
+      duration: scale >= 1.25 ? 1.35 : 0.95,
     };
+    this.floatingTextSlotOffsets.set(ev.id, 0);
     this.projectFloatingText(ev);
-    // Light anti-collision vertical stagger so rapid popups never stack illegibly
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const other = this.floatingTexts[i];
-      if (other.age > 0.45) continue;
-      if (Math.abs(other.screenX - ev.screenX) < 54 && Math.abs(other.screenY - ev.screenY) < 22) {
-        ev.worldY += 0.52;
-        this.projectFloatingText(ev);
+
+    // Assign a clean non-overlapping vertical screen-space slot against recent labels (< 0.9s)
+    const evHalfW = this.estimateFloatingTextHalfWidth(ev);
+    const baseScreenY = ev.screenY;
+    const isLarge = ev.scale >= 1.15 || ev.text.length >= 10;
+    const slotStep = isLarge ? 34 : 24;
+    const slotCandidates = [
+      0,
+      -slotStep,
+      slotStep,
+      -slotStep * 2,
+      slotStep * 2,
+      -slotStep * 3,
+      slotStep * 3,
+      -slotStep * 4,
+      slotStep * 4,
+    ];
+
+    let chosenOffset = 0;
+    for (const offset of slotCandidates) {
+      const candidateY = baseScreenY + offset;
+      let overlaps = false;
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const other = this.floatingTexts[i];
+        if (!other.visible || other.age > 0.9) continue;
+        const otherHalfW = this.estimateFloatingTextHalfWidth(other);
+        const minSepY =
+          ev.scale >= 1.15 || other.scale >= 1.15 ? 34 : 24;
+        if (
+          Math.abs(other.screenX - ev.screenX) < evHalfW + otherHalfW &&
+          Math.abs(other.screenY - candidateY) < minSepY
+        ) {
+          overlaps = true;
+          break;
+        }
       }
+      if (!overlaps) {
+        chosenOffset = offset;
+        break;
+      }
+      chosenOffset = offset;
     }
+
+    this.floatingTextSlotOffsets.set(ev.id, chosenOffset);
     this.floatingTexts.push(ev);
+    this.projectFloatingText(ev);
+    this.resolveFloatingTextOverlaps();
   }
 
   private updateFloatingTexts(dt: number): void {
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.age += dt;
-      ft.worldY += dt * 1.45;
+      ft.worldY += dt * (ft.scale >= 1.25 ? 1.05 : 1.45);
       if (ft.age >= ft.duration) {
         this.floatingTexts.splice(i, 1);
+        this.floatingTextSlotOffsets.delete(ft.id);
       } else {
         this.projectFloatingText(ft);
       }
     }
+    this.resolveFloatingTextOverlaps();
   }
 
   private updateFloatingTextProjections(): void {
     for (const ft of this.floatingTexts) {
       this.projectFloatingText(ft);
     }
+    this.resolveFloatingTextOverlaps();
   }
 
   private projectFloatingText(ft: FloatingTextEvent): void {
@@ -8374,17 +8499,63 @@ export class GameEngine implements IGameController {
     const width = this.container.clientWidth || window.innerWidth || 1280;
     const height = this.container.clientHeight || window.innerHeight || 720;
     ft.screenX = (TEMP_VEC3_B.x * 0.5 + 0.5) * width;
-    ft.screenY = (-TEMP_VEC3_B.y * 0.5 + 0.5) * height;
+    ft.screenY =
+      (-TEMP_VEC3_B.y * 0.5 + 0.5) * height +
+      (this.floatingTextSlotOffsets.get(ft.id) ?? 0);
     // Keep floating labels clear of the center wave banner while active
     if (
       this.bannerTimer > 0 &&
-      Math.abs(ft.screenX - width * 0.5) < width * 0.23 &&
-      ft.screenY > height * 0.19 &&
-      ft.screenY < height * 0.36
+      Math.abs(ft.screenX - width * 0.5) < width * 0.24 &&
+      ft.screenY > height * 0.18 &&
+      ft.screenY < height * 0.37
     ) {
-      ft.screenY = ft.screenY < height * 0.275 ? height * 0.175 : height * 0.38;
+      ft.screenY = ft.screenY < height * 0.275 ? height * 0.165 : height * 0.39;
     }
-    ft.visible = inFront && ft.screenX >= -60 && ft.screenX <= width + 60 && ft.screenY >= -40 && ft.screenY <= height + 40;
+    ft.visible =
+      inFront &&
+      ft.screenX >= -60 &&
+      ft.screenX <= width + 60 &&
+      ft.screenY >= -40 &&
+      ft.screenY <= height + 40;
+  }
+
+  private resolveFloatingTextOverlaps(): void {
+    if (this.floatingTexts.length < 2) return;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+    const placed: Array<{ ft: FloatingTextEvent; halfW: number }> = [];
+
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
+      if (!ft.visible) continue;
+      const halfW = this.estimateFloatingTextHalfWidth(ft);
+
+      // Push colliding newer labels into distinct vertical rows (min >= 34px for large/celebration labels)
+      for (let pass = 0; pass < 6; pass++) {
+        let shifted = false;
+        for (let j = 0; j < placed.length; j++) {
+          const other = placed[j];
+          if (Math.abs(other.ft.screenX - ft.screenX) >= halfW + other.halfW) {
+            continue;
+          }
+          const minSepY =
+            ft.scale >= 1.15 || other.ft.scale >= 1.15 ? 34 : 24;
+          const dy = ft.screenY - other.ft.screenY;
+          if (Math.abs(dy) < minSepY) {
+            // Prefer stacking downward cleanly beneath active top banners, or upward near viewport bottom
+            const preferDown =
+              other.ft.screenY < height * 0.72 ? dy >= 0 || other.ft.screenY < height * 0.42 : dy > 0;
+            ft.screenY = preferDown
+              ? other.ft.screenY + minSepY
+              : other.ft.screenY - minSepY;
+            ft.screenY = clamp(ft.screenY, 26, height - 26);
+            shifted = true;
+          }
+        }
+        if (!shifted) break;
+      }
+
+      placed.push({ ft, halfW });
+    }
   }
 
   // ==========================================================================
@@ -9981,6 +10152,7 @@ export class GameEngine implements IGameController {
     this.playerDmgSamples = [];
     this.towerDmgSamples = [];
     this.floatingTexts = [];
+    this.floatingTextSlotOffsets.clear();
     this.activeSpawnGroups = [];
     this.powerGridVisuals.rebuildLinks([]);
     this.clearWaveWarningChevrons();
