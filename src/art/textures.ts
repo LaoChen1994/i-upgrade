@@ -219,88 +219,96 @@ function strokeWrapped(size: number, drawPath: (ox: number, oy: number) => void)
 // ============================================================================
 
 /**
- * Generates a 512x512 seamless layered terracotta/basalt desert crust PBR texture set
- * with wind-carved sand ripples, fine grit, dried polygonal fissures, scattered pebbles,
- * and subtle tonal variation. High-value warm-neutral luminance preserves crisp vertex-color
- * biome tinting across all 4 wasteland zones.
+ * Generates a 512x512 seamless layered Mars/burnt-terracotta desert crust PBR texture set
+ * with warm ochre/rust/umber strata, wind-rippled sand ridges, soft realistic dried-earth
+ * fissures, and fine mineral pebble speckles. High-value warm-neutral luminance preserves
+ * crisp vertex-color biome tinting across all 4 wasteland zones.
  */
 export function getWastelandPBR(): PBRTextureSet {
-  const key = 'wasteland_pbr_v2';
+  const key = 'wasteland_pbr_v3';
   const cached = pbrCache.get(key);
   if (cached) return cached;
 
-  const texSize = 256;
-  const size = 512; // virtual coordinate space for vector cracks/pebbles
-  const [mapCanvas, mapCtx] = createCanvas(texSize, texSize);
-  const [bumpCanvas, bumpCtx] = createCanvas(texSize, texSize);
-  const [roughCanvas, roughCtx] = createCanvas(texSize, texSize);
+  const baseSize = 256;
+  const size = 512;
+  const [baseMapCanvas, baseMapCtx] = createCanvas(baseSize, baseSize);
+  const [baseBumpCanvas, baseBumpCtx] = createCanvas(baseSize, baseSize);
+  const [baseRoughCanvas, baseRoughCtx] = createCanvas(baseSize, baseSize);
 
-  const mapImg = mapCtx.createImageData(texSize, texSize);
-  const bumpImg = bumpCtx.createImageData(texSize, texSize);
-  const roughImg = roughCtx.createImageData(texSize, texSize);
+  const mapImg = baseMapCtx.createImageData(baseSize, baseSize);
+  const bumpImg = baseBumpCtx.createImageData(baseSize, baseSize);
+  const roughImg = baseRoughCtx.createImageData(baseSize, baseSize);
 
   const mapData = mapImg.data;
   const bumpData = bumpImg.data;
   const roughData = roughImg.data;
 
-  // Pixel-synchronized heightfield: desert strata + wind ripples + Voronoi mud cracks + fine sand grit
-  for (let y = 0; y < texSize; y++) {
-    const v = y / texSize;
-    for (let x = 0; x < texSize; x++) {
-      const u = x / texSize;
-      const idx = (y * texSize + x) * 4;
+  // Pixel-synchronized heightfield: desert strata + wind ripples + soft desiccated clay fissures + fine grit
+  for (let y = 0; y < baseSize; y++) {
+    const v = y / baseSize;
+    for (let x = 0; x < baseSize; x++) {
+      const u = x / baseSize;
+      const idx = (y * baseSize + x) * 4;
 
-      // Broad terrain tonal strata & dune warp
+      // Multi-scale desert strata & iron-oxide mineral mottling
       const broad = tileableFbm2D(u, v, 4, 4, 101);
-      const med = tileableFbm2D(u, v, 12, 3, 307);
+      const med = tileableFbm2D(u, v, 10, 3, 307);
+      const strata = tileableFbm2D((u + broad * 0.14) % 1, (v * 2.0 + med * 0.08) % 1, 6, 3, 523);
       const grit = tileableNoise2D(u * 64, v * 64, 64, 919);
 
-      // Meandering wind-carved sand ripples (domain-warped periodic sine)
-      const warp = (broad - 0.5) * 0.42 + (med - 0.5) * 0.14;
-      const ripplePhase = (v * 14.0 + u * 3.0 + warp * 6.0) * Math.PI * 2;
+      // Meandering wind-carved aeolian sand ripples (domain-warped periodic wave)
+      const warp = (broad - 0.5) * 0.46 + (med - 0.5) * 0.16;
+      const ripplePhase = (v * 16.0 + u * 3.0 + warp * 5.5) * Math.PI * 2;
       const ripple = Math.sin(ripplePhase) * 0.5 + 0.5;
-      const rippleStrength = Math.max(0, Math.min(1, (broad - 0.25) * 1.45));
-      const sculptedRipple = (ripple * 0.65 + Math.pow(ripple, 3) * 0.35) * rippleStrength;
+      // Asymmetric wind-crest profile (sharp sunlit crest, gentle leeward slope)
+      const rippleStrength = Math.max(0, Math.min(1, 0.25 + (broad - 0.22) * 1.15));
+      const sculptedRipple = (ripple * 0.58 + Math.pow(ripple, 2.6) * 0.42) * rippleStrength;
 
-      // Subtle organic dried desert crust fissures modulated by wind-drifted sand patches
-      // (prevents harsh repetitive cartoon cobblestone look while keeping natural arid texture)
-      const warpU = (u + (med - 0.5) * 0.048 + 1) % 1;
-      const warpV = (v + (broad - 0.5) * 0.048 + 1) % 1;
-      const vor = tileableVoronoi2D(warpU, warpV, 6, 0.92, 641);
-      const dryPatch = Math.max(0, Math.min(1, (broad - 0.28) * 1.85));
-      const crackMask = Math.max(0, Math.min(1, 1.0 - vor.edge / 0.046)) * (0.28 + 0.72 * dryPatch);
+      // Soft, natural wind-partially-filled dried-earth fissures (subtle & organic, zero harsh cartoon spiderweb)
+      const warpU = (u + (med - 0.5) * 0.06 + 1) % 1;
+      const warpV = (v + (broad - 0.5) * 0.06 + 1) % 1;
+      const vor = tileableVoronoi2D(warpU, warpV, 5, 0.94, 641);
+      const dryPatch = Math.max(0, Math.min(1, (0.62 - broad) * 2.2));
+      const fissureBreak = Math.max(0, Math.min(1, (med - 0.28) * 1.9));
+      const crackMask =
+        Math.max(0, Math.min(1, 1.0 - vor.edge / 0.036)) * dryPatch * (0.25 + 0.75 * fissureBreak);
       const crackDepth = crackMask * crackMask;
-      // Subtle sun-baked raised lip right next to the crack edge
       const lipMask =
-        Math.max(0, 1.0 - Math.abs(vor.edge - 0.064) / 0.042) * (0.35 + 0.65 * med) * dryPatch;
+        Math.max(0, 1.0 - Math.abs(vor.edge - 0.056) / 0.038) * dryPatch * (0.3 + 0.7 * med);
 
-      // Base warm terracotta-ochre sandstone luminance (rich layered wind-carved sand + strata)
-      let r = 214 + (broad - 0.5) * 42 + (med - 0.5) * 24 + (grit - 0.5) * 16;
-      let g = 194 + (broad - 0.5) * 36 + (med - 0.5) * 20 + (grit - 0.5) * 14;
-      let b = 172 + (broad - 0.5) * 28 + (med - 0.5) * 18 + (grit - 0.5) * 12;
+      // Rich burnt-terracotta / warm ochre / iron-oxide strata base (high-value so vertex biome colors stay vibrant)
+      let r = 220 + (broad - 0.5) * 34 + (strata - 0.5) * 24 + (med - 0.5) * 18 + (grit - 0.5) * 14;
+      let g = 191 + (broad - 0.5) * 28 + (strata - 0.5) * 16 + (med - 0.5) * 15 + (grit - 0.5) * 12;
+      let b = 164 + (broad - 0.5) * 22 + (strata - 0.5) * 10 + (med - 0.5) * 12 + (grit - 0.5) * 10;
 
-      // Subtle per-plate mineral tonal shift
-      const plateTint = (vor.cellId - 0.5) * 11 * dryPatch;
-      r += plateTint;
+      // Subtle rust-ochre vs dusty-umber mineral drift patches
+      const rustShift = (strata - 0.5) * 18;
+      r += rustShift;
+      g -= rustShift * 0.15;
+      b -= rustShift * 0.45;
+
+      // Subtle per-plate clay variation
+      const plateTint = (vor.cellId - 0.5) * 9 * dryPatch;
+      r += plateTint * 1.05;
       g += plateTint * 0.88;
       b += plateTint * 0.72;
 
-      // Stronger sculpted wind ripple highlights & ochre shadow troughs
-      const rippleDelta = (sculptedRipple - 0.45) * 32;
-      r += rippleDelta * 1.06;
-      g += rippleDelta * 0.92;
-      b += rippleDelta * 0.74;
+      // Sunlit ochre sand-ripple crests & warm sienna troughs
+      const rippleDelta = (sculptedRipple - 0.44) * 30;
+      r += rippleDelta * 1.08;
+      g += rippleDelta * 0.90;
+      b += rippleDelta * 0.70;
 
-      // Sun-bleached crust rim beside fissures
-      r += lipMask * 12;
-      g += lipMask * 10;
-      b += lipMask * 8;
+      // Subtle sun-baked rim beside dry clay fissures
+      r += lipMask * 9;
+      g += lipMask * 7.5;
+      b += lipMask * 5.5;
 
-      // Natural soft shadowed fissure interior (no harsh cartoon black grid)
-      const crackDarken = 1.0 - crackDepth * 0.28;
+      // Soft warm-umber shadowed fissure interior (never harsh black)
+      const crackDarken = 1.0 - crackDepth * 0.17;
       r *= crackDarken;
-      g *= crackDarken * (1.0 - crackDepth * 0.04);
-      b *= crackDarken * (1.0 - crackDepth * 0.06);
+      g *= crackDarken * (1.0 - crackDepth * 0.05);
+      b *= crackDarken * (1.0 - crackDepth * 0.08);
 
       mapData[idx] = clampByte(r);
       mapData[idx + 1] = clampByte(g);
@@ -308,27 +316,27 @@ export function getWastelandPBR(): PBRTextureSet {
       mapData[idx + 3] = 255;
 
       // Height / Bump map
-      let h =
+      const h =
         134 +
-        (broad - 0.5) * 34 +
-        (med - 0.5) * 28 +
-        (sculptedRipple - 0.5) * 56 +
-        (grit - 0.5) * 26 +
-        lipMask * 18 -
-        crackDepth * 78;
+        (broad - 0.5) * 30 +
+        (med - 0.5) * 24 +
+        (sculptedRipple - 0.5) * 62 +
+        (grit - 0.5) * 24 +
+        lipMask * 14 -
+        crackDepth * 44;
       const hb = clampByte(h);
       bumpData[idx] = hb;
       bumpData[idx + 1] = hb;
       bumpData[idx + 2] = hb;
       bumpData[idx + 3] = 255;
 
-      // Roughness map: dusty crevices very matte (~242), wind-polished sandstone ridges smoother (~182)
-      let rough =
-        214 -
-        sculptedRipple * 22 +
-        (grit - 0.5) * 22 +
-        crackDepth * 34 -
-        lipMask * 12;
+      // Roughness map: dusty hollows matte (~238), wind-polished quartz sand crests slightly smoother (~184)
+      const rough =
+        218 -
+        sculptedRipple * 26 +
+        (grit - 0.5) * 20 +
+        crackDepth * 24 -
+        lipMask * 10;
       const rb = clampByte(rough);
       roughData[idx] = rb;
       roughData[idx + 1] = rb;
@@ -337,49 +345,80 @@ export function getWastelandPBR(): PBRTextureSet {
     }
   }
 
-  mapCtx.putImageData(mapImg, 0, 0);
-  bumpCtx.putImageData(bumpImg, 0, 0);
-  roughCtx.putImageData(roughImg, 0, 0);
+  baseMapCtx.putImageData(mapImg, 0, 0);
+  baseBumpCtx.putImageData(bumpImg, 0, 0);
+  baseRoughCtx.putImageData(roughImg, 0, 0);
 
-  mapCtx.scale(0.5, 0.5);
-  bumpCtx.scale(0.5, 0.5);
-  roughCtx.scale(0.5, 0.5);
+  // Upscale smooth pixel strata to 512x512 for razor-sharp mineral pebbles & subtle sand-drift layering
+  const [mapCanvas, mapCtx] = createCanvas(size, size);
+  const [bumpCanvas, bumpCtx] = createCanvas(size, size);
+  const [roughCanvas, roughCtx] = createCanvas(size, size);
+  mapCtx.imageSmoothingEnabled = true;
+  bumpCtx.imageSmoothingEnabled = true;
+  roughCtx.imageSmoothingEnabled = true;
+  mapCtx.drawImage(baseMapCanvas, 0, 0, size, size);
+  bumpCtx.drawImage(baseBumpCanvas, 0, 0, size, size);
+  roughCtx.drawImage(baseRoughCanvas, 0, 0, size, size);
 
   const rng = createSeededRng(214709);
 
-  // Secondary sharp tectonic hairline cracks (wrapped across tile borders)
+  // Soft wind-blown ochre & rust dust streaks for natural Mars strata depth
+  for (let i = 0; i < 24; i++) {
+    const sx = rng() * size;
+    const sy = rng() * size;
+    const w = 60 + rng() * 140;
+    const h = 10 + rng() * 24;
+    const warm = rng() > 0.45;
+    const drawStreak = (ox: number, oy: number) => {
+      const grad = mapCtx.createRadialGradient(sx + ox, sy + oy, 2, sx + ox, sy + oy, w * 0.55);
+      grad.addColorStop(0, warm ? 'rgba(232, 174, 126, 0.14)' : 'rgba(138, 86, 58, 0.12)');
+      grad.addColorStop(1, 'rgba(138, 86, 58, 0.0)');
+      mapCtx.save();
+      mapCtx.translate(sx + ox, sy + oy);
+      mapCtx.rotate(-0.18 + (rng() - 0.5) * 0.14);
+      mapCtx.scale(1, h / w);
+      mapCtx.fillStyle = grad;
+      mapCtx.beginPath();
+      mapCtx.arc(0, 0, w * 0.55, 0, Math.PI * 2);
+      mapCtx.fill();
+      mapCtx.restore();
+    };
+    strokeWrapped(size, drawStreak);
+  }
+
+  // Delicate, partially sand-filled dried-earth micro-fissures (soft warm umber, never harsh black lines)
   mapCtx.lineCap = 'round';
   mapCtx.lineJoin = 'round';
   bumpCtx.lineCap = 'round';
   bumpCtx.lineJoin = 'round';
 
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 10; i++) {
     let cx = rng() * size;
     let cy = rng() * size;
     let angle = rng() * Math.PI * 2;
-    const segments = 4 + Math.floor(rng() * 6);
+    const segments = 3 + Math.floor(rng() * 4);
     const pts: Array<[number, number]> = [[cx, cy]];
     for (let s = 0; s < segments; s++) {
-      angle += (rng() - 0.5) * 0.95;
-      const step = 10 + rng() * 18;
+      angle += (rng() - 0.5) * 0.85;
+      const step = 9 + rng() * 15;
       cx += Math.cos(angle) * step;
       cy += Math.sin(angle) * step;
       pts.push([cx, cy]);
     }
-    const width = 0.9 + rng() * 1.3;
+    const width = 0.8 + rng() * 0.9;
     strokeWrapped(size, (ox, oy) => {
-      // Bright sun-baked rim on albedo
-      mapCtx.strokeStyle = 'rgba(255, 240, 218, 0.22)';
-      mapCtx.lineWidth = width + 1.5;
+      // Soft sunlit silt rim
+      mapCtx.strokeStyle = 'rgba(248, 224, 194, 0.18)';
+      mapCtx.lineWidth = width + 1.4;
       mapCtx.beginPath();
       pts.forEach(([px, py], idx) => {
-        if (idx === 0) mapCtx.moveTo(px + ox + 1, py + oy + 1);
-        else mapCtx.lineTo(px + ox + 1, py + oy + 1);
+        if (idx === 0) mapCtx.moveTo(px + ox + 1.0, py + oy + 0.8);
+        else mapCtx.lineTo(px + ox + 1.0, py + oy + 0.8);
       });
       mapCtx.stroke();
 
-      // Dark fissure core
-      mapCtx.strokeStyle = 'rgba(62, 44, 34, 0.52)';
+      // Gentle burnt-umber desiccation seam
+      mapCtx.strokeStyle = 'rgba(104, 66, 44, 0.24)';
       mapCtx.lineWidth = width;
       mapCtx.beginPath();
       pts.forEach(([px, py], idx) => {
@@ -388,9 +427,9 @@ export function getWastelandPBR(): PBRTextureSet {
       });
       mapCtx.stroke();
 
-      // Recessed groove in bump map
-      bumpCtx.strokeStyle = 'rgba(18, 18, 18, 0.78)';
-      bumpCtx.lineWidth = width + 0.5;
+      // Subtle recessed groove in bump map
+      bumpCtx.strokeStyle = 'rgba(42, 42, 42, 0.44)';
+      bumpCtx.lineWidth = width + 0.4;
       bumpCtx.beginPath();
       pts.forEach(([px, py], idx) => {
         if (idx === 0) bumpCtx.moveTo(px + ox, py + oy);
@@ -400,45 +439,45 @@ export function getWastelandPBR(): PBRTextureSet {
     });
   }
 
-  // Scattered basalt pebbles, ochre scree stones & quartz dust flecks
-  for (let i = 0; i < 620; i++) {
+  // Scattered fine mineral pebble speckles: basalt chips, iron-oxide gravel & sunlit quartz grit
+  for (let i = 0; i < 760; i++) {
     const px = rng() * size;
     const py = rng() * size;
-    const rx = 1.0 + rng() * 3.1;
-    const ry = rx * (0.55 + rng() * 0.55);
+    const rx = 0.9 + rng() * 2.7;
+    const ry = rx * (0.55 + rng() * 0.5);
     const rot = rng() * Math.PI;
     const kind = rng();
 
     const pebbleColor =
-      kind < 0.34
-        ? 'rgba(74, 58, 48, 0.55)' // dark basalt chip
-        : kind < 0.72
-          ? 'rgba(168, 132, 104, 0.45)' // terracotta pebble
-          : 'rgba(246, 230, 208, 0.44)'; // pale quartz grit
-    const bumpVal = kind < 0.34 ? 205 : kind < 0.72 ? 190 : 228;
-    const roughVal = kind < 0.34 ? 148 : 176;
+      kind < 0.30
+        ? 'rgba(84, 62, 50, 0.48)' // weathered basalt chip
+        : kind < 0.68
+          ? 'rgba(176, 118, 86, 0.44)' // burnt-terracotta ironstone gravel
+          : 'rgba(246, 226, 198, 0.42)'; // pale sunlit quartz grain
+    const bumpVal = kind < 0.30 ? 204 : kind < 0.68 ? 192 : 226;
+    const roughVal = kind < 0.30 ? 152 : 178;
 
     const drawPebble = (ox: number, oy: number) => {
-      // Subtle contact shadow
-      mapCtx.fillStyle = 'rgba(42, 30, 22, 0.25)';
+      // Soft ambient contact darkening beneath stone
+      mapCtx.fillStyle = 'rgba(72, 46, 32, 0.22)';
       mapCtx.beginPath();
-      mapCtx.ellipse(px + ox + 1.1, py + oy + 1.2, rx, ry, rot, 0, Math.PI * 2);
+      mapCtx.ellipse(px + ox + 0.9, py + oy + 1.0, rx * 1.05, ry * 1.05, rot, 0, Math.PI * 2);
       mapCtx.fill();
 
-      // Pebble body
+      // Pebble face
       mapCtx.fillStyle = pebbleColor;
       mapCtx.beginPath();
       mapCtx.ellipse(px + ox, py + oy, rx, ry, rot, 0, Math.PI * 2);
       mapCtx.fill();
 
       // Raised bump stone
-      bumpCtx.fillStyle = `rgba(${bumpVal},${bumpVal},${bumpVal},0.65)`;
+      bumpCtx.fillStyle = `rgba(${bumpVal},${bumpVal},${bumpVal},0.62)`;
       bumpCtx.beginPath();
       bumpCtx.ellipse(px + ox, py + oy, rx, ry, rot, 0, Math.PI * 2);
       bumpCtx.fill();
 
-      // Smoother mineral roughness on stone faces
-      roughCtx.fillStyle = `rgba(${roughVal},${roughVal},${roughVal},0.55)`;
+      // Smoother mineral facet in roughness map
+      roughCtx.fillStyle = `rgba(${roughVal},${roughVal},${roughVal},0.52)`;
       roughCtx.beginPath();
       roughCtx.ellipse(px + ox, py + oy, rx, ry, rot, 0, Math.PI * 2);
       roughCtx.fill();
@@ -1013,31 +1052,33 @@ export function getChitinPBR(baseHex: string, veinHex: string): PBRTextureSet {
 }
 
 // ============================================================================
-// 4. Photovoltaic Solar Cell Texture (256x256 Deep-Blue/Gold Busbar Grid)
+// 4. Photovoltaic Solar Cell Texture (512x512 Obsidian-Navy Aerospace Array)
 // ============================================================================
 
 /**
- * Generates a crisp 256x256 deep cobalt-blue & gold monocrystalline solar cell texture
- * with wafer chamfers, silver micro-grid fingers, copper-gold busbars, and specular shimmer.
+ * Generates a sleek 512x512 NASA / Dyson-Sphere-Program obsidian-navy monocrystalline
+ * photovoltaic array texture with deep slate-indigo silicon wafers, crisp dark-titanium
+ * structural framing, brushed silver-copper hairline busbars, and subtle iridescent shimmer.
  */
 export function getSolarCellTexture(): THREE.CanvasTexture {
-  const key = 'solar_cell_grid_v2';
+  const key = 'solar_cell_grid_v3';
   const cached = textureCache.get(key);
   if (cached) return cached;
 
-  const size = 256;
+  const size = 512;
   const [canvas, ctx] = createCanvas(size, size);
+  const rng = createSeededRng(40933);
 
-  // Dark anodized aluminum frame backplate
-  ctx.fillStyle = '#07101f';
+  // Dark brushed-titanium structural backing grid
+  ctx.fillStyle = '#1b2432';
   ctx.fillRect(0, 0, size, size);
 
   const cols = 4;
   const rows = 4;
   const cellW = size / cols;
   const cellH = size / rows;
-  const pad = 3;
-  const chamfer = 6;
+  const pad = 4.5;
+  const chamfer = 9;
 
   for (let ry = 0; ry < rows; ry++) {
     for (let cx = 0; cx < cols; cx++) {
@@ -1046,61 +1087,143 @@ export function getSolarCellTexture(): THREE.CanvasTexture {
       const w = cellW - pad * 2;
       const h = cellH - pad * 2;
 
-      // Monocrystalline silicon deep-blue iridescent wafer
+      // Recessed dark-titanium cell mounting channel
+      traceChamferRect(ctx, x - 1.8, y - 1.8, w + 3.6, h + 3.6, chamfer + 1.5);
+      ctx.fillStyle = '#070d18';
+      ctx.fill();
+
+      // Subtle crystallographic orientation variance across adjacent silicon wafers
+      const toneShift = (rng() - 0.5) * 8;
+      const topRgb: [number, number, number] = [
+        clampByte(11 + toneShift * 0.5),
+        clampByte(21 + toneShift * 0.7),
+        clampByte(38 + toneShift * 1.1),
+      ];
+      const midRgb: [number, number, number] = [
+        clampByte(19 + toneShift * 0.6),
+        clampByte(35 + toneShift * 0.9),
+        clampByte(61 + toneShift * 1.2),
+      ];
+      const botRgb: [number, number, number] = [
+        clampByte(9 + toneShift * 0.4),
+        clampByte(17 + toneShift * 0.6),
+        clampByte(31 + toneShift * 0.9),
+      ];
+
+      // Deep obsidian-slate-indigo monocrystalline silicon wafer (#0b1526 -> #13233d)
       const grad = ctx.createLinearGradient(x, y, x + w, y + h);
-      grad.addColorStop(0, '#0f2d5e');
-      grad.addColorStop(0.5, '#17448a');
-      grad.addColorStop(1, '#0b1f44');
+      grad.addColorStop(0.0, rgbCss(topRgb));
+      grad.addColorStop(0.48, rgbCss(midRgb));
+      grad.addColorStop(1.0, rgbCss(botRgb));
 
       traceChamferRect(ctx, x, y, w, h, chamfer);
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Fine horizontal silver collector fingers
       ctx.save();
       traceChamferRect(ctx, x, y, w, h, chamfer);
       ctx.clip();
 
-      ctx.strokeStyle = 'rgba(186, 224, 255, 0.24)';
-      ctx.lineWidth = 1;
-      for (let fy = y + 5; fy < y + h; fy += 5) {
+      // Ultra-fine horizontal brushed silver-slate collector fingers (#4a6a8a at low alpha)
+      ctx.strokeStyle = 'rgba(74, 106, 138, 0.22)';
+      ctx.lineWidth = 0.85;
+      for (let fy = y + 7; fy < y + h; fy += 7) {
         ctx.beginPath();
         ctx.moveTo(x, fy);
         ctx.lineTo(x + w, fy);
         ctx.stroke();
       }
 
-      // Twin crisp gold/copper vertical busbars
-      ctx.fillStyle = 'rgba(245, 185, 66, 0.85)';
-      ctx.fillRect(x + w * 0.28 - 1.2, y, 2.4, h);
-      ctx.fillRect(x + w * 0.72 - 1.2, y, 2.4, h);
+      // Twin ultra-crisp brushed silver-copper vertical busbar hairlines
+      for (const frac of [0.27, 0.73]) {
+        const bx = x + w * frac;
+        // Subtle dark etched trench flanking busbar
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.45)';
+        ctx.fillRect(bx - 1.8, y, 3.6, h);
+        // Brushed silver-steel core hairline
+        ctx.fillStyle = 'rgba(130, 158, 188, 0.44)';
+        ctx.fillRect(bx - 0.85, y, 1.7, h);
+        // Whisper-thin warm copper-gold conductor thread
+        ctx.fillStyle = 'rgba(186, 150, 104, 0.36)';
+        ctx.fillRect(bx - 0.25, y, 0.65, h);
+      }
 
-      // Subtle glass reflection glint on upper-left edge
-      ctx.strokeStyle = 'rgba(147, 197, 253, 0.32)';
-      ctx.lineWidth = 1.5;
+      // Micro wafer bevel specular catch on top-left chamfer edge
+      ctx.strokeStyle = 'rgba(136, 174, 212, 0.22)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(x + chamfer, y + 1);
       ctx.lineTo(x + w - chamfer, y + 1);
+      ctx.moveTo(x + 1, y + chamfer);
+      ctx.lineTo(x + 1, y + h - chamfer);
       ctx.stroke();
 
       ctx.restore();
+
+      // Fine dark-titanium wafer retaining bezel
+      traceChamferRect(ctx, x, y, w, h, chamfer);
+      ctx.strokeStyle = 'rgba(34, 44, 60, 0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
     }
   }
 
-  // Diagonal photovoltaic specular shimmer across entire panel
+  // Crisp aerospace dark-titanium structural framing grid (#222c3c) & central mullion
+  ctx.strokeStyle = '#222c3c';
+  ctx.lineWidth = 4;
+  for (let i = 1; i < cols; i++) {
+    const pos = i * cellW;
+    ctx.beginPath();
+    ctx.moveTo(pos, 0);
+    ctx.lineTo(pos, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, pos);
+    ctx.lineTo(size, pos);
+    ctx.stroke();
+  }
+
+  // Slightly heavier reinforced central cross-strut with machined highlight
+  ctx.fillStyle = '#243042';
+  ctx.fillRect(size * 0.5 - 4, 0, 8, size);
+  ctx.fillRect(0, size * 0.5 - 4, size, 8);
+  ctx.fillStyle = 'rgba(148, 174, 202, 0.16)';
+  ctx.fillRect(size * 0.5 - 3, 0, 1.5, size);
+  ctx.fillRect(0, size * 0.5 - 3, size, 1.5);
+
+  // Subtle corner silver-titanium fastener pins at structural intersections
+  for (let ry = 1; ry < rows; ry++) {
+    for (let cx = 1; cx < cols; cx++) {
+      const ix = cx * cellW;
+      const iy = ry * cellH;
+      ctx.fillStyle = '#0e1522';
+      ctx.beginPath();
+      ctx.arc(ix, iy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(148, 174, 202, 0.45)';
+      ctx.beginPath();
+      ctx.arc(ix - 0.5, iy - 0.5, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Faint diagonal anti-reflective iridescent coating shimmer (restrained & realistic)
   const shimmer = ctx.createLinearGradient(0, 0, size, size);
-  shimmer.addColorStop(0.0, 'rgba(56, 189, 248, 0.0)');
-  shimmer.addColorStop(0.38, 'rgba(125, 211, 252, 0.16)');
-  shimmer.addColorStop(0.48, 'rgba(255, 255, 255, 0.24)');
-  shimmer.addColorStop(0.58, 'rgba(56, 189, 248, 0.10)');
-  shimmer.addColorStop(1.0, 'rgba(14, 165, 233, 0.0)');
+  shimmer.addColorStop(0.0, 'rgba(74, 106, 138, 0.0)');
+  shimmer.addColorStop(0.36, 'rgba(92, 130, 174, 0.07)');
+  shimmer.addColorStop(0.47, 'rgba(186, 212, 240, 0.12)');
+  shimmer.addColorStop(0.56, 'rgba(128, 120, 182, 0.06)');
+  shimmer.addColorStop(1.0, 'rgba(30, 48, 76, 0.0)');
   ctx.fillStyle = shimmer;
   ctx.fillRect(0, 0, size, size);
 
-  // Outer golden-steel frame trim
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, size - 4, size - 4);
+  // Crisp outer machined dark-titanium frame rim
+  ctx.strokeStyle = '#263244';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(3.5, 3.5, size - 7, size - 7);
+  ctx.strokeStyle = 'rgba(148, 174, 202, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(7.5, 7.5, size - 15, size - 15);
 
   const tex = configureTexture(canvas, { repeat: true, srgb: true, anisotropy: 8 });
   textureCache.set(key, tex);
@@ -1189,53 +1312,63 @@ export function getHexShieldTexture(): THREE.CanvasTexture {
 }
 
 // ============================================================================
-// 6. Reinforced Concrete Decking PBR Set (512x512 Bunker / Landing Pad)
+// 6. Reinforced Concrete Decking PBR Set (512x512 Weathered Aerospace Deck)
 // ============================================================================
 
 /**
- * Generates a 512x512 seamless heavy reinforced bunker / landing-pad concrete decking PBR set
- * with concrete aggregate grain, expansion joints, subtle grime, and metallic grating strips.
+ * Generates a 512x512 seamless weathered military aerospace landing deck PBR set
+ * featuring dark-charcoal/gunmetal-concrete slabs, recessed expansion seams,
+ * bolted maintenance hatches, fine mineral grain, subtle scuff/grime weathering,
+ * and strong roughness contrast between matte concrete and brushed metal trim.
  */
 export function getConcreteDeckPBR(): PBRTextureSet {
-  const key = 'concrete_deck_pbr_v2';
+  const key = 'concrete_deck_pbr_v3';
   const cached = pbrCache.get(key);
   if (cached) return cached;
 
-  const texSize = 256;
+  const baseSize = 256;
   const size = 512;
-  const [mapCanvas, mapCtx] = createCanvas(texSize, texSize);
-  const [bumpCanvas, bumpCtx] = createCanvas(texSize, texSize);
-  const [roughCanvas, roughCtx] = createCanvas(texSize, texSize);
+  const [baseMapCanvas, baseMapCtx] = createCanvas(baseSize, baseSize);
+  const [baseBumpCanvas, baseBumpCtx] = createCanvas(baseSize, baseSize);
+  const [baseRoughCanvas, baseRoughCtx] = createCanvas(baseSize, baseSize);
 
-  const mapImg = mapCtx.createImageData(texSize, texSize);
-  const bumpImg = bumpCtx.createImageData(texSize, texSize);
-  const roughImg = roughCtx.createImageData(texSize, texSize);
+  const mapImg = baseMapCtx.createImageData(baseSize, baseSize);
+  const bumpImg = baseBumpCtx.createImageData(baseSize, baseSize);
+  const roughImg = baseRoughCtx.createImageData(baseSize, baseSize);
 
-  for (let y = 0; y < texSize; y++) {
-    const v = y / texSize;
-    for (let x = 0; x < texSize; x++) {
-      const u = x / texSize;
-      const idx = (y * texSize + x) * 4;
+  // Calibrated dark charcoal-gunmetal concrete slabs (reads as #2d3542-#3a4352 with environment tint)
+  for (let y = 0; y < baseSize; y++) {
+    const v = y / baseSize;
+    const slabRow = y < baseSize / 2 ? 0 : 1;
+    for (let x = 0; x < baseSize; x++) {
+      const u = x / baseSize;
+      const slabCol = x < baseSize / 2 ? 0 : 1;
+      const idx = (y * baseSize + x) * 4;
 
       const stain = tileableFbm2D(u, v, 4, 4, 811);
       const agg = tileableFbm2D(u, v, 24, 3, 947);
       const pore = tileableNoise2D(u * 96, v * 96, 96, 1213);
 
-      // Warm industrial ferro-concrete tone
-      const base = 148 + (stain - 0.5) * 32 + (agg - 0.5) * 18 + (pore - 0.5) * 14;
-      mapImg.data[idx] = clampByte(base + 3);
-      mapImg.data[idx + 1] = clampByte(base + 1);
-      mapImg.data[idx + 2] = clampByte(base - 4);
+      // Subtle per-slab cast concrete batch variance across the 2x2 tiles
+      const slabBias = (slabRow * 2 + slabCol === 1 ? 6 : slabRow * 2 + slabCol === 2 ? -5 : slabRow * 2 + slabCol === 3 ? 2 : -2);
+
+      // Cool gunmetal-charcoal ferro-concrete mineral base
+      const lum = 84 + slabBias + (stain - 0.5) * 24 + (agg - 0.5) * 16 + (pore - 0.5) * 14;
+      const dustWarmth = Math.max(0, stain - 0.56) * 18;
+      mapImg.data[idx] = clampByte(lum - 6 + dustWarmth * 0.7);
+      mapImg.data[idx + 1] = clampByte(lum + 1 + dustWarmth * 0.35);
+      mapImg.data[idx + 2] = clampByte(lum + 13 - dustWarmth * 0.2);
       mapImg.data[idx + 3] = 255;
 
-      const h = clampByte(136 + (agg - 0.5) * 46 + (pore - 0.5) * 34);
+      // Crisp mineral aggregate & micro-pitting bump depth
+      const h = clampByte(136 + (agg - 0.5) * 52 + (pore - 0.5) * 40 + (stain - 0.5) * 12);
       bumpImg.data[idx] = h;
       bumpImg.data[idx + 1] = h;
       bumpImg.data[idx + 2] = h;
       bumpImg.data[idx + 3] = 255;
 
-      // Matte rough concrete (~0.82-0.94)
-      const r = clampByte(218 + (stain - 0.5) * 26 + (agg - 0.5) * 16);
+      // Matte mineral concrete (~0.84-0.96) so metallic trim & hatches gleam sharply in contrast
+      const r = clampByte(226 + (stain - 0.5) * 22 + (agg - 0.5) * 16);
       roughImg.data[idx] = r;
       roughImg.data[idx + 1] = r;
       roughImg.data[idx + 2] = r;
@@ -1243,39 +1376,116 @@ export function getConcreteDeckPBR(): PBRTextureSet {
     }
   }
 
-  mapCtx.putImageData(mapImg, 0, 0);
-  bumpCtx.putImageData(bumpImg, 0, 0);
-  roughCtx.putImageData(roughImg, 0, 0);
+  baseMapCtx.putImageData(mapImg, 0, 0);
+  baseBumpCtx.putImageData(bumpImg, 0, 0);
+  baseRoughCtx.putImageData(roughImg, 0, 0);
 
-  mapCtx.scale(0.5, 0.5);
-  bumpCtx.scale(0.5, 0.5);
-  roughCtx.scale(0.5, 0.5);
+  const [mapCanvas, mapCtx] = createCanvas(size, size);
+  const [bumpCanvas, bumpCtx] = createCanvas(size, size);
+  const [roughCanvas, roughCtx] = createCanvas(size, size);
+  mapCtx.imageSmoothingEnabled = true;
+  bumpCtx.imageSmoothingEnabled = true;
+  roughCtx.imageSmoothingEnabled = true;
+  mapCtx.drawImage(baseMapCanvas, 0, 0, size, size);
+  bumpCtx.drawImage(baseBumpCanvas, 0, 0, size, size);
+  roughCtx.drawImage(baseRoughCanvas, 0, 0, size, size);
 
-  // Slab expansion joints (2x2 heavy bunker concrete tiles)
+  const rng = createSeededRng(77319);
+
+  // 1. Subtle weathered oil grime & dusty tire/boot scuff marks across slabs
+  for (let i = 0; i < 18; i++) {
+    const gx = rng() * size;
+    const gy = rng() * size;
+    const gr = 18 + rng() * 44;
+    const isOil = rng() > 0.55;
+    strokeWrapped(size, (ox, oy) => {
+      const grad = mapCtx.createRadialGradient(gx + ox, gy + oy, 2, gx + ox, gy + oy, gr);
+      grad.addColorStop(0, isOil ? 'rgba(14, 18, 24, 0.26)' : 'rgba(116, 94, 76, 0.16)');
+      grad.addColorStop(1, 'rgba(14, 18, 24, 0.0)');
+      mapCtx.fillStyle = grad;
+      mapCtx.beginPath();
+      mapCtx.arc(gx + ox, gy + oy, gr, 0, Math.PI * 2);
+      mapCtx.fill();
+
+      // Subtle glossy sheen on oil spots, extra matte on dust patches
+      const rGrad = roughCtx.createRadialGradient(gx + ox, gy + oy, 2, gx + ox, gy + oy, gr);
+      rGrad.addColorStop(0, isOil ? 'rgba(130, 130, 130, 0.42)' : 'rgba(245, 245, 245, 0.35)');
+      rGrad.addColorStop(1, 'rgba(200, 200, 200, 0.0)');
+      roughCtx.fillStyle = rGrad;
+      roughCtx.beginPath();
+      roughCtx.arc(gx + ox, gy + oy, gr, 0, Math.PI * 2);
+      roughCtx.fill();
+    });
+  }
+
+  // Subtle heavy vehicle tire/skid scuff streaks
+  mapCtx.lineCap = 'round';
+  for (let i = 0; i < 14; i++) {
+    const sx = rng() * size;
+    const sy = rng() * size;
+    const len = 34 + rng() * 72;
+    const ang = (rng() - 0.5) * 0.45 + (i % 2 === 0 ? 0 : Math.PI * 0.5);
+    const ex = sx + Math.cos(ang) * len;
+    const ey = sy + Math.sin(ang) * len;
+    strokeWrapped(size, (ox, oy) => {
+      mapCtx.strokeStyle = 'rgba(16, 20, 26, 0.16)';
+      mapCtx.lineWidth = 4 + rng() * 5;
+      mapCtx.beginPath();
+      mapCtx.moveTo(sx + ox, sy + oy);
+      mapCtx.lineTo(ex + ox, ey + oy);
+      mapCtx.stroke();
+
+      roughCtx.strokeStyle = 'rgba(176, 176, 176, 0.25)';
+      roughCtx.lineWidth = 5;
+      roughCtx.beginPath();
+      roughCtx.moveTo(sx + ox, sy + oy);
+      roughCtx.lineTo(ex + ox, ey + oy);
+      roughCtx.stroke();
+    });
+  }
+
+  // 2. Deep recessed slab expansion seams (2x2 reinforced titanium-concrete deck plates)
   const drawJoint = (x1: number, y1: number, x2: number, y2: number) => {
-    mapCtx.strokeStyle = 'rgba(22, 24, 28, 0.72)';
-    mapCtx.lineWidth = 4;
+    // Soft ambient darkening along seam shoulder
+    mapCtx.strokeStyle = 'rgba(10, 13, 18, 0.34)';
+    mapCtx.lineWidth = 11;
     mapCtx.beginPath();
     mapCtx.moveTo(x1, y1);
     mapCtx.lineTo(x2, y2);
     mapCtx.stroke();
 
-    mapCtx.strokeStyle = 'rgba(225, 222, 214, 0.25)';
-    mapCtx.lineWidth = 1.6;
+    // Deep recessed joint groove
+    mapCtx.strokeStyle = 'rgba(12, 16, 22, 0.90)';
+    mapCtx.lineWidth = 4.5;
     mapCtx.beginPath();
-    mapCtx.moveTo(x1 + 2.5, y1 + 2.5);
-    mapCtx.lineTo(x2 + 2.5, y2 + 2.5);
+    mapCtx.moveTo(x1, y1);
+    mapCtx.lineTo(x2, y2);
     mapCtx.stroke();
 
-    bumpCtx.strokeStyle = '#1a1a1a';
-    bumpCtx.lineWidth = 5;
+    // Chipped beveled lip highlight
+    mapCtx.strokeStyle = 'rgba(176, 190, 208, 0.22)';
+    mapCtx.lineWidth = 1.6;
+    mapCtx.beginPath();
+    mapCtx.moveTo(x1 + 3, y1 + 3);
+    mapCtx.lineTo(x2 + 3, y2 + 3);
+    mapCtx.stroke();
+
+    bumpCtx.strokeStyle = '#121212';
+    bumpCtx.lineWidth = 6;
     bumpCtx.beginPath();
     bumpCtx.moveTo(x1, y1);
     bumpCtx.lineTo(x2, y2);
     bumpCtx.stroke();
 
-    roughCtx.strokeStyle = '#f0f0f0';
-    roughCtx.lineWidth = 6;
+    bumpCtx.strokeStyle = '#c4c4c4';
+    bumpCtx.lineWidth = 1.6;
+    bumpCtx.beginPath();
+    bumpCtx.moveTo(x1 + 3.5, y1 + 3.5);
+    bumpCtx.lineTo(x2 + 3.5, y2 + 3.5);
+    bumpCtx.stroke();
+
+    roughCtx.strokeStyle = '#f2f2f2';
+    roughCtx.lineWidth = 7;
     roughCtx.beginPath();
     roughCtx.moveTo(x1, y1);
     roughCtx.lineTo(x2, y2);
@@ -1287,65 +1497,146 @@ export function getConcreteDeckPBR(): PBRTextureSet {
   drawJoint(0, 2, 512, 2);
   drawJoint(2, 0, 2, 512);
 
-  // Industrial metallic drainage grating strip across top band
-  const grateY = 18;
-  const grateH = 54;
-  mapCtx.fillStyle = '#333b47';
-  mapCtx.fillRect(0, grateY, size, grateH);
-  bumpCtx.fillStyle = '#5c5c5c';
-  bumpCtx.fillRect(0, grateY, size, grateH);
-  roughCtx.fillStyle = '#585858'; // Metallic specular strip
-  roughCtx.fillRect(0, grateY, size, grateH);
+  // 3. Recessed bolted metallic maintenance hatch in lower-right slab [294, 294, 178, 178]
+  const hx = 296;
+  const hy = 296;
+  const hw = 176;
+  const hh = 176;
+  const hChamfer = 14;
 
-  // Grating slots
-  for (let gx = 8; gx < size; gx += 16) {
-    mapCtx.fillStyle = '#0e1116';
-    mapCtx.fillRect(gx, grateY + 8, 8, grateH - 16);
-    bumpCtx.fillStyle = '#101010';
-    bumpCtx.fillRect(gx, grateY + 8, 8, grateH - 16);
-    roughCtx.fillStyle = '#d8d8d8';
-    roughCtx.fillRect(gx, grateY + 8, 8, grateH - 16);
+  // Outer recessed steel hatch frame
+  traceChamferRect(mapCtx, hx - 5, hy - 5, hw + 10, hh + 10, hChamfer + 3);
+  mapCtx.fillStyle = '#141922';
+  mapCtx.fill();
+  traceChamferRect(bumpCtx, hx - 4, hy - 4, hw + 8, hh + 8, hChamfer + 2);
+  bumpCtx.fillStyle = '#1c1c1c';
+  bumpCtx.fill();
 
-    // Metallic bar sheen
-    mapCtx.fillStyle = 'rgba(205, 220, 238, 0.24)';
-    mapCtx.fillRect(gx + 9, grateY + 6, 3, grateH - 12);
-    bumpCtx.fillStyle = '#d8d8d8';
-    bumpCtx.fillRect(gx + 8, grateY + 5, 8, grateH - 10);
+  // Brushed gunmetal hatch lid
+  traceChamferRect(mapCtx, hx, hy, hw, hh, hChamfer);
+  const hatchGrad = mapCtx.createLinearGradient(hx, hy, hx + hw, hy + hh);
+  hatchGrad.addColorStop(0, '#465264');
+  hatchGrad.addColorStop(0.5, '#3b4555');
+  hatchGrad.addColorStop(1, '#2f3846');
+  mapCtx.fillStyle = hatchGrad;
+  mapCtx.fill();
+  mapCtx.strokeStyle = 'rgba(176, 194, 216, 0.28)';
+  mapCtx.lineWidth = 2;
+  mapCtx.stroke();
+
+  // Raised metallic plate in bump & smooth specular metal in roughnessMap!
+  traceChamferRect(bumpCtx, hx + 1, hy + 1, hw - 2, hh - 2, hChamfer - 1);
+  bumpCtx.fillStyle = '#b6b6b6';
+  bumpCtx.fill();
+  traceChamferRect(roughCtx, hx, hy, hw, hh, hChamfer);
+  roughCtx.fillStyle = '#5c5c5c'; // Crisp brushed metallic contrast against matte concrete
+  roughCtx.fill();
+
+  // Hatch anti-slip tread ribs & recessed pry handle
+  for (let ry = hy + 28; ry <= hy + hh - 32; ry += 18) {
+    mapCtx.fillStyle = 'rgba(15, 20, 28, 0.42)';
+    mapCtx.fillRect(hx + 28, ry, hw - 56, 4);
+    mapCtx.fillStyle = 'rgba(182, 198, 218, 0.16)';
+    mapCtx.fillRect(hx + 28, ry + 4, hw - 56, 1.5);
+    bumpCtx.fillStyle = '#e0e0e0';
+    bumpCtx.fillRect(hx + 28, ry + 2, hw - 56, 3);
+  }
+  // Recessed lift bar pocket
+  mapCtx.fillStyle = '#121720';
+  mapCtx.fillRect(hx + hw * 0.5 - 24, hy + hh - 28, 48, 12);
+  mapCtx.fillStyle = '#738296';
+  mapCtx.fillRect(hx + hw * 0.5 - 18, hy + hh - 24, 36, 4);
+  bumpCtx.fillStyle = '#202020';
+  bumpCtx.fillRect(hx + hw * 0.5 - 24, hy + hh - 28, 48, 12);
+
+  // Hatch corner bolts
+  for (const [bx, by] of [
+    [hx + 18, hy + 18],
+    [hx + hw - 18, hy + 18],
+    [hx + 18, hy + hh - 18],
+    [hx + hw - 18, hy + hh - 18],
+  ]) {
+    drawHexBolt(mapCtx, bumpCtx, roughCtx, bx, by, 3.8);
   }
 
-  // Steel edge rails bordering the grating
-  mapCtx.fillStyle = '#525d6d';
-  mapCtx.fillRect(0, grateY, size, 5);
-  mapCtx.fillRect(0, grateY + grateH - 5, size, 5);
+  // 4. Industrial titanium drainage grating trench along top band
+  const grateY = 18;
+  const grateH = 44;
+  mapCtx.fillStyle = '#262e3a';
+  mapCtx.fillRect(0, grateY, size, grateH);
+  bumpCtx.fillStyle = '#4e4e4e';
+  bumpCtx.fillRect(0, grateY, size, grateH);
+  roughCtx.fillStyle = '#525252'; // Brushed steel trench rails
+  roughCtx.fillRect(0, grateY, size, grateH);
 
-  // Subtle painted tactical yellow/amber deck alignment markers
-  mapCtx.fillStyle = 'rgba(234, 179, 8, 0.55)';
-  mapCtx.fillRect(28, 228, 64, 10);
-  mapCtx.fillRect(284, 228, 64, 10);
-  mapCtx.fillRect(28, 484, 64, 10);
-  mapCtx.fillRect(284, 484, 64, 10);
+  for (let gx = 6; gx < size; gx += 16) {
+    mapCtx.fillStyle = '#0c1017';
+    mapCtx.fillRect(gx, grateY + 7, 7, grateH - 14);
+    bumpCtx.fillStyle = '#0e0e0e';
+    bumpCtx.fillRect(gx, grateY + 7, 7, grateH - 14);
+    roughCtx.fillStyle = '#dcdcdc';
+    roughCtx.fillRect(gx, grateY + 7, 7, grateH - 14);
 
-  // Corner anchor bolts on concrete slabs
+    // Brushed titanium slat catchlight
+    mapCtx.fillStyle = 'rgba(176, 194, 214, 0.24)';
+    mapCtx.fillRect(gx + 8, grateY + 6, 3, grateH - 12);
+    bumpCtx.fillStyle = '#d4d4d4';
+    bumpCtx.fillRect(gx + 7, grateY + 5, 9, grateH - 10);
+    roughCtx.fillStyle = '#464646';
+    roughCtx.fillRect(gx + 7, grateY + 5, 9, grateH - 10);
+  }
+
+  // Machined metallic frame rails bordering the drainage trench
+  mapCtx.fillStyle = '#4b5668';
+  mapCtx.fillRect(0, grateY, size, 4.5);
+  mapCtx.fillRect(0, grateY + grateH - 4.5, size, 4.5);
+  roughCtx.fillStyle = '#424242';
+  roughCtx.fillRect(0, grateY, size, 4.5);
+  roughCtx.fillRect(0, grateY + grateH - 4.5, size, 4.5);
+
+  // 5. Subtle weathered military stenciled registration marks (restrained, zero loud stripes)
+  mapCtx.strokeStyle = 'rgba(202, 212, 224, 0.24)';
+  mapCtx.lineWidth = 2.5;
+  // Tactical corner registration brackets on upper-left & lower-left slabs
+  for (const [sx, sy] of [
+    [28, 92],
+    [284, 92],
+    [28, 286],
+  ]) {
+    mapCtx.beginPath();
+    mapCtx.moveTo(sx, sy + 18);
+    mapCtx.lineTo(sx, sy);
+    mapCtx.lineTo(sx + 18, sy);
+    mapCtx.stroke();
+  }
+  // Muted worn warm-amber alignment ticks beside expansion seam
+  mapCtx.fillStyle = 'rgba(208, 158, 64, 0.34)';
+  mapCtx.fillRect(36, 234, 42, 6);
+  mapCtx.fillRect(86, 234, 12, 6);
+  mapCtx.fillRect(36, 488, 42, 6);
+  mapCtx.fillRect(86, 488, 12, 6);
+
+  // 6. Recessed heavy steel anchor bolts on slab corners
   const anchors: Array<[number, number]> = [
-    [22, 92],
-    [234, 92],
-    [22, 236],
-    [234, 236],
-    [278, 92],
-    [490, 92],
-    [278, 236],
-    [490, 236],
-    [22, 278],
-    [234, 278],
-    [22, 490],
-    [234, 490],
-    [278, 278],
-    [490, 278],
-    [278, 490],
-    [490, 490],
+    [20, 82],
+    [236, 82],
+    [20, 236],
+    [236, 236],
+    [276, 82],
+    [492, 82],
+    [276, 236],
+    [492, 236],
+    [20, 276],
+    [236, 276],
+    [20, 492],
+    [236, 492],
+    [276, 276],
+    [492, 276],
+    [276, 492],
+    [492, 492],
   ];
   for (const [ax, ay] of anchors) {
-    drawHexBolt(mapCtx, bumpCtx, roughCtx, ax, ay, 4.0);
+    drawHexBolt(mapCtx, bumpCtx, roughCtx, ax, ay, 3.8);
   }
 
   const map = configureTexture(mapCanvas, { repeat: true, srgb: true, anisotropy: 8 });
