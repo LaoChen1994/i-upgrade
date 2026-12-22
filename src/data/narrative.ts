@@ -4,7 +4,22 @@
 // Coordinate Convention: Three.js Y-Up (+X = East, -X = West, -Z = North, +Z = South)
 // ============================================================================
 
-import type { FieldLogEntry, NarrativeTransmission } from './types';
+import type { EnemyId, FieldLogEntry, NarrativeTransmission } from './types';
+import type { MechId } from './mechs';
+
+export type BossEncounterId = Extract<
+  EnemyId,
+  'rift_behemoth' | 'overlord_leviathan' | 'void_sovereign'
+>;
+
+export interface ScriptedRadioLine {
+  id: string;
+  speaker: NarrativeTransmission['speaker'];
+  speakerTitle: string;
+  text: string;
+  durationSec: number;
+  priority: 'normal' | 'urgent';
+}
 
 export const INTRO_BRIEFING = {
   year: '公元 2147 年 · 陨落纪元第 9 年',
@@ -344,3 +359,217 @@ export const FIELD_LOGS: readonly FieldLogEntry[] = [
       '裂隙边缘析出的金色晶体能短暂逆转局部熵增。每当你倒下，我便燃烧这些「时空碎片」将你的神经记忆与机库蓝图写入更优的因果分支。这不是轮回，回声七号——这是人类向宇宙讨回明天的方式。',
   },
 ];
+
+// ============================================================================
+// Mech-Specific Deployment Voices & Tactical Briefings
+// ============================================================================
+
+export const MECH_DEPLOYMENT_COMMS: Readonly<Record<MechId, ScriptedRadioLine>> = {
+  echo7: {
+    id: 'mech_deploy_echo7',
+    speaker: 'ECHO-7',
+    speakerTitle: '回声七号 · 战术工兵频道',
+    text: '炮塔到位、电网满载——今晚让他们有来无回。',
+    durationSec: 4.5,
+    priority: 'normal',
+  },
+  titan_x: {
+    id: 'mech_deploy_titan_x',
+    speaker: 'ECHO-7',
+    speakerTitle: '泰坦十号 · 重装先锋频道',
+    text: '重甲已锁死。防线在我身后，谁也别想越过一步。',
+    durationSec: 4.5,
+    priority: 'normal',
+  },
+  valkyrie_9: {
+    id: 'mech_deploy_valkyrie_9',
+    speaker: 'ECHO-7',
+    speakerTitle: '女武神九号 · 潜猎频道',
+    text: '猎杀频道切入。看好了，我会把它们的首领切成碎片。',
+    durationSec: 4.5,
+    priority: 'normal',
+  },
+  solaris_0: {
+    id: 'mech_deploy_solaris_0',
+    speaker: 'ECHO-7',
+    speakerTitle: '曜阳零号 · 星穹阵列频道',
+    text: '星穹阵列共鸣完成。以恒星之火，焚尽永夜。',
+    durationSec: 4.5,
+    priority: 'normal',
+  },
+};
+
+export const MECH_ARIA_BRIEFINGS: Readonly<Record<MechId, ScriptedRadioLine>> = {
+  echo7: {
+    id: 'aria_intro_01',
+    speaker: 'A.R.I.A.',
+    speakerTitle: '前哨战术助手',
+    text: '回声七号上线！白天按 B 一键布阵或 1-8 造塔，跑去野外捡资源占电站；晚上用 Q「天降轰炸」和 E「全塔超频维修」守住基地！',
+    durationSec: 7.5,
+    priority: 'normal',
+  },
+  titan_x: {
+    id: 'aria_intro_titan_x',
+    speaker: 'A.R.I.A.',
+    speakerTitle: '前哨战术助手',
+    text: '泰坦十号已接入防线！按 1-8 或 B 一键造塔，开打时用 Q「震地大锤」晕怪、E「护盾大罩子」回盾修塔，按 I 可随时换装备。',
+    durationSec: 7.5,
+    priority: 'normal',
+  },
+  valkyrie_9: {
+    id: 'aria_intro_valkyrie_9',
+    speaker: 'A.R.I.A.',
+    speakerTitle: '前哨战术助手',
+    text: '女武神九号机动就绪！白天靠高移速跑图捡晶核、占电站；开打用 Q「追踪飞刀雨」和 E「极速狂飙」收割，按 I 随时换装备。',
+    durationSec: 7.5,
+    priority: 'normal',
+  },
+  solaris_0: {
+    id: 'aria_intro_solaris_0',
+    speaker: 'A.R.I.A.',
+    speakerTitle: '前哨战术助手',
+    text: '曜阳零号电网超载就绪！自带 +20 电力让炮塔更猛——用 Q「穿透大激光」扫怪、E「金色增幅塔」给炮塔狂加速，按 B 可一键布阵！',
+    durationSec: 7.5,
+    priority: 'normal',
+  },
+};
+
+// ============================================================================
+// Boss Encounter Radio Callouts & Mech-Specific Counter Responses
+// ============================================================================
+
+export const BOSS_ENCOUNTER_COMMS: Readonly<Record<BossEncounterId, ScriptedRadioLine>> = {
+  rift_behemoth: {
+    id: 'boss_encounter_rift_behemoth',
+    speaker: 'A.R.I.A.',
+    speakerTitle: '最高级威胁警报 · 裂隙巨兽',
+    text: '高能震动警报！「裂隙巨兽」已冲出黑曜裂隙——注意躲开红色震地重击与冲锋，全火力轰穿它的重甲！',
+    durationSec: 6.2,
+    priority: 'urgent',
+  },
+  overlord_leviathan: {
+    id: 'boss_encounter_overlord_leviathan',
+    speaker: 'ORBITAL-CMD',
+    speakerTitle: '晨星旗舰 · 轨道紧急直连',
+    text: '全频段警报！「虚空主宰·利维坦」降临战场！九年前正是它击沉了轨道防线——躲开虚空红圈，把它彻底留在这里！',
+    durationSec: 6.8,
+    priority: 'urgent',
+  },
+  void_sovereign: {
+    id: 'boss_encounter_void_sovereign',
+    speaker: 'ORBITAL-CMD',
+    speakerTitle: '深空监测网 · 星蚀零级警报',
+    text: '空间曲率撕裂！「星蚀之影·虚空君王」切入战区！它会瞬移突袭并召下星陨风暴——盯紧红圈，用冲刺和天基大招反制！',
+    durationSec: 6.8,
+    priority: 'urgent',
+  },
+};
+
+export const MECH_BOSS_RESPONSE_COMMS: Readonly<
+  Record<MechId, Readonly<Record<BossEncounterId, ScriptedRadioLine>>>
+> = {
+  echo7: {
+    rift_behemoth: {
+      id: 'mech_boss_echo7_behemoth',
+      speaker: 'ECHO-7',
+      speakerTitle: '回声七号 · 战术工兵频道',
+      text: '大块头来了？正合我意——全炮塔锁定弱点，把它的硬壳轰成废铁！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+    overlord_leviathan: {
+      id: 'mech_boss_echo7_leviathan',
+      speaker: 'ECHO-7',
+      speakerTitle: '回声七号 · 战术工兵频道',
+      text: '九年前没算完的账，今晚连本带利讨回来。全防线火力全开！',
+      durationSec: 5.0,
+      priority: 'normal',
+    },
+    void_sovereign: {
+      id: 'mech_boss_echo7_sovereign',
+      speaker: 'ECHO-7',
+      speakerTitle: '回声七号 · 战术工兵频道',
+      text: '敢在信标面前玩空间瞬移？等我的天基大炮教它什么叫降维打击！',
+      durationSec: 5.0,
+      priority: 'normal',
+    },
+  },
+  titan_x: {
+    rift_behemoth: {
+      id: 'mech_boss_titan_behemoth',
+      speaker: 'ECHO-7',
+      speakerTitle: '泰坦十号 · 重装先锋频道',
+      text: '比吨位？正好试试我的震地大锤够不够硬！',
+      durationSec: 4.6,
+      priority: 'normal',
+    },
+    overlord_leviathan: {
+      id: 'mech_boss_titan_leviathan',
+      speaker: 'ECHO-7',
+      speakerTitle: '泰坦十号 · 重装先锋频道',
+      text: '管你什么虚空主宰——敢碰信标一步，我就把你砸进地底！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+    void_sovereign: {
+      id: 'mech_boss_titan_sovereign',
+      speaker: 'ECHO-7',
+      speakerTitle: '泰坦十号 · 重装先锋频道',
+      text: '花招再多也没用。护盾拉满，来跟我的铁甲正面硬碰硬！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+  },
+  valkyrie_9: {
+    rift_behemoth: {
+      id: 'mech_boss_valkyrie_behemoth',
+      speaker: 'ECHO-7',
+      speakerTitle: '女武神九号 · 潜猎频道',
+      text: '又大又笨重的靶子……看我绕后三秒切开它的核心。',
+      durationSec: 4.6,
+      priority: 'normal',
+    },
+    overlord_leviathan: {
+      id: 'mech_boss_valkyrie_leviathan',
+      speaker: 'ECHO-7',
+      speakerTitle: '女武神九号 · 潜猎频道',
+      text: '头号猎物终于露面了。刀锋已热，准备收割！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+    void_sovereign: {
+      id: 'mech_boss_valkyrie_sovereign',
+      speaker: 'ECHO-7',
+      speakerTitle: '女武神九号 · 潜猎频道',
+      text: '跟我比速度和瞬移？有意思——看谁先倒下！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+  },
+  solaris_0: {
+    rift_behemoth: {
+      id: 'mech_boss_solaris_behemoth',
+      speaker: 'ECHO-7',
+      speakerTitle: '曜阳零号 · 星穹阵列频道',
+      text: '区区裂隙巨兽，也配挡在恒星光束面前？彻底蒸发它。',
+      durationSec: 4.6,
+      priority: 'normal',
+    },
+    overlord_leviathan: {
+      id: 'mech_boss_solaris_leviathan',
+      speaker: 'ECHO-7',
+      speakerTitle: '曜阳零号 · 星穹阵列频道',
+      text: '戴森阵列已锁死目标。降下骄阳，终结这场永夜！',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+    void_sovereign: {
+      id: 'mech_boss_solaris_sovereign',
+      speaker: 'ECHO-7',
+      speakerTitle: '曜阳零号 · 星穹阵列频道',
+      text: '星蚀之影？在恒星烈焰面前，一切黑暗都会化作灰烬。',
+      durationSec: 4.8,
+      priority: 'normal',
+    },
+  },
+};
