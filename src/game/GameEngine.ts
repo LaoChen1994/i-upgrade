@@ -96,6 +96,7 @@ import type {
   GameStateSnapshot,
   GraphicsQuality,
   MinimapBlip,
+  OnboardingProgressSnapshot,
   RunStats,
   SelectedTowerSnapshot,
   TelemetrySnapshot,
@@ -395,6 +396,13 @@ export class GameEngine implements IGameController {
     accentColor: string;
   } | null = null;
   private readonly tempBossProjVec = new THREE.Vector3();
+
+  // V9.1 Interactive 4-Step Beginner Onboarding Progress
+  private onboardingMoved = false;
+  private onboardingBuiltTower = false;
+  private onboardingUsedSkill = false;
+  private onboardingStartedWave = false;
+  private onboardingRewardGranted = false;
 
   // Dyson Power Grid, Megastructure, Relays, Drones & Weather (V4)
   private powerProducedMw: number = POWER_CONSTANTS.beaconBasePowerMw;
@@ -960,6 +968,11 @@ export class GameEngine implements IGameController {
     this.bossIntroTimer = 0;
     this.bossIntroBossUid = null;
     this.bossIntroMeta = null;
+    this.onboardingMoved = false;
+    this.onboardingBuiltTower = false;
+    this.onboardingUsedSkill = false;
+    this.onboardingStartedWave = false;
+    this.onboardingRewardGranted = false;
     this.pendingTitanAftershocks = [];
     this.currentWaveConfig = getWaveConfig(1);
     this.prepTimeTotal = this.computePrepDuration(this.currentWaveConfig);
@@ -3234,6 +3247,7 @@ export class GameEngine implements IGameController {
 
     audioEngine.playWaveStart(cfg.isBossWave);
     audioEngine.setGameIntensity(cfg.isBossWave ? 'boss' : 'night');
+    this.markOnboardingStep('startedWave');
     this.narrative.trigger('wave_start', cfg.waveNumber);
     this.showBanner(
       cfg.isBossWave ? `⚠ BOSS 来袭 · ${cfg.title}` : `第 ${cfg.waveNumber} 波 · ${cfg.title}`,
@@ -3680,6 +3694,9 @@ export class GameEngine implements IGameController {
     );
     this.playerX = pos.x;
     this.playerZ = pos.z;
+    if (!this.onboardingMoved && dist2D(this.playerX, this.playerZ, 0, 9.0) >= 4.0) {
+      this.markOnboardingStep('moved');
+    }
 
     // Aiming & Automatic / Manual Firing
     this.updatePlayerCombat(dt, inX, inZ);
@@ -3723,6 +3740,7 @@ export class GameEngine implements IGameController {
 
     this.dashTimer = pCfg.dashDurationSec;
     this.dashGhostTimer = 0;
+    this.markOnboardingStep('usedSkill');
     this.playerInvulnTimer = Math.max(this.playerInvulnTimer, pCfg.dashInvulnSec);
     this.dashCooldownRemaining = stats.dashCooldown;
 
@@ -5452,8 +5470,32 @@ export class GameEngine implements IGameController {
 
     audioEngine.playBuild();
     this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    this.markOnboardingStep('builtTower');
     this.broadcastSnapshot();
     return true;
+  }
+
+  private markOnboardingStep(step: 'moved' | 'builtTower' | 'usedSkill' | 'startedWave'): void {
+    if (step === 'moved') this.onboardingMoved = true;
+    else if (step === 'builtTower') this.onboardingBuiltTower = true;
+    else if (step === 'usedSkill') this.onboardingUsedSkill = true;
+    else if (step === 'startedWave') this.onboardingStartedWave = true;
+
+    if (
+      !this.onboardingRewardGranted &&
+      !metaStore.getProfile().tutorialDismissed &&
+      this.onboardingMoved &&
+      this.onboardingBuiltTower &&
+      this.onboardingUsedSkill &&
+      this.onboardingStartedWave
+    ) {
+      this.onboardingRewardGranted = true;
+      this.scrap += 50;
+      this.runStats.scrapHarvested += 50;
+      metaStore.dismissTutorial();
+      this.spawnFloatingText(this.playerX, 3.2, this.playerZ, '🎉 新手引导完成! +50 废料', '#fde047', 1.35);
+      this.broadcastSnapshot();
+    }
   }
 
   private setSelectedTower(uid: number | null): void {
@@ -9680,6 +9722,18 @@ export class GameEngine implements IGameController {
       activeBoss,
       bossIntro,
       bossLocator,
+      onboarding: {
+        moved: this.onboardingMoved,
+        builtTower: this.onboardingBuiltTower || this.towers.length > 0,
+        usedSkill: this.onboardingUsedSkill,
+        startedWave: this.onboardingStartedWave || this.phase === 'night' || this.waveNumber > 1,
+        completedCount:
+          (this.onboardingMoved ? 1 : 0) +
+          (this.onboardingBuiltTower || this.towers.length > 0 ? 1 : 0) +
+          (this.onboardingUsedSkill ? 1 : 0) +
+          (this.onboardingStartedWave || this.phase === 'night' || this.waveNumber > 1 ? 1 : 0),
+        rewardGranted: this.onboardingRewardGranted,
+      } satisfies OnboardingProgressSnapshot,
       activeTransmission: this.narrative.getActiveTransmission(),
       discoveredLogToast: this.narrative.getActiveLogToast(),
       activeAchievementToast: this.activeAchievementToast,

@@ -769,7 +769,7 @@ async function main() {
     {
       // Cancel tower selection and position Echo-7 at the forward northern vanguard road to intercept Wave 1
       await page.keyboard.press('Escape');
-      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(4, -38));
+      await page.evaluate(() => window.__GAME_DEBUG__.movePlayerTo(0, -56));
       await waitForFrames(page, 3);
 
       const snapBeforeLaunch = await getSnap(page);
@@ -1826,6 +1826,15 @@ async function main() {
       await saveShot(page, '28-v7-defense-bastion-online.png');
 
       // 3. Kill 5 Elites -> verify Elite Hunter Medal & Live Telemetry DPS Drawer (KeyT)!
+      // Dismiss any level-up draft triggered by superlaser / relay capture XP before spawning elites
+      for (let d = 0; d < 3; d++) {
+        if ((await getSnap(page))?.screen === 'draft') {
+          await page.locator('[data-testid="draft-card-0"]').click();
+          await waitForFrames(page, 2);
+        } else {
+          break;
+        }
+      }
       await page.evaluate(() => {
         window.__GAME_DEBUG__.movePlayerTo(0, -10);
         for (let i = 0; i < 5; i++) {
@@ -2078,6 +2087,89 @@ async function main() {
         `enemiesAfter=${chainRes?.enemiesAfter}, screen=${chainRes?.screen}, summaryVisible=${summaryVisible}`
       );
       await saveShot(page, '38-v9-wave10-victory-clean.png');
+    }
+
+    // ========================================================================
+    // TEST 17: V9.1 Interactive Beginner Onboarding Card & 4-Card Playbook Modal
+    // ========================================================================
+    console.log('\n--- Test 17: V9.1 Beginner Onboarding Guide & 4-Card Playbook Modal ---');
+    {
+      // Return to Title from Victory summary modal
+      await page.click('#modal-summary [data-action="return-title"]');
+      await page.waitForSelector('[data-testid="btn-title-guide"]', { state: 'visible', timeout: 5000 });
+
+      // Reset tutorialDismissed + reload to test the genuine fresh-player onboarding experience
+      await page.evaluate(() => {
+        const raw = localStorage.getItem('last_beacon_save_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          parsed.tutorialDismissed = false;
+          localStorage.setItem('last_beacon_save_v1', JSON.stringify(parsed));
+        }
+      });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), null, { timeout: 30000 });
+      await page.waitForSelector('[data-testid="btn-title-guide"]', { state: 'visible', timeout: 10000 });
+
+      // Open 4-Card Playbook from Title Screen
+      await page.click('[data-testid="btn-title-guide"]');
+      await page.waitForSelector('[data-testid="modal-guide"]', { state: 'visible', timeout: 5000 });
+      await page.waitForTimeout(280);
+      const guideCardsCount = await page.locator('[data-testid="guide-card"]').count();
+      assert(
+        guideCardsCount === 4,
+        'Title Playbook modal renders all 4 plain-Chinese gameplay guide cards',
+        `cards=${guideCardsCount}`
+      );
+      await saveShot(page, '39-v9.1-beginner-playbook-modal.png');
+
+      await page.click('[data-testid="btn-close-guide"]');
+      await page.waitForSelector('[data-testid="modal-guide"]', { state: 'hidden', timeout: 5000 });
+
+      // Deploy into Wave 1 and verify interactive 4-step beginner onboarding checklist + in-run ? guide
+      await page.click('[data-testid="btn-deploy"]');
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot().screen === 'playing',
+        null,
+        { timeout: 10000 }
+      );
+      await waitForFrames(page, 6);
+      const obInitial = await getSnap(page);
+      const tutVisible = await page.locator('[data-testid="tutorial-card"]').isVisible();
+      assert(
+        tutVisible && obInitial.onboarding?.completedCount === 0,
+        'Wave 1 displays interactive 4-step Beginner Onboarding checklist (0/4)',
+        `visible=${tutVisible}, completed=${obInitial.onboarding?.completedCount}`
+      );
+      await saveShot(page, '40-v9.1-interactive-onboarding-hud.png');
+
+      // Complete 2 steps live (Dash + Place Tower) & verify live checkmark updates!
+      await page.keyboard.press('Space');
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', -8, -8);
+      });
+      await waitForFrames(page, 6);
+      const obProgress = await getSnap(page);
+      assert(
+        obProgress.onboarding?.builtTower === true &&
+          obProgress.onboarding?.usedSkill === true &&
+          obProgress.onboarding?.completedCount >= 2,
+        'Interactive onboarding checklist ticks off completed steps live during gameplay',
+        JSON.stringify(obProgress.onboarding)
+      );
+
+      // Open Playbook in-run via HUD ? button -> pauses game cleanly -> close resumes playing!
+      await page.click('[data-testid="btn-hud-guide"]');
+      await page.waitForSelector('[data-testid="modal-guide"]', { state: 'visible', timeout: 5000 });
+      const pausedWhileGuide = await getSnap(page);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-testid="modal-guide"]', { state: 'hidden', timeout: 5000 });
+      const resumedAfterGuide = await getSnap(page);
+      assert(
+        pausedWhileGuide.screen === 'paused' && resumedAfterGuide.screen === 'playing',
+        'In-run HUD [?] Playbook cleanly pauses on open and resumes gameplay on Escape',
+        `whileOpen=${pausedWhileGuide.screen}, afterClose=${resumedAfterGuide.screen}`
+      );
     }
 
     // ========================================================================

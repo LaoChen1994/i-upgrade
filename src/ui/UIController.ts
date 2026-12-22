@@ -127,6 +127,9 @@ export class UIController {
   private lastSpawnDirKey = '';
   private isDraggingSlider = false;
   private touchStickPointerId: number | null = null;
+  private guideOpen = false;
+  private guidePausedRun = false;
+  private lastOnboardingKey = '';
 
   // Floating text pool keyed by event id
   private readonly floatingNodes = new Map<number, HTMLDivElement>();
@@ -140,6 +143,7 @@ export class UIController {
   private inRunArmoryPanel!: HTMLElement;
   private modalDraft!: HTMLElement;
   private modalPause!: HTMLElement;
+  private modalGuide!: HTMLElement;
   private modalSummary!: HTMLElement;
   private summaryPanel!: HTMLElement;
 
@@ -148,6 +152,7 @@ export class UIController {
   private titleArmoryCountVal!: HTMLElement;
   private titleTrialsBtn!: HTMLButtonElement;
   private titleTrialsMultVal!: HTMLElement;
+  private titleGuideBadgeEl!: HTMLElement;
   private titleRecordVal!: HTMLElement;
   private titlePreviewCallsignEl!: HTMLElement;
   private titlePreviewNameEl!: HTMLElement;
@@ -273,6 +278,8 @@ export class UIController {
   private inspRepairLabelEl!: HTMLElement;
   private inspSellLabelEl!: HTMLElement;
   private tutorialCardEl!: HTMLElement;
+  private tutorialProgressEl!: HTMLElement;
+  private tutorialStepsEl!: HTMLElement;
 
   // Overlays & Toasts refs
   private commsToastEl!: HTMLElement;
@@ -545,6 +552,11 @@ export class UIController {
                 <span class="inline-icon">${UI_ICONS.settings}</span>
                 <span>系统设置</span>
               </button>
+              <button type="button" class="btn btn-panel btn-guide-cta interactive" data-action="open-guide" data-testid="btn-title-guide">
+                <span class="inline-icon text-cyan">?</span>
+                <span>玩法指南</span>
+                <span class="btn-badge btn-badge-cyan mono" id="title-guide-badge">必看</span>
+              </button>
             </div>
           </div>
 
@@ -722,6 +734,9 @@ export class UIController {
                   <span class="inline-icon">${UI_ICONS.armory}</span>
                   <span>装备</span>
                   <kbd>I</kbd>
+                </button>
+                <button type="button" class="hud-icon-btn" id="btn-hud-guide" data-action="open-guide" data-testid="btn-hud-guide" title="新手玩法指南 (?)" aria-label="打开玩法指南">
+                  <span class="mono" style="font-weight:800;font-size:13px;">?</span>
                 </button>
                 <button type="button" class="hud-icon-btn" id="btn-mute" data-action="toggle-mute" data-testid="btn-mute" title="静音切换" aria-label="静音切换">
                   ${UI_ICONS.soundOn}
@@ -1049,16 +1064,22 @@ export class UIController {
             </div>
           </div>
 
-          <div class="tac-panel tutorial-card hidden interactive" id="tutorial-card">
+          <div class="tac-panel tutorial-card hidden interactive" id="tutorial-card" data-testid="tutorial-card">
             <div class="tutorial-head">
-              <span class="mono text-cyan">TACTICAL BRIEF // 快速上手</span>
-              <button type="button" class="icon-close-btn sm" data-action="dismiss-tutorial" data-testid="btn-dismiss-tutorial" aria-label="收起提示">✕</button>
+              <div class="tutorial-title-wrap">
+                <span class="mono text-cyan">新兵引导</span>
+                <span class="tutorial-progress-pill mono" id="tutorial-progress" data-testid="tutorial-progress">0/4 · +50废料</span>
+              </div>
+              <div class="tutorial-head-actions">
+                <button type="button" class="tutorial-guide-btn" data-action="open-guide" data-testid="btn-tutorial-guide" title="查看完整图文玩法说明">玩法</button>
+                <button type="button" class="icon-close-btn sm" data-action="dismiss-tutorial" data-testid="btn-dismiss-tutorial" aria-label="跳过引导">✕</button>
+              </div>
             </div>
-            <ul class="tutorial-list">
-              <li><kbd>WASD</kbd> 移动跑图，靠近掉落资源自动吸取</li>
-              <li><kbd>1-8</kbd> 造炮塔，点击已造炮塔可升级/修理/拆掉</li>
-              <li><kbd>Z/C/V</kbd> 切枪 · <kbd>Q/E</kbd> 机甲技能 · <kbd>R</kbd> 满能放终极大招 · <kbd>I</kbd> 换装备</li>
-              <li><kbd>G</kbd> 提前开怪多拿钱 · <kbd>F</kbd> 全图修塔 · <kbd>B</kbd> 一键布阵 · <kbd>T</kbd> 看秒伤</li>
+            <ul class="tutorial-list tutorial-steps" id="tutorial-steps" data-testid="tutorial-steps">
+              <li data-step="moved"><span class="step-dot">○</span><span><kbd>WASD</kbd> 走位靠近矿堆自动采矿</span></li>
+              <li data-step="builtTower"><span class="step-dot">○</span><span>蓝圈内按 <kbd>1-8</kbd> 造塔或 <kbd>B</kbd> 一键布阵</span></li>
+              <li data-step="usedSkill"><span class="step-dot">○</span><span>按 <kbd>Space</kbd> 冲刺或 <kbd>Q/E</kbd> 放技能</span></li>
+              <li data-step="startedWave"><span class="step-dot">○</span><span>按 <kbd>G</kbd> 提前开怪守住信标（10波通关）</span></li>
             </ul>
           </div>
         </div>
@@ -1196,6 +1217,69 @@ export class UIController {
       <div class="modal-backdrop hidden interactive" id="modal-summary" role="dialog" aria-modal="true" aria-label="战役结算">
         <div class="modal-shell modal-lg summary-shell" id="summary-panel"></div>
       </div>
+
+      <!-- 7. V9.1 PLAIN-CHINESE BEGINNER PLAYBOOK MODAL -->
+      <div class="modal-backdrop hidden interactive" id="modal-guide" data-testid="modal-guide" role="dialog" aria-modal="true" aria-label="新手玩法指南">
+        <div class="modal-shell modal-lg guide-shell">
+          <div class="modal-header">
+            <div>
+              <div class="modal-kicker mono text-cyan">NEW RECRUIT PLAYBOOK // 新手速成手册</div>
+              <h2 class="modal-title">30 秒看懂《最后信标：地球余烬》全部玩法</h2>
+            </div>
+            <button type="button" class="icon-close-btn" data-action="close-guide" data-testid="btn-close-guide-x" aria-label="关闭指南">✕</button>
+          </div>
+          <div class="modal-body guide-grid">
+            <article class="guide-card guide-card-gold" data-testid="guide-card">
+              <div class="guide-card-head">
+                <span class="guide-step-num mono">01</span>
+                <h3>昼夜循环 · 怎么算赢</h3>
+              </div>
+              <ul class="guide-card-list">
+                <li><strong>白天整备</strong>：去地图四角采废料/晶核、占中继塔，回基地造防线；按 <kbd>G</kbd> 可提前开怪多赚废料。</li>
+                <li><strong>夜晚守城</strong>：怪物从四面进攻，全力保住中央<strong>方舟信标</strong>！</li>
+                <li><strong>领主通关</strong>：第 4 / 7 / 10 波刷出巨型领主 BOSS（出场有镜头定位 + 边缘红箭头追踪），<strong>撑过第 10 波即通关</strong>，可继续无尽模式！</li>
+              </ul>
+            </article>
+            <article class="guide-card guide-card-cyan" data-testid="guide-card">
+              <div class="guide-card-head">
+                <span class="guide-step-num mono">02</span>
+                <h3>机甲战斗 · 自动开火</h3>
+              </div>
+              <ul class="guide-card-list">
+                <li><strong>走位即输出</strong>：<kbd>WASD</kbd> 移动，默认开启<strong>自动瞄准射击</strong>，靠近矿堆也能自动采矿、靠近战利品自动吸附。</li>
+                <li><strong>武器切换</strong>：<kbd>Z</kbd> 脉冲步枪（均衡）、<kbd>C</kbd> 霰弹枪（近战击退）、<kbd>V</kbd> 挖矿激光（拆矿/破甲）。</li>
+                <li><strong>机甲技能</strong>：<kbd>Space</kbd> 冲刺躲红圈、<kbd>Q</kbd> 进攻大招、<kbd>E</kbd> 护盾/增幅塔、<kbd>R</kbd> 满能释放<strong>天基裂解激光</strong>清屏！</li>
+              </ul>
+            </article>
+            <article class="guide-card guide-card-emerald" data-testid="guide-card">
+              <div class="guide-card-head">
+                <span class="guide-step-num mono">03</span>
+                <h3>造塔布阵 · 电力超载</h3>
+              </div>
+              <ul class="guide-card-list">
+                <li><strong>一键布阵</strong>：在基地蓝圈内按 <kbd>1-8</kbd> 选塔点空地建造，懒人直接按 <kbd>B</kbd> 一键部署标准防线！</li>
+                <li><strong>电力超载</strong>：多造<strong>6号太阳能塔</strong>保持电量盈余，全基地炮塔触发 <strong>+15% 超载射速</strong>，还能每波产钱！</li>
+                <li><strong>炮塔管理</strong>：点击已造炮塔可升级（<kbd>U</kbd>）、维修、切索敌目标或拆除（<kbd>X</kbd>），按 <kbd>F</kbd> 一键全图修塔。</li>
+              </ul>
+            </article>
+            <article class="guide-card guide-card-purple" data-testid="guide-card">
+              <div class="guide-card-head">
+                <span class="guide-step-num mono">04</span>
+                <h3>探索发育 · 羁绊与装备</h3>
+              </div>
+              <ul class="guide-card-list">
+                <li><strong>三选一与羁绊</strong>：打怪升级挑强化卡，凑齐同系 <strong>2 / 4 件</strong>激活逆天觉醒（如冰冻连环爆、雷霆天罚）。</li>
+                <li><strong>野外秘境</strong>：地图四角有发光废料/晶矿、<strong>中继塔/防卫要塞</strong>（站圈占领白嫖电力与炮火）及<strong>秘境宝箱</strong>（清守卫拿高稀有强化）。</li>
+                <li><strong>装备与机库</strong>：波次掉装备后按 <kbd>I</kbd> 打开装备库可<strong>一键穿戴最强配装</strong>；战后「时空碎片」可在主界面<strong>时空机库</strong>永久变强！</li>
+              </ul>
+            </article>
+          </div>
+          <div class="modal-footer guide-footer">
+            <span class="guide-tip-note mono">小贴士：随时点击右上角 [?] 可重新查看本手册</span>
+            <button type="button" class="btn btn-primary" data-action="close-guide" data-testid="btn-close-guide">明白了，开始作战！</button>
+          </div>
+        </div>
+      </div>
     `;
 
     this.cacheRefs();
@@ -1220,6 +1304,7 @@ export class UIController {
     this.inRunArmoryPanel = q('#armory-inrun-panel');
     this.modalDraft = q('#modal-draft');
     this.modalPause = q('#modal-pause');
+    this.modalGuide = q('#modal-guide');
     this.modalSummary = q('#modal-summary');
     this.summaryPanel = q('#summary-panel');
 
@@ -1227,6 +1312,7 @@ export class UIController {
     this.titleArmoryCountVal = q('#title-armory-count');
     this.titleTrialsBtn = q('#btn-title-trials');
     this.titleTrialsMultVal = q('#title-trials-mult');
+    this.titleGuideBadgeEl = q('#title-guide-badge');
     this.titleRecordVal = q('#title-record-val');
     this.titlePreviewCallsignEl = q('#title-preview-callsign');
     this.titlePreviewNameEl = q('#title-preview-name');
@@ -1372,6 +1458,8 @@ export class UIController {
     this.inspRepairLabelEl = q('#insp-repair-label');
     this.inspSellLabelEl = q('#insp-sell-label');
     this.tutorialCardEl = q('#tutorial-card');
+    this.tutorialProgressEl = q('#tutorial-progress');
+    this.tutorialStepsEl = q('#tutorial-steps');
 
     // Toasts & Banners
     this.commsToastEl = q('#comms-toast');
@@ -1573,6 +1661,13 @@ export class UIController {
       this.saveCodeFeedback = null;
       this.saveCodeValue = '';
       this.syncTitleDrawer();
+      return;
+    }
+
+    // Close beginner playbook modal when clicking dimmed backdrop directly
+    if (target === this.modalGuide && this.guideOpen) {
+      e.stopPropagation();
+      this.closeGuideModal();
       return;
     }
 
@@ -1941,6 +2036,14 @@ export class UIController {
         this.controller.dismissTutorial();
         break;
 
+      case 'open-guide':
+        this.openGuideModal();
+        break;
+
+      case 'close-guide':
+        this.closeGuideModal();
+        break;
+
       case 'dismiss-transmission':
         this.controller.dismissTransmission();
         break;
@@ -2016,6 +2119,13 @@ export class UIController {
 
     const snap = this.lastSnapshot;
     if (!snap) return;
+
+    if (this.guideOpen && (e.key === 'Escape' || e.code === 'Escape')) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeGuideModal();
+      return;
+    }
 
     if (snap.screen === 'title' && this.titleDrawer !== null && (e.key === 'Escape' || e.code === 'Escape')) {
       e.preventDefault();
@@ -2107,7 +2217,7 @@ export class UIController {
       this.screenTitle.classList.toggle('hidden', !isTitle);
       this.screenHud.classList.toggle('hidden', isTitle);
       this.modalDraft.classList.toggle('hidden', !isDraft);
-      this.modalPause.classList.toggle('hidden', !isPaused);
+      this.modalPause.classList.toggle('hidden', !isPaused || this.guideOpen);
       this.modalSummary.classList.toggle('hidden', !isEnd);
 
       if (!isTitle && this.titleDrawer !== null) {
@@ -2183,6 +2293,7 @@ export class UIController {
     const selectedMutators = p.selectedMutators ?? [];
     const hasMutators = selectedMutators.length > 0;
     this.titleTrialsBtn.classList.toggle('has-mutators', hasMutators);
+    this.titleGuideBadgeEl.classList.toggle('hidden', p.tutorialDismissed || p.runsPlayed > 0);
     this.titleTrialsMultVal.classList.toggle('hidden', !hasMutators);
     if (hasMutators) {
       const mult = computeMutatorChronoMult(selectedMutators);
@@ -2726,10 +2837,32 @@ export class UIController {
     this.renderTowerInspector(snapshot.selectedTower, snapshot.scrap, snapshot.crystal);
 
     const showTutorial =
-      snapshot.waveNumber === 1 &&
+      snapshot.waveNumber <= 2 &&
       !snapshot.profile.tutorialDismissed &&
       snapshot.selectedTower === null;
     this.tutorialCardEl.classList.toggle('hidden', !showTutorial);
+    if (showTutorial && snapshot.onboarding) {
+      const ob = snapshot.onboarding;
+      const obKey = `${ob.moved ? 1 : 0}${ob.builtTower ? 1 : 0}${ob.usedSkill ? 1 : 0}${ob.startedWave ? 1 : 0}`;
+      if (obKey !== this.lastOnboardingKey) {
+        this.lastOnboardingKey = obKey;
+        this.tutorialProgressEl.textContent = `${ob.completedCount}/4 · +50废料`;
+        const stepStates: Record<string, boolean> = {
+          moved: ob.moved,
+          builtTower: ob.builtTower,
+          usedSkill: ob.usedSkill,
+          startedWave: ob.startedWave,
+        };
+        const items = this.tutorialStepsEl.querySelectorAll<HTMLLIElement>('li[data-step]');
+        items.forEach((li) => {
+          const key = li.dataset.step ?? '';
+          const done = Boolean(stepStates[key]);
+          li.classList.toggle('is-done', done);
+          const dot = li.querySelector<HTMLElement>('.step-dot');
+          if (dot) dot.textContent = done ? '✓' : '○';
+        });
+      }
+    }
 
     // 7. Narrative Toasts & Center Banner
     this.renderToastsAndBanner(snapshot);
@@ -2739,6 +2872,32 @@ export class UIController {
 
     // 9. Live Tactical Telemetry Drawer (Smart-diffed only when open)
     this.syncTelemetryDrawer();
+  }
+
+  private openGuideModal(): void {
+    if (this.guideOpen) return;
+    this.guideOpen = true;
+    const snap = this.lastSnapshot;
+    if (snap?.screen === 'playing') {
+      this.guidePausedRun = true;
+      this.controller.setPaused(true);
+    } else {
+      this.guidePausedRun = false;
+    }
+    this.modalPause.classList.add('hidden');
+    this.modalGuide.classList.remove('hidden');
+  }
+
+  private closeGuideModal(): void {
+    if (!this.guideOpen) return;
+    this.guideOpen = false;
+    this.modalGuide.classList.add('hidden');
+    if (this.guidePausedRun) {
+      this.guidePausedRun = false;
+      this.controller.setPaused(false);
+    } else if (this.lastSnapshot?.screen === 'paused') {
+      this.modalPause.classList.remove('hidden');
+    }
   }
 
   private syncCinemaMode(): void {
