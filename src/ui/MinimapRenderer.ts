@@ -67,62 +67,103 @@ export class MinimapRenderer {
     ctx.scale(this.dpr, this.dpr);
     ctx.clearRect(0, 0, size, size);
 
-    // Base radar background
-    ctx.fillStyle = '#070c14';
+    // Base obsidian radar background
+    ctx.fillStyle = '#050912';
     ctx.fillRect(0, 0, size, size);
 
     // 4 Biome quadrant fills (+X=East, -X=West, -Z=North(up), +Z=South(down))
     // NW: Ashen Flats (Amber tint)
-    ctx.fillStyle = 'rgba(251, 146, 60, 0.11)';
+    ctx.fillStyle = 'rgba(251, 146, 60, 0.08)';
     ctx.fillRect(0, 0, half, half);
     // NE: Crystal Crater (Cyan tint)
-    ctx.fillStyle = 'rgba(34, 211, 238, 0.11)';
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.09)';
     ctx.fillRect(half, 0, half, half);
     // SW: Sunken Relay (Sky Blue tint)
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.09)';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
     ctx.fillRect(0, half, half, half);
     // SE: Obsidian Rift (Crimson tint)
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.13)';
+    ctx.fillStyle = 'rgba(239, 68, 68, 0.1)';
     ctx.fillRect(half, half, half, half);
 
-    // Subtle radar sweep cone
+    // Subtle radar sweep cone + bright leading scanline
+    const isNight = snapshot.phase === 'night';
     ctx.save();
     ctx.translate(half, half);
+    const sweepR = half * 1.15;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, half * 1.2, this.sweepAngle - 0.42, this.sweepAngle);
+    ctx.arc(0, 0, sweepR, this.sweepAngle - 0.52, this.sweepAngle);
     ctx.closePath();
-    ctx.fillStyle =
-      snapshot.phase === 'night'
-        ? 'rgba(239, 68, 68, 0.07)'
-        : 'rgba(56, 189, 248, 0.08)';
+    ctx.fillStyle = isNight ? 'rgba(239, 68, 68, 0.1)' : 'rgba(56, 189, 248, 0.11)';
     ctx.fill();
+
+    // Bright leading edge laser
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(this.sweepAngle) * (half - 4), Math.sin(this.sweepAngle) * (half - 4));
+    ctx.strokeStyle = isNight ? 'rgba(248, 113, 113, 0.55)' : 'rgba(125, 211, 252, 0.6)';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
     ctx.restore();
 
-    // Quadrant crosshairs
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    // Diagonal 45-deg bearing lines (ultra-subtle military radar)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(half, 3);
-    ctx.lineTo(half, size - 3);
-    ctx.moveTo(3, half);
-    ctx.lineTo(size - 3, half);
+    ctx.moveTo(8, 8);
+    ctx.lineTo(size - 8, size - 8);
+    ctx.moveTo(size - 8, 8);
+    ctx.lineTo(8, size - 8);
     ctx.stroke();
 
-    // Concentric range rings (Beacon Plateau + Outer Sector)
+    // Quadrant crosshairs with center gap
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(half, 12);
+    ctx.lineTo(half, half - 7);
+    ctx.moveTo(half, half + 7);
+    ctx.lineTo(half, size - 12);
+    ctx.moveTo(12, half);
+    ctx.lineTo(half - 7, half);
+    ctx.moveTo(half + 7, half);
+    ctx.lineTo(size - 12, half);
+    ctx.stroke();
+
+    // Concentric range rings (Beacon Plateau + Mid Ring + Outer Rim)
     const plateauR = GAME_CONSTANTS.beaconPlateauRadius * scale;
-    const outerR = arenaHalf * 0.72 * scale;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+    const midR = arenaHalf * 0.48 * scale;
+    const outerR = arenaHalf * 0.82 * scale;
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
     ctx.beginPath();
     ctx.arc(half, half, plateauR, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)';
-    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.arc(half, half, midR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.arc(half, half, outerR, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // 12 precision degree ticks along outer radar ring
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
+    ctx.lineWidth = 1;
+    for (let t = 0; t < 12; t++) {
+      const a = (t * Math.PI) / 6;
+      const r0 = outerR - 2.5;
+      const r1 = outerR + 2.5;
+      ctx.beginPath();
+      ctx.moveTo(half + Math.cos(a) * r0, half + Math.sin(a) * r0);
+      ctx.lineTo(half + Math.cos(a) * r1, half + Math.sin(a) * r1);
+      ctx.stroke();
+    }
 
     // Incoming spawn direction threat arcs on radar rim
     const pulse = 0.55 + 0.45 * Math.sin(now * 0.006);
@@ -273,15 +314,19 @@ export class MinimapRenderer {
       }
     }
 
-    // Pass 4: Enemies & Bosses
+    // Pass 4: Enemies & Bosses (High-contrast glowing blips)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'enemy') {
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.fillStyle = b.color || '#ef4444';
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
         ctx.beginPath();
-        ctx.arc(x, y, 2.1, 0, Math.PI * 2);
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = b.color || '#ff4757';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.9, 0, Math.PI * 2);
         ctx.fill();
       } else if (b.kind === 'boss') {
         const x = toX(b.x);
@@ -289,15 +334,19 @@ export class MinimapRenderer {
         ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + 0.5 * pulse})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(x, y, 6 + pulse * 2.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 6.2 + pulse * 2.5, 0, Math.PI * 2);
         ctx.stroke();
         ctx.fillStyle = '#ff2a55';
         ctx.beginPath();
-        ctx.moveTo(x, y - 4.5);
-        ctx.lineTo(x + 4.5, y);
-        ctx.lineTo(x, y + 4.5);
-        ctx.lineTo(x - 4.5, y);
+        ctx.moveTo(x, y - 4.8);
+        ctx.lineTo(x + 4.8, y);
+        ctx.lineTo(x, y + 4.8);
+        ctx.lineTo(x - 4.8, y);
         ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.4, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -308,33 +357,57 @@ export class MinimapRenderer {
       if (b.kind === 'player') {
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
         ctx.beginPath();
-        ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+        ctx.arc(x, y, 6.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(x, y, 3.1, 0, Math.PI * 2);
+        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
     }
 
+    // Crisp inner corner tactical reticle ticks
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
+    ctx.lineWidth = 1.2;
+    const bLen = 8;
+    const pad = 3;
+    ctx.beginPath();
+    // TL
+    ctx.moveTo(pad, pad + bLen);
+    ctx.lineTo(pad, pad);
+    ctx.lineTo(pad + bLen, pad);
+    // TR
+    ctx.moveTo(size - pad - bLen, pad);
+    ctx.lineTo(size - pad, pad);
+    ctx.lineTo(size - pad, pad + bLen);
+    // BL
+    ctx.moveTo(pad, size - pad - bLen);
+    ctx.lineTo(pad, size - pad);
+    ctx.lineTo(pad + bLen, size - pad);
+    // BR
+    ctx.moveTo(size - pad - bLen, size - pad);
+    ctx.lineTo(size - pad, size - pad);
+    ctx.lineTo(size - pad, size - pad - bLen);
+    ctx.stroke();
+
     // Cardinal labels (N/S/E/W)
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
-    ctx.font = '700 8px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+    ctx.font = '800 8px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('N', half, 4);
+    ctx.fillText('N', half, 3);
     ctx.textBaseline = 'bottom';
-    ctx.fillText('S', half, size - 3);
+    ctx.fillText('S', half, size - 2);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('W', 5, half);
+    ctx.fillText('W', 4, half);
     ctx.textAlign = 'right';
-    ctx.fillText('E', size - 5, half);
+    ctx.fillText('E', size - 4, half);
 
     ctx.restore();
   }

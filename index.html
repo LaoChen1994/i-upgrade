@@ -25,9 +25,10 @@
         align-items: center;
         justify-content: center;
         background:
-          radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.16) 0%, rgba(15, 23, 42, 0.55) 38%, rgba(6, 10, 18, 0.98) 76%),
-          radial-gradient(circle at 50% 82%, rgba(245, 158, 11, 0.1) 0%, transparent 55%),
-          #060a12;
+          radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.16) 0%, rgba(11, 18, 32, 0.62) 38%, rgba(4, 7, 14, 0.98) 76%),
+          radial-gradient(circle at 50% 82%, rgba(245, 158, 11, 0.12) 0%, transparent 55%),
+          repeating-linear-gradient(0deg, rgba(148, 163, 184, 0.025) 0 1px, transparent 1px 4px),
+          #04070e;
         transition: opacity 0.22s ease-out, transform 0.22s ease-out;
         will-change: opacity, transform;
       }
@@ -37,20 +38,34 @@
         pointer-events: none;
       }
       .boot-card {
+        position: relative;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 16px;
-        width: min(440px, 88vw);
-        padding: 32px 28px 26px;
-        border-radius: 14px;
-        background: rgba(10, 15, 26, 0.78);
-        border: 1px solid rgba(56, 189, 248, 0.26);
-        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        gap: 15px;
+        width: min(460px, 88vw);
+        padding: 32px 30px 26px;
+        clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+        background:
+          linear-gradient(135deg, rgba(56, 189, 248, 0.36) 0 14px, transparent 14px),
+          linear-gradient(315deg, rgba(245, 158, 11, 0.36) 0 14px, transparent 14px),
+          linear-gradient(180deg, rgba(11, 17, 30, 0.92), rgba(6, 10, 18, 0.94));
+        border: 1px solid rgba(56, 189, 248, 0.34);
+        box-shadow: 0 28px 72px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(125, 211, 252, 0.22);
+      }
+      .boot-card::before {
+        content: '';
+        position: absolute;
+        top: 0;
+        left: 24px;
+        right: 24px;
+        height: 2px;
+        background: linear-gradient(90deg, transparent, #38bdf8 30%, #fbbf24 70%, transparent);
+        opacity: 0.75;
       }
       .boot-emblem {
-        width: 72px;
-        height: 72px;
+        width: 78px;
+        height: 78px;
         position: relative;
         display: grid;
         place-items: center;
@@ -58,44 +73,64 @@
       .boot-ring-outer {
         position: absolute;
         inset: 0;
-        animation: boot-spin 10s linear infinite;
+        animation: boot-spin 11s linear infinite;
+      }
+      .boot-ring-inner {
+        position: absolute;
+        inset: 9px;
+        animation: boot-spin-rev 7s linear infinite;
       }
       .boot-core-pulse {
         animation: boot-pulse 2s ease-in-out infinite;
         transform-origin: center;
       }
       .boot-tag {
-        font-size: 11px;
-        letter-spacing: 0.16em;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
         color: #7dd3fc;
-        padding: 3px 10px;
-        border-radius: 999px;
-        border: 1px solid rgba(56, 189, 248, 0.35);
-        background: rgba(56, 189, 248, 0.08);
+        padding: 3px 12px;
+        clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+        border: 1px solid rgba(56, 189, 248, 0.38);
+        background: rgba(14, 165, 233, 0.12);
+      }
+      .boot-tag::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        background: #38bdf8;
+        box-shadow: 0 0 8px #38bdf8;
       }
       .boot-title {
         margin: 0;
         font-size: clamp(24px, 4vw, 32px);
         font-weight: 800;
-        letter-spacing: 0.08em;
-        background: linear-gradient(180deg, #ffffff 0%, #bae6fd 65%, #38bdf8 100%);
+        letter-spacing: 0.1em;
+        background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 58%, #7dd3fc 100%);
         -webkit-background-clip: text;
         background-clip: text;
         color: transparent;
         text-align: center;
+        filter: drop-shadow(0 4px 18px rgba(56, 189, 248, 0.32));
       }
       .boot-sub {
-        margin: -10px 0 2px;
+        margin: -9px 0 2px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 11px;
-        letter-spacing: 0.22em;
-        color: #94a3b8;
+        font-weight: 700;
+        letter-spacing: 0.26em;
+        color: #f59e0b;
         text-align: center;
       }
       .boot-progress-wrap {
         width: 100%;
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 7px;
         margin-top: 4px;
       }
       .boot-progress-meta {
@@ -109,28 +144,31 @@
         font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-variant-numeric: tabular-nums;
         color: #38bdf8;
-        font-weight: 700;
+        font-weight: 800;
       }
       .boot-track {
         width: 100%;
-        height: 6px;
-        border-radius: 999px;
-        background: rgba(148, 163, 184, 0.18);
+        height: 7px;
+        clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+        background:
+          repeating-linear-gradient(90deg, rgba(148, 163, 184, 0.14) 0 10px, transparent 10px 14px),
+          rgba(15, 23, 42, 0.92);
+        border: 1px solid rgba(56, 189, 248, 0.24);
         overflow: hidden;
       }
       .boot-fill {
         width: 100%;
         height: 100%;
-        border-radius: 999px;
-        background: linear-gradient(90deg, #0284c7 0%, #38bdf8 60%, #fde047 100%);
+        background: linear-gradient(90deg, #0284c7 0%, #38bdf8 55%, #fbbf24 100%);
         transform-origin: left center;
         transform: scaleX(0.08);
         transition: transform 0.22s ease-out;
         will-change: transform;
       }
       .boot-tip {
-        font-size: 12px;
-        color: #64748b;
+        font-size: 11.5px;
+        color: #94a3b8;
+        letter-spacing: 0.04em;
         text-align: center;
         margin-top: 2px;
       }
@@ -138,12 +176,16 @@
         from { transform: rotate(0deg); }
         to { transform: rotate(360deg); }
       }
+      @keyframes boot-spin-rev {
+        from { transform: rotate(360deg); }
+        to { transform: rotate(0deg); }
+      }
       @keyframes boot-pulse {
         0%, 100% { opacity: 0.82; transform: scale(0.94); }
         50% { opacity: 1; transform: scale(1.06); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .boot-ring-outer, .boot-core-pulse { animation: none; }
+        .boot-ring-outer, .boot-ring-inner, .boot-core-pulse { animation: none; }
       }
     </style>
   </head>
@@ -151,19 +193,24 @@
     <div id="boot-splash" role="status" aria-live="polite" data-testid="boot-splash">
       <div class="boot-card">
         <div class="boot-emblem" aria-hidden="true">
-          <svg class="boot-ring-outer" viewBox="0 0 72 72" width="72" height="72" fill="none">
-            <circle cx="36" cy="36" r="32" stroke="rgba(56,189,248,0.28)" stroke-width="1.5" stroke-dasharray="10 6" />
-            <path d="M36 4 A32 32 0 0 1 64 20" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" />
-            <path d="M36 68 A32 32 0 0 1 8 52" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" />
+          <svg class="boot-ring-outer" viewBox="0 0 78 78" width="78" height="78" fill="none">
+            <circle cx="39" cy="39" r="35" stroke="rgba(56,189,248,0.24)" stroke-width="1.2" stroke-dasharray="6 5" />
+            <path d="M39 4 A35 35 0 0 1 70 22" stroke="#38bdf8" stroke-width="2.2" />
+            <path d="M39 74 A35 35 0 0 1 8 56" stroke="#f59e0b" stroke-width="2.2" />
+            <path d="M39 1v5M39 72v5M1 39h5M72 39h5" stroke="rgba(125,211,252,0.55)" stroke-width="1.3" />
+          </svg>
+          <svg class="boot-ring-inner" viewBox="0 0 60 60" width="60" height="60" fill="none">
+            <polygon points="30,3 54,17 54,43 30,57 6,43 6,17" stroke="rgba(56,189,248,0.34)" stroke-width="1.1" stroke-dasharray="8 6" />
           </svg>
           <svg class="boot-core-pulse" viewBox="0 0 40 40" width="40" height="40" fill="none">
-            <polygon points="20,4 34,20 20,36 6,20" stroke="#7dd3fc" stroke-width="1.8" fill="rgba(56,189,248,0.16)" />
-            <circle cx="20" cy="20" r="5" fill="#38bdf8" />
+            <polygon points="20,4 34,20 20,36 6,20" stroke="#7dd3fc" stroke-width="1.8" fill="rgba(56,189,248,0.18)" />
+            <polygon points="20,11 28,20 20,29 12,20" stroke="#fbbf24" stroke-width="1.2" fill="rgba(251,191,36,0.16)" />
+            <circle cx="20" cy="20" r="4" fill="#38bdf8" />
           </svg>
         </div>
         <div class="boot-tag">OUTPOST DAWN // YEAR 2147</div>
         <h1 class="boot-title">最后信标：地球余烬</h1>
-        <p class="boot-sub">LAST BEACON: ASHES OF TERRA</p>
+        <p class="boot-sub">LAST BEACON // ASHES OF TERRA</p>
         <div class="boot-progress-wrap">
           <div class="boot-progress-meta">
             <span id="boot-splash-status">正在唤醒前哨信号...</span>
