@@ -6,8 +6,14 @@ export default {
     if (hostname === 'panda.pidanzz.com') {
       return Response.redirect(`https://game.pidanzz.com/panda${pathname}${search}`, 308);
     }
-    if (pathname === '/') {
-      return Response.redirect(`${url.origin}/wasteland-survival/${search}`, 302);
+
+    // Official Game Studio Portal at https://game.pidanzz.com/
+    if (pathname === '/' || pathname === '/index.html') {
+      url.pathname = '/portal/';
+      return env.ASSETS.fetch(new Request(url, request));
+    }
+    if (pathname.startsWith('/portal/')) {
+      return env.ASSETS.fetch(request);
     }
 
     const match = pathname.match(/^\/(wasteland-survival|panda)(\/.*)?$/);

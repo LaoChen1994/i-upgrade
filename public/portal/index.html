@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN" data-realm="dual">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#060c0f" />
+    <meta
+      name="description"
+      content="皮蛋工坊 PIDANZZ ARCADE — 浏览器即点即玩的 Steam 3A 级独立游戏宇宙：《竹林无双》国风武侠动作肉鸽 & 《最后信标：地球余烬》3D 机甲塔防肉鸽。"
+    />
+    <title>皮蛋工坊 · PIDANZZ ARCADE — 精品网页游戏官网</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235eead4'/%3E%3Cstop offset='0.5' stop-color='%23e6b34b'/%3E%3Cstop offset='1' stop-color='%23f97316'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='%23081116'/%3E%3Cpath d='M32 10 L52 22 V42 L32 54 L12 42 V22 Z' fill='none' stroke='url(%23g)' stroke-width='3.5'/%3E%3Ccircle cx='32' cy='32' r='9' fill='url(%23g)'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/portal/portal.css" />
+  </head>
+  <body>
+    <!-- Live Dual-Realm Atmospheric Canvas (auto-pauses when off-screen) -->
+    <div id="realm-stage" class="realm-stage" aria-hidden="true">
+      <canvas id="realm-canvas"></canvas>
+      <div class="realm-glow realm-glow-jade"></div>
+      <div class="realm-glow realm-glow-solar"></div>
+      <div class="realm-grid"></div>
+      <div class="realm-vignette"></div>
+    </div>
+
+    <!-- Floating Obsidian-Brass Navigation -->
+    <header class="site-nav">
+      <div class="nav-inner">
+        <a href="#top" class="brand" aria-label="皮蛋工坊首页">
+          <span class="brand-emblem" aria-hidden="true">
+            <svg viewBox="0 0 40 40">
+              <polygon points="20,3 35,11.5 35,28.5 20,37 5,28.5 5,11.5" />
+              <circle cx="20" cy="20" r="5.5" />
+            </svg>
+          </span>
+          <span class="brand-text">
+            <strong>PIDANZZ</strong>
+            <small data-i18n="brandSub">皮蛋工坊 · 独立游戏宇宙</small>
+          </span>
+        </a>
+
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#flagships" data-i18n="navFlagships">旗舰大作</a>
+          <a href="#showcase" data-i18n="navShowcase">角色与实机</a>
+          <a href="#craft" data-i18n="navCraft">引擎工艺</a>
+        </nav>
+
+        <div class="nav-controls">
+          <span class="live-pill">
+            <i class="live-dot" aria-hidden="true"></i>
+            <span data-i18n="navLive">2 款大作在线 · 免下载即玩</span>
+          </span>
+          <button
+            id="audio-toggle"
+            class="icon-btn"
+            type="button"
+            aria-pressed="false"
+            aria-label="切换氛围音效"
+            title="氛围微音效"
+          >
+            <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5 6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+            </svg>
+            <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M11 5 6 9H3v6h3l5 4V5zM22 9l-6 6M16 9l6 6" />
+            </svg>
+          </button>
+          <div class="lang-switch" role="group" aria-label="Language">
+            <button type="button" data-lang="zh" aria-pressed="true">中文</button>
+            <button type="button" data-lang="en" aria-pressed="false">EN</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- HERO: DUAL-REALM CINEMATIC LAUNCHPAD -->
+      <section id="flagships" class="hero">
+        <div class="hero-intro">
+          <p class="hero-kicker" data-i18n="heroKicker">
+            GAME.PIDANZZ.COM // CLOUDFLARE EDGE INSTANT PLAY
+          </p>
+          <h1 class="hero-title">
+            <span class="title-line-1" data-i18n="heroTitle1">点开即战场</span>
+            <span class="title-line-2" data-i18n="heroTitle2">双宇宙 Steam 级网页肉鸽</span>
+          </h1>
+          <p class="hero-lead" data-i18n="heroLead">
+            一面是墨竹清风、拳杖生花的国风武侠试炼；一面是戴森星环、铁甲轰鸣的 3D 废土守卫。零安装、零广告，打开浏览器即刻开战。
+          </p>
+        </div>
+
+        <div class="portal-grid">
+          <!-- FLAGSHIP 1: BAMBOO GUARDIANS -->
+          <article class="portal-card portal-panda" data-realm-card="panda">
+            <div class="card-spotlight" aria-hidden="true"></div>
+            <div class="card-media">
+              <img
+                src="/portal/img/panda-bg.webp"
+                alt="竹林无双灵竹谷水墨竹林场景"
+                class="card-bg"
+                fetchpriority="high"
+                width="1280"
+                height="720"
+              />
+              <div class="card-media-grad"></div>
+              <img
+                src="/portal/img/panda-shanlan.webp"
+                alt="熊猫侠客山岚手持青竹杖"
+                class="card-hero-cutout"
+                fetchpriority="high"
+                width="256"
+                height="256"
+              />
+              <div class="card-top-badges">
+                <span class="realm-badge badge-jade" data-i18n="pandaBadge">国风武侠 · 2D 动作肉鸽</span>
+                <span class="version-chip">v0.2.4 · Phaser 4</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="card-heading">
+                <span class="card-seal" aria-hidden="true">竹</span>
+                <div>
+                  <h2 data-i18n="pandaName">竹林无双</h2>
+                  <p class="card-en">BAMBOO GUARDIANS // SPIRIT GROVE TRIALS</p>
+                </div>
+              </div>
+              <p class="card-desc" data-i18n="pandaDesc">
+                执青竹杖、飞叶镖或铁竹盾迎战十波妖潮。自由构筑 24 件国风宝物与 5 门通用兵器，觉醒神兵决战腐竹巨灵。
+              </p>
+              <ul class="card-metrics">
+                <li><strong>3</strong><span data-i18n="pandaM1">熊猫侠客</span></li>
+                <li><strong>24</strong><span data-i18n="pandaM2">宝物构筑</span></li>
+                <li><strong>10</strong><span data-i18n="pandaM3">波次 Boss 战</span></li>
+                <li><strong>78/78</strong><span data-i18n="pandaM4">回放基线全绿</span></li>
+              </ul>
+              <div class="card-actions">
+                <a href="/panda/" class="btn-launch btn-jade" data-sfx="launch">
+                  <span data-i18n="pandaPlay">立即出战</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </a>
+                <button type="button" class="btn-ghost" data-open-gallery="panda-0" data-i18n="btnGallery">
+                  实机画廊
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <!-- FLAGSHIP 2: LAST BEACON -->
+          <article class="portal-card portal-beacon" data-realm-card="beacon">
+            <div class="card-spotlight" aria-hidden="true"></div>
+            <div class="card-media">
+              <img
+                src="/portal/img/beacon-shot-cinema.webp"
+                alt="最后信标地球余烬 3D 方舟信标、戴森光环与天基光柱"
+                class="card-bg card-bg-beacon"
+                fetchpriority="high"
+                width="1200"
+                height="750"
+              />
+              <div class="card-media-grad card-media-grad-beacon"></div>
+              <div class="card-top-badges">
+                <span class="realm-badge badge-solar" data-i18n="beaconBadge">3D 硬表面机甲 · 戴森塔防肉鸽</span>
+                <span class="version-chip">V11.0 · Three.js PBR</span>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="card-heading">
+                <span class="card-seal card-seal-solar" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M12 2L4 7v10l8 5 8-5V7l-8-5zm0 5l4 2.5v5L12 17l-4-2.5v-5L12 7z" /></svg>
+                </span>
+                <div>
+                  <h2 data-i18n="beaconName">最后信标：地球余烬</h2>
+                  <p class="card-en">LAST BEACON // ASHES OF TERRA</p>
+                </div>
+              </div>
+              <p class="card-desc" data-i18n="beaconDesc">
+                白日探索废土星核密室、构筑戴森工业电网与八大炮塔；黑夜驾驶四大 PBR 机甲召唤天基恒星裂解炮，死守人类最后信标。
+              </p>
+              <ul class="card-metrics">
+                <li><strong>4</strong><span data-i18n="beaconM1">硬表面机甲</span></li>
+                <li><strong>20</strong><span data-i18n="beaconM2">实体 3D 挂件</span></li>
+                <li><strong>8</strong><span data-i18n="beaconM3">工业炮塔</span></li>
+                <li><strong>108/108</strong><span data-i18n="beaconM4">无头 QA 全绿</span></li>
+              </ul>
+              <div class="card-actions">
+                <a href="/wasteland-survival/" class="btn-launch btn-solar" data-sfx="launch">
+                  <span data-i18n="beaconPlay">部署至前哨</span>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                </a>
+                <button type="button" class="btn-ghost" data-open-gallery="beacon-0" data-i18n="btnGallery">
+                  实机画廊
+                </button>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="scroll-cue" aria-hidden="true">
+          <span data-i18n="scrollCue">向下探索角色图鉴与真机实拍</span>
+          <i class="scroll-line"></i>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE DUAL-UNIVERSE SHOWCASE -->
+      <section id="showcase" class="section showcase-section">
+        <div class="section-head">
+          <p class="section-kicker" data-i18n="showcaseKicker">INTERACTIVE DOSSIER // 沉浸式战前档案</p>
+          <h2 data-i18n="showcaseTitle">切换两大宇宙 · 检视侠客、机甲与真机实拍</h2>
+          <div class="realm-tabs" role="tablist" aria-label="游戏宇宙切换">
+            <button type="button" role="tab" aria-selected="true" data-showcase-tab="panda" class="tab-panda">
+              <span class="tab-dot"></span>
+              <span data-i18n="tabPanda">竹林无双 · 灵竹谷</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-showcase-tab="beacon" class="tab-beacon">
+              <span class="tab-dot"></span>
+              <span data-i18n="tabBeacon">最后信标 · 曙光前哨</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- PANDA SPOTLIGHT PANEL -->
+        <div id="panel-panda" class="showcase-panel active" role="tabpanel">
+          <div class="roster-stage roster-panda">
+            <div class="roster-visual">
+              <div class="calligraphy-ring" aria-hidden="true"></div>
+              <img
+                id="panda-roster-img"
+                src="/portal/img/panda-shanlan.webp"
+                alt="山岚立绘"
+                loading="lazy"
+                width="256"
+                height="256"
+              />
+              <span id="panda-roster-role" class="roster-role-pill">近战 · 爆发</span>
+            </div>
+
+            <div class="roster-info">
+              <div class="roster-selector" role="group" aria-label="选择熊猫侠客">
+                <button type="button" class="unit-btn active" data-panda-unit="shanlan">
+                  <strong>山岚</strong><small data-i18n="shanlanShort">青竹杖</small>
+                </button>
+                <button type="button" class="unit-btn" data-panda-unit="qingtuan">
+                  <strong>青团</strong><small data-i18n="qingtuanShort">飞叶镖</small>
+                </button>
+                <button type="button" class="unit-btn" data-panda-unit="shimo">
+                  <strong>石墨</strong><small data-i18n="shimoShort">铁竹盾</small>
+                </button>
+              </div>
+
+              <h3 id="panda-roster-name">山岚 · 灵竹游侠</h3>
+              <p id="panda-roster-motto" class="roster-motto">“一杖清风起，四扫破千军。”</p>
+              <p id="panda-roster-desc" class="roster-desc">
+                手持青竹杖中距 90° 横扫，每第 4 次近战化作 180° 旋风并恢复生命。配合武道腰带满级可觉醒神兵「盘龙青竹」。
+              </p>
+
+              <div class="stat-meters" id="panda-roster-stats">
+                <div class="meter-row"><span data-i18n="statSurvive">生存</span><i><b style="--val: 66%"></b></i><em>66</em></div>
+                <div class="meter-row"><span data-i18n="statDamage">输出</span><i><b style="--val: 84%"></b></i><em>84</em></div>
+                <div class="meter-row"><span data-i18n="statMobility">机动</span><i><b style="--val: 65%"></b></i><em>65</em></div>
+              </div>
+
+              <div class="roster-footer">
+                <div class="evolve-chip">
+                  <small data-i18n="evolveLabel">觉醒神兵</small>
+                  <strong id="panda-roster-evolve">盘龙青竹（Lv.5 + 武道腰带）</strong>
+                </div>
+                <a href="/panda/" class="btn-inline btn-jade-outline" data-i18n="enterPanda">进入竹林开战 →</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="gallery-grid">
+            <button type="button" class="shot-card" data-open-gallery="panda-0">
+              <img src="/portal/img/panda-shot-select.webp" alt="竹林无双三侠客选角界面" loading="lazy" width="1200" height="675" />
+              <span class="shot-cap"><strong data-i18n="pShot0T">灵竹谷出战名册</strong><small data-i18n="pShot0D">三位熊猫侠客专属流派与立绘舞台</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="panda-1">
+              <img src="/portal/img/panda-shot-upgrade.webp" alt="竹林无双境界突破三选一" loading="lazy" width="1200" height="675" />
+              <span class="shot-cap"><strong data-i18n="pShot1T">境界突破 · 国风纹章</strong><small data-i18n="pShot1D">升级三选一与动态属性预览</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="panda-2">
+              <img src="/portal/img/panda-shot-shop.webp" alt="竹林无双战间补给商城" loading="lazy" width="1200" height="675" />
+              <span class="shot-cap"><strong data-i18n="pShot2T">竹林补给 · 自由构筑</strong><small data-i18n="pShot2D">24 件宝物、5 门通用兵器、锁定与出售</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="panda-3">
+              <img src="/portal/img/panda-shot-boss.webp" alt="竹林无双第10波腐竹巨灵Boss战" loading="lazy" width="1200" height="675" />
+              <span class="shot-cap"><strong data-i18n="pShot3T">最终波 · 腐竹巨灵</strong><small data-i18n="pShot3D">水墨卷轴登场、阶段变身与预警弹幕</small></span>
+            </button>
+          </div>
+        </div>
+
+        <!-- LAST BEACON SPOTLIGHT PANEL -->
+        <div id="panel-beacon" class="showcase-panel" role="tabpanel" hidden>
+          <div class="roster-stage roster-beacon">
+            <div class="roster-visual roster-visual-beacon">
+              <div class="orbital-ring" aria-hidden="true"></div>
+              <img
+                id="beacon-roster-img"
+                src="/portal/img/beacon-shot-armory.webp"
+                alt="最后信标 3D 全息机甲装备库"
+                loading="lazy"
+                width="1200"
+                height="750"
+              />
+              <span id="beacon-roster-role" class="roster-role-pill pill-solar">星穹指挥 · 戴森电网</span>
+            </div>
+
+            <div class="roster-info">
+              <div class="roster-selector" role="group" aria-label="选择出战机甲">
+                <button type="button" class="unit-btn active" data-beacon-unit="solaris">
+                  <strong>曜阳零号</strong><small>SOLARIS-0</small>
+                </button>
+                <button type="button" class="unit-btn" data-beacon-unit="echo">
+                  <strong>回声七号</strong><small>ECHO-7</small>
+                </button>
+                <button type="button" class="unit-btn" data-beacon-unit="titan">
+                  <strong>泰坦十号</strong><small>TITAN-X</small>
+                </button>
+                <button type="button" class="unit-btn" data-beacon-unit="valkyrie">
+                  <strong>女武神九号</strong><small>VALKYRIE-9</small>
+                </button>
+              </div>
+
+              <h3 id="beacon-roster-name">曜阳零号 · 星穹指挥官</h3>
+              <p id="beacon-roster-motto" class="roster-motto">“戴森矩阵已联机，准许天基恒星裂解。”</p>
+              <p id="beacon-roster-desc" class="roster-desc">
+                驾驭戴森星穹光环与棱镜交叉光矛，强化全图炮塔电网超载与 Q/E 冷却，搭配四件套共鸣可自动呼唤天基光柱清场。
+              </p>
+
+              <div class="stat-meters stat-meters-solar" id="beacon-roster-stats">
+                <div class="meter-row"><span data-i18n="statArmor">装甲</span><i><b style="--val: 76%"></b></i><em>76</em></div>
+                <div class="meter-row"><span data-i18n="statFirepower">火力</span><i><b style="--val: 94%"></b></i><em>94</em></div>
+                <div class="meter-row"><span data-i18n="statGrid">电网</span><i><b style="--val: 98%"></b></i><em>98</em></div>
+              </div>
+
+              <div class="roster-footer">
+                <div class="evolve-chip evolve-chip-solar">
+                  <small data-i18n="kitLabel">核心技能与超武</small>
+                  <strong id="beacon-roster-kit">Q 穿透大激光 · E 金色增幅塔 · R 天基恒星裁决</strong>
+                </div>
+                <a href="/wasteland-survival/" class="btn-inline btn-solar-outline" data-i18n="enterBeacon">部署曙光前哨 →</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="gallery-grid">
+            <button type="button" class="shot-card" data-open-gallery="beacon-0">
+              <img src="/portal/img/beacon-hero.webp" alt="最后信标 3D 曙光前哨与方舟信标" loading="lazy" width="1280" height="800" />
+              <span class="shot-cap"><strong data-i18n="bShot0T">曙光前哨 · 实时 3D 穹顶</strong><small data-i18n="bShot0D">方舟信标、戴森星环与风蚀层岩台地</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="beacon-1">
+              <img src="/portal/img/beacon-shot-armory.webp" alt="最后信标 360度 3D 机甲装备库" loading="lazy" width="1200" height="750" />
+              <span class="shot-cap"><strong data-i18n="bShot1T">360° 全息机甲装备库</strong><small data-i18n="bShot1D">20 件 +3 精炼实体挂件与 4 大套装共鸣</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="beacon-2">
+              <img src="/portal/img/beacon-shot-superlaser.webp" alt="最后信标天基恒星裂解炮轰击裂隙巨兽" loading="lazy" width="1200" height="750" />
+              <span class="shot-cap"><strong data-i18n="bShot2T">天基恒星裂解炮</strong><small data-i18n="bShot2D">44m 贯天光柱轰杀裂隙巨兽泰坦领主</small></span>
+            </button>
+            <button type="button" class="shot-card" data-open-gallery="beacon-3">
+              <img src="/portal/img/beacon-shot-boss.webp" alt="最后信标虚空君主星蚀级Boss战" loading="lazy" width="1200" height="750" />
+              <span class="shot-cap"><strong data-i18n="bShot3T">虚空君主 · 星蚀降临</strong><small data-i18n="bShot3D">八大 Lv.3 精通炮塔与星穹试炼契约</small></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ENGINEERING & CRAFT BENTO -->
+      <section id="craft" class="section craft-section">
+        <div class="section-head">
+          <p class="section-kicker" data-i18n="craftKicker">ENGINE & POLISH // 硬核自研规格</p>
+          <h2 data-i18n="craftTitle">为浏览器打造的精品动作肉鸽基准</h2>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide">
+            <span class="bento-num">01</span>
+            <h3 data-i18n="c1Title">双引擎极限视听 · 零客户端下载</h3>
+            <p data-i18n="c1Desc">
+              依托 Cloudflare 全球边缘静态网络（HTTP/3），《竹林无双》搭载 Phaser 4.2 水墨竹林粒子与五声调 Web Audio，《最后信标》驱动 Three.js 512px 硬表面 PBR 与 ACES Filmic Bloom，打开网址数秒直达战场。
+            </p>
+            <div class="tech-pills">
+              <span>Phaser 4.2</span><span>Three.js PBR</span><span>Web Audio API</span><span>Cloudflare Workers</span>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <span class="bento-num">02</span>
+            <h3 data-i18n="c2Title">186 项全自动 QA 门禁</h3>
+            <p data-i18n="c2Desc">
+              78 项确定性数值回放指纹单测 + 108 项无头 Playwright 实机试玩回归，每次发版必过构建与逐帧视觉核验。
+            </p>
+          </article>
+
+          <article class="bento-card">
+            <span class="bento-num">03</span>
+            <h3 data-i18n="c3Title">PC 键鼠 × 手机横屏全适配</h3>
+            <p data-i18n="c3Desc">
+              桌面端支持 WASD/快捷键与高对比 HUD；移动端自动启用虚拟摇杆、闪避大键与横屏分栏商店，躺着也能刷爽。
+            </p>
+          </article>
+
+          <article class="bento-card bento-wide">
+            <span class="bento-num">04</span>
+            <h3 data-i18n="cAudioTitle">零依赖实时音效合成 & 本地战绩持久保存</h3>
+            <p data-i18n="cAudioDesc">
+              全部打击反馈、五声调国风旋律与重炮轰鸣均由 Web Audio API 代码实时合成，零额外音轨体积；每局最高波次、战地勋章与配装预设均安全保存在本地浏览器，无需登录即可随时开刷。
+            </p>
+            <div class="tech-pills">
+              <span>Zero-Asset SFX</span><span>Local Records</span><span>60FPS Target</span><span>Reduced Motion</span>
+            </div>
+          </article>
+
+          <article class="bento-card bento-wide bento-cta-card">
+            <div>
+              <span class="bento-num">05</span>
+              <h3 data-i18n="c4Title">现在就选一个世界，开启你的第一局</h3>
+              <p data-i18n="c4Desc">本地浏览器自动记录最高波次、击破数与战地勋章，无需注册账号，随时开一局 5–10 分钟的高燃肉鸽。</p>
+            </div>
+            <div class="bento-cta-btns">
+              <a href="/panda/" class="btn-launch btn-jade" data-sfx="launch" data-i18n="pandaPlayShort">立即出战 · 竹林无双</a>
+              <a href="/wasteland-survival/" class="btn-launch btn-solar" data-sfx="launch" data-i18n="beaconPlayShort">部署前哨 · 最后信标</a>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-brand">
+          <strong>PIDANZZ ARCADE</strong>
+          <span data-i18n="footerCopy">皮蛋工坊 · game.pidanzz.com · 纯静态部署于 Cloudflare 边缘网络</span>
+        </div>
+        <div class="footer-links">
+          <a href="/panda/" data-i18n="pandaName">竹林无双</a>
+          <a href="/wasteland-survival/" data-i18n="beaconName">最后信标：地球余烬</a>
+          <a href="https://github.com/LaoChen1994/kongfu-panda" target="_blank" rel="noopener noreferrer">GitHub · Panda</a>
+          <a href="https://github.com/LaoChen1994/i-upgrade" target="_blank" rel="noopener noreferrer">GitHub · Beacon</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Native Top-Layer Cinema Lightbox Dialog (Modern Web Guidance: closedby="any" + @starting-style + fallback) -->
+    <dialog id="gallery-dialog" class="cinema-dialog" closedby="any" aria-labelledby="lightbox-title">
+      <div class="dialog-shell">
+        <header class="dialog-head">
+          <div>
+            <span id="lightbox-tag" class="dialog-tag">竹林无双</span>
+            <h3 id="lightbox-title">实机画面</h3>
+          </div>
+          <button type="button" id="lightbox-close" class="dialog-close" aria-label="关闭画廊">✕</button>
+        </header>
+        <figure class="dialog-figure">
+          <img id="lightbox-img" src="" alt="" />
+          <figcaption id="lightbox-desc"></figcaption>
+        </figure>
+        <footer class="dialog-foot">
+          <button type="button" id="lightbox-prev" class="dialog-nav">← <span data-i18n="prevShot">上一张</span></button>
+          <span id="lightbox-counter" class="dialog-counter">1 / 8</span>
+          <a id="lightbox-play" href="/panda/" class="btn-inline btn-jade-outline" data-i18n="playThis">立即试玩这款 →</a>
+          <button type="button" id="lightbox-next" class="dialog-nav"><span data-i18n="nextShot">下一张</span> →</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <script type="module" src="/portal/portal.js"></script>
+  </body>
+</html>
