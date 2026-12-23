@@ -34,6 +34,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    chunkSizeWarningLimit: 650,
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -42,6 +43,12 @@ export default defineConfig({
           }
           if (id.includes('node_modules/three')) {
             return 'three';
+          }
+          if (id.includes('/src/data/')) {
+            return 'game-data';
+          }
+          if (id.includes('/src/ui/') && !id.includes('/src/ui/modals.ts')) {
+            return 'ui-core';
           }
           return undefined;
         },

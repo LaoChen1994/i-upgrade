@@ -184,8 +184,12 @@ function startPreviewServer() {
     });
 
     let stderrBuf = '';
+    child.stdout?.resume();
     child.stderr.on('data', (chunk) => {
       stderrBuf += chunk.toString();
+      if (stderrBuf.length > 16384) {
+        stderrBuf = stderrBuf.slice(-8192);
+      }
     });
 
     child.on('error', (err) => reject(err));

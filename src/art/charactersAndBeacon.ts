@@ -35,12 +35,14 @@ import { getConcreteDeckPBR, getGlowSpriteTexture } from './textures';
 // ============================================================================
 
 interface MicroSurfaceMaps {
+  albedoDetailMap: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 }
 
 const microMapsCache = new Map<string, MicroSurfaceMaps>();
 let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+let cachedTurntableCalibTex: THREE.CanvasTexture | null = null;
 
 function seededPrng(seed: number): () => number {
   let a = seed >>> 0;
@@ -53,16 +55,28 @@ function seededPrng(seed: number): () => number {
 }
 
 /**
- * Generates clean, seamless brushed ceramic-titanium micro-surface bump & roughness maps.
- * Eliminates harsh repetitive hazard striping while giving ACES Filmic studio lights
- * rich satin metallic grain, hairline panel seams, and subtle weathered abrasion.
+ * Generates studio-grade 512×512 seamless aerospace mecha PBR maps:
+ * - `albedoDetailMap`: Neutral satin-white base with subtle panel tonal shift,
+ *   precision recessed seam AO hairlines, machined hex-bolts, and micro-louvers
+ *   (ZERO noisy hazard stripes!).
+ * - `bumpMap`: Asymmetric 45°-chamfered armor panel grooves with raised bevel
+ *   catchlights, corner hex-bolt sockets, recessed cooling micro-louvers, and
+ *   directional brushed ceramic-titanium anisotropic micro-grain.
+ * - `roughnessMap`: Satin matte panel flats contrasted against gleaming polished
+ *   metallic chamfer bevels, matte crevices, and subtle metallic edge-wear.
  */
 function getCleanArmorMicroMaps(worn: boolean): MicroSurfaceMaps {
-  const key = worn ? 'satin_micro_worn_v1' : 'satin_micro_clean_v1';
+  const key = worn ? 'aerospace_micro_worn_v2' : 'aerospace_micro_clean_v2';
   const existing = microMapsCache.get(key);
   if (existing) return existing;
 
-  const size = 256;
+  const size = 512;
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = size;
+  albedoCanvas.height = size;
+  const albedoCtx = albedoCanvas.getContext('2d')!;
+
   const bumpCanvas = document.createElement('canvas');
   bumpCanvas.width = size;
   bumpCanvas.height = size;
@@ -75,105 +89,621 @@ function getCleanArmorMicroMaps(worn: boolean): MicroSurfaceMaps {
 
   const rng = seededPrng(worn ? 948271 : 319421);
 
-  // Neutral smooth satin base
-  bumpCtx.fillStyle = '#828282';
+  // Neutral high-value satin base (preserves pure ceramic-white, ivory & obsidian hues)
+  albedoCtx.fillStyle = '#f8fafc';
+  albedoCtx.fillRect(0, 0, size, size);
+
+  bumpCtx.fillStyle = '#808080';
   bumpCtx.fillRect(0, 0, size, size);
 
-  roughCtx.fillStyle = worn ? '#969696' : '#787878';
+  roughCtx.fillStyle = worn ? '#c6c6c6' : '#bcbcbc';
   roughCtx.fillRect(0, 0, size, size);
 
-  // Fine anisotropic horizontal brushed ceramic / machined titanium grain
-  for (let i = 0; i < 420; i++) {
-    const y = rng() * size;
-    const x = rng() * size;
-    const len = 18 + rng() * 68;
-    const shade = Math.floor(118 + (rng() - 0.5) * 28);
-    bumpCtx.strokeStyle = `rgba(${shade},${shade},${shade},0.22)`;
-    bumpCtx.lineWidth = 0.8 + rng() * 0.7;
-    bumpCtx.beginPath();
-    bumpCtx.moveTo(x, y);
-    bumpCtx.lineTo(x + len, y);
+  // Helper: trace a 45° chamfered aerospace rectangle path
+  const traceChamferRect = (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    c: number
+  ): void => {
+    const ch = Math.min(c, w * 0.25, h * 0.25);
+    ctx.beginPath();
+    ctx.moveTo(x + ch, y);
+    ctx.lineTo(x + w - ch, y);
+    ctx.lineTo(x + w, y + ch);
+    ctx.lineTo(x + w, y + h - ch);
+    ctx.lineTo(x + w - ch, y + h);
+    ctx.lineTo(x + ch, y + h);
+    ctx.lineTo(x, y + h - ch);
+    ctx.lineTo(x, y + ch);
+    ctx.closePath();
+  };
+
+  // Helper: draw an interlocking 45° chamfered aerospace panel across all 3 PBR maps
+  const drawAerospacePanel = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    chamfer: number,
+    albedoFill: string,
+    roughFill: string,
+    bumpRaise = 0
+  ): void => {
+    // 1. Subtle panel tonal differentiation & satin roughness plane
+    traceChamferRect(albedoCtx, x, y, w, h, chamfer);
+    albedoCtx.fillStyle = albedoFill;
+    albedoCtx.fill();
+
+    traceChamferRect(roughCtx, x, y, w, h, chamfer);
+    roughCtx.fillStyle = roughFill;
+    roughCtx.fill();
+
+    if (bumpRaise !== 0) {
+      const bVal = Math.max(0, Math.min(255, 128 + bumpRaise));
+      traceChamferRect(bumpCtx, x, y, w, h, chamfer);
+      bumpCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      bumpCtx.fill();
+    }
+
+    // 2. Polished metallic bevel edge highlight right inside the panel perimeter
+    traceChamferRect(roughCtx, x + 2.5, y + 2.5, w - 5, h - 5, Math.max(2, chamfer - 2));
+    roughCtx.strokeStyle = worn ? 'rgba(38, 38, 38, 0.85)' : 'rgba(62, 62, 62, 0.72)';
+    roughCtx.lineWidth = worn ? 3.2 : 2.2;
+    roughCtx.stroke();
+
+    traceChamferRect(bumpCtx, x + 2.2, y + 2.2, w - 4.4, h - 4.4, Math.max(2, chamfer - 2));
+    bumpCtx.strokeStyle = 'rgba(202, 202, 202, 0.76)';
+    bumpCtx.lineWidth = 1.6;
     bumpCtx.stroke();
 
-    const rShade = Math.floor((worn ? 148 : 118) + (rng() - 0.5) * 34);
-    roughCtx.strokeStyle = `rgba(${rShade},${rShade},${rShade},0.25)`;
-    roughCtx.lineWidth = 1.0;
-    roughCtx.beginPath();
-    roughCtx.moveTo(x, y);
-    roughCtx.lineTo(x + len, y);
+    traceChamferRect(albedoCtx, x + 2.2, y + 2.2, w - 4.4, h - 4.4, Math.max(2, chamfer - 2));
+    albedoCtx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
+    albedoCtx.lineWidth = 1.1;
+    albedoCtx.stroke();
+
+    // 3. Crisp 1.5px recessed aerospace panel seam groove
+    traceChamferRect(bumpCtx, x, y, w, h, chamfer);
+    bumpCtx.strokeStyle = 'rgba(28, 28, 28, 0.92)';
+    bumpCtx.lineWidth = 2.0;
+    bumpCtx.stroke();
+
+    traceChamferRect(albedoCtx, x, y, w, h, chamfer);
+    albedoCtx.strokeStyle = worn ? 'rgba(28, 36, 50, 0.42)' : 'rgba(34, 44, 60, 0.30)';
+    albedoCtx.lineWidth = 1.5;
+    albedoCtx.stroke();
+
+    traceChamferRect(roughCtx, x, y, w, h, chamfer);
+    roughCtx.strokeStyle = 'rgba(244, 244, 244, 0.92)';
+    roughCtx.lineWidth = 2.0;
     roughCtx.stroke();
+
+    // Subtle metallic edge-wear micro-chips on worn hulls along panel chamfer edges
+    if (worn) {
+      const chipCount = Math.floor((w + h) / 48);
+      for (let i = 0; i < chipCount; i++) {
+        const edgePick = Math.floor(rng() * 4);
+        let cx = x + chamfer + rng() * Math.max(4, w - chamfer * 2);
+        let cy = y + 2;
+        if (edgePick === 1) {
+          cx = x + w - 2;
+          cy = y + chamfer + rng() * Math.max(4, h - chamfer * 2);
+        } else if (edgePick === 2) {
+          cx = x + chamfer + rng() * Math.max(4, w - chamfer * 2);
+          cy = y + h - 2;
+        } else if (edgePick === 3) {
+          cx = x + 2;
+          cy = y + chamfer + rng() * Math.max(4, h - chamfer * 2);
+        }
+        const cw = 3 + rng() * 9;
+        const ch = 1.5 + rng() * 2.2;
+        roughCtx.fillStyle = 'rgba(34, 34, 34, 0.82)';
+        roughCtx.fillRect(cx - cw * 0.5, cy - ch * 0.5, cw, ch);
+        albedoCtx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        albedoCtx.fillRect(cx - cw * 0.5, cy - ch * 0.5, cw, ch);
+      }
+    }
+  };
+
+  // Helper: machined hex-bolt fastener tucked cleanly inside panel corners
+  const drawHexFastener = (cx: number, cy: number, radius = 4.2): void => {
+    // Countersunk outer ring
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, radius + 1.2, 0, Math.PI * 2);
+    bumpCtx.fillStyle = '#484848';
+    bumpCtx.fill();
+
+    // Raised machined collar
+    bumpCtx.beginPath();
+    bumpCtx.arc(cx, cy, radius * 0.85, 0, Math.PI * 2);
+    bumpCtx.fillStyle = '#b4b4b4';
+    bumpCtx.fill();
+
+    // Recessed hexagonal drive socket
+    const drawHex = (ctx: CanvasRenderingContext2D, r: number): void => {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    drawHex(bumpCtx, radius * 0.52);
+    bumpCtx.fillStyle = '#242424';
+    bumpCtx.fill();
+
+    // Albedo subtle recessed fastener AO + specular ring
+    albedoCtx.beginPath();
+    albedoCtx.arc(cx, cy, radius + 0.8, 0, Math.PI * 2);
+    albedoCtx.strokeStyle = worn ? 'rgba(30, 38, 52, 0.42)' : 'rgba(38, 48, 66, 0.30)';
+    albedoCtx.lineWidth = 1.1;
+    albedoCtx.stroke();
+
+    drawHex(albedoCtx, radius * 0.52);
+    albedoCtx.fillStyle = worn ? 'rgba(28, 34, 46, 0.48)' : 'rgba(38, 48, 66, 0.34)';
+    albedoCtx.fill();
+
+    // Roughness: gleaming machined titanium rim around matte socket
+    roughCtx.beginPath();
+    roughCtx.arc(cx, cy, radius * 0.92, 0, Math.PI * 2);
+    roughCtx.fillStyle = '#424242';
+    roughCtx.fill();
+
+    drawHex(roughCtx, radius * 0.52);
+    roughCtx.fillStyle = '#e8e8e8';
+    roughCtx.fill();
+  };
+
+  // Helper: recessed cooling micro-louvers on secondary aerospace panel strips
+  const drawCoolingLouvers = (
+    x: number,
+    y: number,
+    width: number,
+    count: number,
+    pitch: number,
+    slitHeight = 4.2
+  ): void => {
+    for (let i = 0; i < count; i++) {
+      const ly = y + i * pitch;
+      // Dark recessed cooling slot
+      bumpCtx.fillStyle = '#1c1c1c';
+      bumpCtx.fillRect(x, ly, width, slitHeight);
+      // Angled lower louver fin catchlight
+      bumpCtx.fillStyle = '#c8c8c8';
+      bumpCtx.fillRect(x + 1, ly + slitHeight, width - 2, 2.0);
+
+      // Albedo recessed vent AO + thin catchlight lip
+      albedoCtx.fillStyle = worn ? 'rgba(20, 28, 40, 0.52)' : 'rgba(28, 38, 54, 0.38)';
+      albedoCtx.fillRect(x, ly, width, slitHeight);
+      albedoCtx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      albedoCtx.fillRect(x + 1, ly + slitHeight, width - 2, 1.4);
+
+      // Roughness: matte dark vent slot + satin-polished fin lip
+      roughCtx.fillStyle = '#f2f2f2';
+      roughCtx.fillRect(x, ly, width, slitHeight);
+      roughCtx.fillStyle = '#484848';
+      roughCtx.fillRect(x + 1, ly + slitHeight, width - 2, 2.0);
+    }
+  };
+
+  // Helper: draw horizontal brushed micro-grain with seamless wrap across x=0..size
+  const drawWrappedHorizontalStroke = (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    len: number,
+    strokeStyle: string,
+    lineWidth: number
+  ): void => {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + len, y);
+    if (x + len > size) {
+      ctx.moveTo(x - size, y);
+      ctx.lineTo(x + len - size, y);
+    }
+    ctx.stroke();
+  };
+
+  // --------------------------------------------------------------------------
+  // 1. Asymmetric Aerospace Interlocking Panel Layout (Seamless 512×512 Tile)
+  // --------------------------------------------------------------------------
+  // Panel A: Primary broad chamfered hull plate
+  drawAerospacePanel(8, 8, 304, 294, 18, '#ffffff', worn ? '#c2c2c2' : '#bcbcbc', 6);
+  // Subtle recessed inner contour frame on Panel A
+  traceChamferRect(bumpCtx, 34, 34, 252, 242, 14);
+  bumpCtx.strokeStyle = 'rgba(64, 64, 64, 0.52)';
+  bumpCtx.lineWidth = 1.2;
+  bumpCtx.stroke();
+  traceChamferRect(albedoCtx, 34, 34, 252, 242, 14);
+  albedoCtx.strokeStyle = 'rgba(42, 54, 72, 0.14)';
+  albedoCtx.lineWidth = 1.0;
+  albedoCtx.stroke();
+  // Diagonal aerospace rib seam inside Panel A
+  bumpCtx.strokeStyle = 'rgba(48, 48, 48, 0.65)';
+  bumpCtx.lineWidth = 1.4;
+  bumpCtx.beginPath();
+  bumpCtx.moveTo(34, 212);
+  bumpCtx.lineTo(104, 212);
+  bumpCtx.lineTo(132, 240);
+  bumpCtx.lineTo(286, 240);
+  bumpCtx.stroke();
+  albedoCtx.strokeStyle = 'rgba(40, 50, 68, 0.18)';
+  albedoCtx.lineWidth = 1.1;
+  albedoCtx.beginPath();
+  albedoCtx.moveTo(34, 212);
+  albedoCtx.lineTo(104, 212);
+  albedoCtx.lineTo(132, 240);
+  albedoCtx.lineTo(286, 240);
+  albedoCtx.stroke();
+
+  // Panel B: Upper-right anodized avionics access panel (slightly sleeker sheen)
+  drawAerospacePanel(322, 8, 182, 192, 14, '#f3f6fa', worn ? '#a4a4a4' : '#9c9c9c', 2);
+
+  // Recessed circular telemetry inspection port inside Panel B
+  bumpCtx.beginPath();
+  bumpCtx.arc(413, 104, 26, 0, Math.PI * 2);
+  bumpCtx.strokeStyle = '#323232';
+  bumpCtx.lineWidth = 1.8;
+  bumpCtx.stroke();
+  bumpCtx.beginPath();
+  bumpCtx.arc(413, 104, 23.8, 0, Math.PI * 2);
+  bumpCtx.strokeStyle = '#bababa';
+  bumpCtx.lineWidth = 1.2;
+  bumpCtx.stroke();
+  albedoCtx.beginPath();
+  albedoCtx.arc(413, 104, 26, 0, Math.PI * 2);
+  albedoCtx.strokeStyle = 'rgba(34, 44, 62, 0.24)';
+  albedoCtx.lineWidth = 1.3;
+  albedoCtx.stroke();
+  roughCtx.beginPath();
+  roughCtx.arc(413, 104, 24, 0, Math.PI * 2);
+  roughCtx.strokeStyle = '#484848';
+  roughCtx.lineWidth = 2.0;
+  roughCtx.stroke();
+
+  // Panel C: Secondary strip with recessed cooling micro-louvers
+  drawAerospacePanel(322, 210, 182, 92, 10, '#eef2f7', worn ? '#b4b4b4' : '#adadad', -4);
+  drawCoolingLouvers(346, 228, 134, 5, 12, 4.0);
+
+  // Panel D: Lower-left tactical maintenance hatch + compact louver triad
+  drawAerospacePanel(8, 312, 188, 192, 14, '#f4f7fb', worn ? '#b0b0b0' : '#a8a8a8', 3);
+  drawCoolingLouvers(42, 434, 120, 3, 12, 3.6);
+
+  // Panel E: Lower-right wide composite armor plate + stepped chamfer inlay
+  drawAerospacePanel(206, 312, 298, 192, 16, '#fcfdfe', worn ? '#c6c6c6' : '#c0c0c0', 6);
+  drawAerospacePanel(236, 338, 238, 140, 12, '#f5f8fc', worn ? '#b2b2b2' : '#aaaaaa', 10);
+
+  // --------------------------------------------------------------------------
+  // 2. Precision Machined Hex-Bolt Fasteners Tucked Inside Panel Corners
+  // --------------------------------------------------------------------------
+  const fasteners: Array<[number, number]> = [
+    // Panel A corners
+    [28, 28],
+    [292, 28],
+    [28, 282],
+    [292, 282],
+    // Panel B corners
+    [340, 26],
+    [486, 26],
+    [340, 182],
+    [486, 182],
+    // Panel D corners
+    [26, 330],
+    [178, 330],
+    [26, 486],
+    [178, 486],
+    // Panel E corners
+    [224, 330],
+    [486, 330],
+    [224, 486],
+    [486, 486],
+  ];
+  for (const [fx, fy] of fasteners) {
+    drawHexFastener(fx, fy, 4.1);
   }
 
-  // Subtle precision CNC hairline panel bevel seams (never loud black grids)
-  bumpCtx.strokeStyle = 'rgba(54, 54, 54, 0.42)';
-  bumpCtx.lineWidth = 1.5;
-  bumpCtx.strokeRect(4, 4, size - 8, size - 8);
-  bumpCtx.beginPath();
-  bumpCtx.moveTo(4, size * 0.5);
-  bumpCtx.lineTo(size - 4, size * 0.5);
-  bumpCtx.stroke();
+  // --------------------------------------------------------------------------
+  // 3. Directional Brushed Ceramic-Titanium Anisotropic Micro-Grain
+  // --------------------------------------------------------------------------
+  for (let i = 0; i < 720; i++) {
+    const y = rng() * size;
+    const x = rng() * size;
+    const len = 28 + rng() * 110;
+    const bShade = Math.floor(128 + (rng() - 0.5) * 30);
+    drawWrappedHorizontalStroke(
+      bumpCtx,
+      x,
+      y,
+      len,
+      `rgba(${bShade},${bShade},${bShade},0.16)`,
+      0.8 + rng() * 0.65
+    );
 
-  // Bright chamfer highlight beside seam
-  bumpCtx.strokeStyle = 'rgba(182, 182, 182, 0.25)';
-  bumpCtx.lineWidth = 1.0;
-  bumpCtx.strokeRect(6, 6, size - 12, size - 12);
+    const rShade = Math.floor((worn ? 182 : 168) + (rng() - 0.5) * 44);
+    drawWrappedHorizontalStroke(
+      roughCtx,
+      x,
+      y,
+      len,
+      `rgba(${rShade},${rShade},${rShade},0.22)`,
+      1.0
+    );
 
+    const aShade = Math.floor(245 + (rng() - 0.5) * 16);
+    drawWrappedHorizontalStroke(
+      albedoCtx,
+      x,
+      y,
+      len,
+      `rgba(${aShade},${aShade},${aShade},0.08)`,
+      0.9
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // 4. Optional Battle-Worn Patina & Fine Metallic Micro-Scratches (Titan-X / Frame)
+  // --------------------------------------------------------------------------
   if (worn) {
-    // Subtle battle-worn matte dust patches & fine bright metal micro-scratches
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 20; i++) {
       const gx = rng() * size;
       const gy = rng() * size;
-      const gr = 12 + rng() * 28;
-      const grad = roughCtx.createRadialGradient(gx, gy, 1, gx, gy, gr);
-      grad.addColorStop(0, 'rgba(205,205,205,0.22)');
-      grad.addColorStop(1, 'rgba(205,205,205,0.0)');
+      const gr = 18 + rng() * 44;
+      const grad = roughCtx.createRadialGradient(gx, gy, 2, gx, gy, gr);
+      grad.addColorStop(0, 'rgba(222,222,222,0.18)');
+      grad.addColorStop(1, 'rgba(222,222,222,0.0)');
       roughCtx.fillStyle = grad;
       roughCtx.beginPath();
       roughCtx.arc(gx, gy, gr, 0, Math.PI * 2);
       roughCtx.fill();
     }
 
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 32; i++) {
       const sx = rng() * size;
       const sy = rng() * size;
-      const ang = (rng() - 0.5) * 1.1;
-      const len = 6 + rng() * 20;
+      const ang = (rng() - 0.5) * 0.9;
+      const len = 10 + rng() * 34;
       const ex = sx + Math.cos(ang) * len;
       const ey = sy + Math.sin(ang) * len;
 
-      bumpCtx.strokeStyle = 'rgba(58,58,58,0.45)';
+      bumpCtx.strokeStyle = 'rgba(54,54,54,0.44)';
       bumpCtx.lineWidth = 1.0;
       bumpCtx.beginPath();
       bumpCtx.moveTo(sx, sy);
       bumpCtx.lineTo(ex, ey);
       bumpCtx.stroke();
 
-      roughCtx.strokeStyle = 'rgba(52,52,52,0.55)';
-      roughCtx.lineWidth = 1.2;
+      roughCtx.strokeStyle = 'rgba(42,42,42,0.62)';
+      roughCtx.lineWidth = 1.3;
       roughCtx.beginPath();
       roughCtx.moveTo(sx, sy);
       roughCtx.lineTo(ex, ey);
       roughCtx.stroke();
+
+      albedoCtx.strokeStyle = 'rgba(255,255,255,0.18)';
+      albedoCtx.lineWidth = 0.9;
+      albedoCtx.beginPath();
+      albedoCtx.moveTo(sx, sy);
+      albedoCtx.lineTo(ex, ey);
+      albedoCtx.stroke();
     }
   }
 
-  const configure = (canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+  const configure = (
+    canvas: HTMLCanvasElement,
+    colorSpace: THREE.ColorSpace
+  ): THREE.CanvasTexture => {
     const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.NoColorSpace;
+    tex.colorSpace = colorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2, 2);
-    tex.anisotropy = 4;
+    tex.repeat.set(1.85, 1.85);
+    tex.anisotropy = 8;
     tex.needsUpdate = true;
     return tex;
   };
 
   const maps: MicroSurfaceMaps = {
-    bumpMap: configure(bumpCanvas),
-    roughnessMap: configure(roughCanvas),
+    albedoDetailMap: configure(albedoCanvas, THREE.SRGBColorSpace),
+    bumpMap: configure(bumpCanvas, THREE.NoColorSpace),
+    roughnessMap: configure(roughCanvas, THREE.NoColorSpace),
   };
   microMapsCache.set(key, maps);
   return maps;
+}
+
+/**
+ * Generates a crisp 512×512 aerospace holographic mech-bay turntable calibration
+ * disc texture with 360° radial degree ticks, chamfered cardinal notches, and a
+ * clear center so the mech's contact shadow and split-toe boots stay 100% crisp.
+ */
+function getTurntableCalibrationTexture(): THREE.CanvasTexture {
+  if (cachedTurntableCalibTex) return cachedTurntableCalibTex;
+
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size * 0.5;
+
+  ctx.clearRect(0, 0, size, size);
+
+  // Soft translucent ring-only floor-pad glow (center r < 120 stays completely clear)
+  const padGrad = ctx.createRadialGradient(half, half, 118, half, half, 250);
+  padGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.0)');
+  padGrad.addColorStop(0.32, 'rgba(255, 255, 255, 0.06)');
+  padGrad.addColorStop(0.66, 'rgba(255, 255, 255, 0.16)');
+  padGrad.addColorStop(0.88, 'rgba(255, 255, 255, 0.09)');
+  padGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = padGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  // Outer chamfered octagonal-accented calibration boundary rail
+  ctx.save();
+  ctx.translate(half, half);
+
+  // Crisp outer & inner degree-scale bounding hairlines
+  for (const [r, alpha, lw] of [
+    [238, 0.58, 1.5],
+    [224, 0.34, 1.0],
+    [194, 0.44, 1.2],
+    [164, 0.32, 1.0],
+  ] as const) {
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+  }
+
+  // Precision 360° radial degree ticks (72 x 5° ticks, 24 x 15° medium, 8 x 45° bold)
+  for (let deg = 0; deg < 360; deg += 5) {
+    const rad = (deg * Math.PI) / 180;
+    const isMajor45 = deg % 45 === 0;
+    const isMed15 = deg % 15 === 0;
+
+    const rInner = isMajor45 ? 196 : isMed15 ? 204 : 211;
+    const rOuter = isMajor45 ? 236 : isMed15 ? 226 : 222;
+    const alpha = isMajor45 ? 0.96 : isMed15 ? 0.68 : 0.38;
+    const lw = isMajor45 ? 2.6 : isMed15 ? 1.5 : 1.0;
+
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(rad) * rInner, Math.sin(rad) * rInner);
+    ctx.lineTo(Math.cos(rad) * rOuter, Math.sin(rad) * rOuter);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+
+    // Small crisp calibration diamond pip outside every 45° notch
+    if (isMajor45) {
+      ctx.save();
+      ctx.rotate(rad);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(246, 0);
+      ctx.lineTo(241, 3.6);
+      ctx.lineTo(237, 0);
+      ctx.lineTo(241, -3.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 4 chamfered aerospace cardinal alignment brackets (N/E/S/W)
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.rotate((i * Math.PI) / 2);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(182, -16);
+    ctx.lineTo(190, -10);
+    ctx.lineTo(190, 10);
+    ctx.lineTo(182, 16);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 8 segmented inner telemetry arc dashes along r = 176
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
+  ctx.lineWidth = 2.0;
+  for (let i = 0; i < 8; i++) {
+    const startA = (i / 8) * Math.PI * 2 + 0.14;
+    const endA = ((i + 1) / 8) * Math.PI * 2 - 0.14;
+    ctx.beginPath();
+    ctx.arc(0, 0, 176, startA, endA);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  cachedTurntableCalibTex = tex;
+  return tex;
+}
+
+/**
+ * Subtle upward volumetric floor-light glow cone shader for the Mech-Bay
+ * Turntable Platform. Uses smooth Fresnel edge attenuation and silky vertical
+ * dissipation so it frames the mech cleanly without ever obscuring the boots.
+ */
+function createTurntableFloorConeMaterial(
+  colorHex: string,
+  accentHex: string
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uAccentColor: { value: new THREE.Color(accentHex) },
+      uOpacity: { value: 0.16 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uAccentColor;
+      uniform float uOpacity;
+
+      varying vec2 vUv;
+      varying vec3 vWorldNormal;
+      varying vec3 vViewDir;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(vViewDir);
+
+        // Soft cylindrical Fresnel falloff so silhouette edges dissolve cleanly
+        float ndotv = abs(dot(N, V));
+        float edgeSoft = pow(ndotv, 1.35);
+
+        // Crisp luminous floor rim + long silky upward volumetric decay
+        float bottomIn = smoothstep(0.0, 0.06, vUv.y);
+        float verticalDecay = pow(1.0 - vUv.y, 2.35);
+        float baseRim = exp(-vUv.y * 15.0) * 0.55;
+
+        // Subtle 8-shaft rotating bay uplight curtain + micro-scanline shimmer
+        float shafts = 0.72 + 0.28 * pow(0.5 + 0.5 * sin(vUv.x * 50.26548 + uTime * 0.45), 2.0);
+        float scan = 0.90 + 0.10 * sin(vUv.y * 46.0 - uTime * 3.0);
+
+        float energy = (bottomIn * verticalDecay * shafts * scan + baseRim) * edgeSoft;
+        float alpha = clamp(energy * uOpacity, 0.0, 0.65);
+        if (alpha < 0.004) discard;
+
+        vec3 col = mix(uColor, uAccentColor, clamp(baseRim * 0.9 + (1.0 - vUv.y) * 0.25, 0.0, 0.75));
+        gl_FragColor = vec4(col * 1.22 * alpha, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
 }
 
 /**
@@ -371,13 +901,14 @@ export function createArkBeaconMesh(): ArkBeaconRig {
     metalness: 0.1,
   });
 
-  // Clean architectural slate-titanium alloy (zero harsh stripe tiling)
+  // Clean architectural slate-titanium alloy (aerospace paneled PBR, zero stripes)
   const darkAlloyMat = new THREE.MeshStandardMaterial({
     color: '#2c3748',
+    map: wornMicro.albedoDetailMap,
     bumpMap: wornMicro.bumpMap,
-    bumpScale: 0.028,
+    bumpScale: 0.034,
     roughnessMap: wornMicro.roughnessMap,
-    roughness: 0.36,
+    roughness: 0.44,
     metalness: 0.82,
     envMapIntensity: 1.25,
   });
@@ -385,30 +916,34 @@ export function createArkBeaconMesh(): ArkBeaconRig {
   // Clean architectural satin pearl-titanium cladding
   const whiteArkMat = new THREE.MeshStandardMaterial({
     color: '#dce4ee',
+    map: cleanMicro.albedoDetailMap,
     bumpMap: cleanMicro.bumpMap,
-    bumpScale: 0.02,
+    bumpScale: 0.028,
     roughnessMap: cleanMicro.roughnessMap,
-    roughness: 0.3,
+    roughness: 0.38,
     metalness: 0.56,
-    envMapIntensity: 1.2,
+    envMapIntensity: 1.22,
   });
 
   const brassTurbineMat = new THREE.MeshStandardMaterial({
     color: '#dca858',
     bumpMap: cleanMicro.bumpMap,
-    bumpScale: 0.015,
-    roughness: 0.24,
+    bumpScale: 0.024,
+    roughnessMap: cleanMicro.roughnessMap,
+    roughness: 0.3,
     metalness: 0.88,
-    envMapIntensity: 1.32,
+    envMapIntensity: 1.35,
   });
 
   const titaniumTrimMat = new THREE.MeshStandardMaterial({
     color: '#5a6b80',
+    map: cleanMicro.albedoDetailMap,
     bumpMap: cleanMicro.bumpMap,
-    bumpScale: 0.018,
-    roughness: 0.28,
+    bumpScale: 0.026,
+    roughnessMap: cleanMicro.roughnessMap,
+    roughness: 0.36,
     metalness: 0.86,
-    envMapIntensity: 1.25,
+    envMapIntensity: 1.28,
   });
 
   const containmentGlassMat = new THREE.MeshPhysicalMaterial({
@@ -1292,6 +1827,7 @@ interface MechMaterialPalette {
   accentMat: THREE.MeshStandardMaterial;
   weaponMetalMat: THREE.MeshStandardMaterial;
   visorGlassMat: THREE.MeshStandardMaterial;
+  opticLensCoatMat: THREE.MeshPhysicalMaterial;
   glowMat: THREE.MeshStandardMaterial;
   visorMat: THREE.MeshStandardMaterial;
   outerFlameMat: THREE.MeshBasicMaterial;
@@ -1309,12 +1845,13 @@ function createMechMaterials(
     flashables,
     new THREE.MeshStandardMaterial({
       color: spec.armorAlbedoHex,
+      map: armorMicro.albedoDetailMap,
       bumpMap: armorMicro.bumpMap,
-      bumpScale: 0.016,
+      bumpScale: 0.032,
       roughnessMap: armorMicro.roughnessMap,
-      roughness: spec.armorRoughness,
+      roughness: Math.min(0.52, spec.armorRoughness * 1.24),
       metalness: spec.armorMetalness,
-      envMapIntensity: 1.25,
+      envMapIntensity: 1.32,
     })
   );
 
@@ -1322,12 +1859,13 @@ function createMechMaterials(
     flashables,
     new THREE.MeshStandardMaterial({
       color: spec.secondaryPlateHex,
+      map: armorMicro.albedoDetailMap,
       bumpMap: armorMicro.bumpMap,
-      bumpScale: 0.018,
+      bumpScale: 0.036,
       roughnessMap: armorMicro.roughnessMap,
-      roughness: Math.min(0.42, spec.armorRoughness + 0.06),
+      roughness: Math.min(0.56, (spec.armorRoughness + 0.06) * 1.22),
       metalness: Math.min(0.86, spec.armorMetalness + 0.1),
-      envMapIntensity: 1.22,
+      envMapIntensity: 1.28,
     })
   );
 
@@ -1335,11 +1873,13 @@ function createMechMaterials(
     flashables,
     new THREE.MeshStandardMaterial({
       color: spec.innerFrameHex,
+      map: frameMicro.albedoDetailMap,
       bumpMap: frameMicro.bumpMap,
-      bumpScale: 0.02,
-      roughness: 0.3,
+      bumpScale: 0.038,
+      roughnessMap: frameMicro.roughnessMap,
+      roughness: 0.42,
       metalness: 0.88,
-      envMapIntensity: 1.25,
+      envMapIntensity: 1.3,
     })
   );
 
@@ -1347,9 +1887,9 @@ function createMechMaterials(
     flashables,
     new THREE.MeshStandardMaterial({
       color: spec.hydraulicSteelHex,
-      roughness: 0.22,
-      metalness: 0.92,
-      envMapIntensity: 1.35,
+      roughness: 0.2,
+      metalness: 0.94,
+      envMapIntensity: 1.4,
     })
   );
 
@@ -1360,10 +1900,11 @@ function createMechMaterials(
       emissive: spec.accentEmissiveHex,
       emissiveIntensity: 0.2,
       bumpMap: armorMicro.bumpMap,
-      bumpScale: 0.012,
-      roughness: spec.accentRoughness,
+      bumpScale: 0.026,
+      roughnessMap: armorMicro.roughnessMap,
+      roughness: Math.min(0.46, spec.accentRoughness * 1.2),
       metalness: spec.accentMetalness,
-      envMapIntensity: 1.32,
+      envMapIntensity: 1.38,
     })
   );
 
@@ -1371,25 +1912,45 @@ function createMechMaterials(
     flashables,
     new THREE.MeshStandardMaterial({
       color: '#252f40',
+      map: frameMicro.albedoDetailMap,
       bumpMap: frameMicro.bumpMap,
-      bumpScale: 0.016,
-      roughness: 0.26,
+      bumpScale: 0.032,
+      roughnessMap: frameMicro.roughnessMap,
+      roughness: 0.36,
       metalness: 0.88,
-      envMapIntensity: 1.28,
+      envMapIntensity: 1.32,
     })
   );
 
   const visorGlassMat = registerFlashable(
     flashables,
     new THREE.MeshStandardMaterial({
-      color: '#070c16',
-      emissive: '#050b18',
-      emissiveIntensity: 0.25,
-      roughness: 0.08,
-      metalness: 0.42,
-      envMapIntensity: 1.55,
+      color: '#050a14',
+      emissive: '#040914',
+      emissiveIntensity: 0.22,
+      roughness: 0.05,
+      metalness: 0.52,
+      envMapIntensity: 1.85,
     })
   );
+
+  // Studio-grade clearcoat specular crystal lens overlay for recessed visors & chest reactors
+  const opticLensCoatMat = new THREE.MeshPhysicalMaterial({
+    color: spec.visorColorHex,
+    emissive: spec.visorHex,
+    emissiveIntensity: 0.1,
+    roughness: 0.035,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.3,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.025,
+    reflectivity: 1.0,
+    envMapIntensity: 2.35,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
 
   const glowMat = registerFlashable(
     flashables,
@@ -1437,6 +1998,7 @@ function createMechMaterials(
     accentMat,
     weaponMetalMat,
     visorGlassMat,
+    opticLensCoatMat,
     glowMat,
     visorMat,
     outerFlameMat,
@@ -1454,10 +2016,110 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
   let evoFlashables: FlashableMatEntry[] = [];
 
   // --------------------------------------------------------------------------
-  // A. Grounded Contact Shadow Disc + Tactical Halo, Shield Collar & Aim Chevron
+  // A. Grounded Contact Shadow Disc + Illuminated 3D Mech-Bay Turntable Ring
+  //    & Tactical Halo, Shield Collar & Aim Chevron
   // --------------------------------------------------------------------------
   const contactShadowDisc = createContactShadowDisc(1.1, 0.82);
   group.add(contactShadowDisc);
+
+  // Illuminated 3D Holographic Mech-Bay Turntable Platform (cleanly frames the
+  // mech outside its split-toe boots; prominent in Armory Showcase, sleek in combat)
+  const turntableGroup = new THREE.Group();
+  turntableGroup.name = 'MechBayTurntable';
+  group.add(turntableGroup);
+
+  // 1. Chamfered aerospace calibration disc with 360° radial degree ticks
+  const turntableCalibGeo = new THREE.PlaneGeometry(2.96, 2.96);
+  turntableCalibGeo.rotateX(-Math.PI / 2);
+  const turntableCalibMat = new THREE.MeshBasicMaterial({
+    map: getTurntableCalibrationTexture(),
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.72,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const turntableCalibDisc = new THREE.Mesh(turntableCalibGeo, turntableCalibMat);
+  turntableCalibDisc.position.y = 0.048;
+  turntableCalibDisc.renderOrder = 2;
+  turntableGroup.add(turntableCalibDisc);
+
+  // 2. Outer counter-spinning chamfered 3D holographic energy arc ring (merged to 1 draw call)
+  const turntableOuterArcGroup = new THREE.Group();
+  turntableOuterArcGroup.position.y = 0.068;
+  const turntableOuterMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.52,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const outerArcSegGeo = createSegmentedHaloArc(1.26, 1.345, -0.42, 0.42, 0.022, 0.005, 8);
+  const outerTabGeo = createBeveledPlate(
+    [
+      [-0.032, -0.055],
+      [0.032, -0.055],
+      [0.052, 0.055],
+      [-0.052, 0.055],
+    ],
+    0.024,
+    0.004,
+    0.004
+  );
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const arcMesh = new THREE.Mesh(outerArcSegGeo, turntableOuterMat);
+    arcMesh.rotation.x = -Math.PI / 2;
+    arcMesh.rotation.z = a;
+    turntableOuterArcGroup.add(arcMesh);
+
+    const tabAngle = (i / 4) * Math.PI * 2;
+    const tabMesh = new THREE.Mesh(outerTabGeo, turntableOuterMat);
+    tabMesh.rotation.x = -Math.PI / 2;
+    tabMesh.rotation.z = -tabAngle - Math.PI / 2;
+    tabMesh.position.set(Math.cos(tabAngle) * 1.375, 0, Math.sin(tabAngle) * 1.375);
+    turntableOuterArcGroup.add(tabMesh);
+  }
+  mergeStaticMeshesInGroup(turntableOuterArcGroup);
+  turntableOuterArcGroup.traverse((c) => {
+    if (c instanceof THREE.Mesh) c.renderOrder = 3;
+  });
+  turntableGroup.add(turntableOuterArcGroup);
+
+  // 3. Inner counter-spinning segmented 3D telemetry energy arcs (merged to 1 draw call)
+  const turntableInnerArcGroup = new THREE.Group();
+  turntableInnerArcGroup.position.y = 0.058;
+  const turntableInnerMat = new THREE.MeshBasicMaterial({
+    color: '#7dd3fc',
+    transparent: true,
+    opacity: 0.46,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const innerArcSegGeo = createSegmentedHaloArc(0.955, 1.005, -0.26, 0.26, 0.015, 0.003, 6);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const arcMesh = new THREE.Mesh(innerArcSegGeo, turntableInnerMat);
+    arcMesh.rotation.x = -Math.PI / 2;
+    arcMesh.rotation.z = a;
+    turntableInnerArcGroup.add(arcMesh);
+  }
+  mergeStaticMeshesInGroup(turntableInnerArcGroup);
+  turntableInnerArcGroup.traverse((c) => {
+    if (c instanceof THREE.Mesh) c.renderOrder = 3;
+  });
+  turntableGroup.add(turntableInnerArcGroup);
+
+  // 4. Subtle upward volumetric floor-light glow cone framing the mech bay
+  const turntableConeGeo = new THREE.CylinderGeometry(1.44, 1.24, 1.55, 36, 1, true);
+  turntableConeGeo.translate(0, 0.775, 0);
+  const turntableConeMat = createTurntableFloorConeMaterial('#38bdf8', '#7dd3fc');
+  const turntableLightCone = new THREE.Mesh(turntableConeGeo, turntableConeMat);
+  turntableLightCone.position.y = 0.055;
+  turntableLightCone.renderOrder = 3;
+  turntableGroup.add(turntableLightCone);
+
+  disableShadowsOnTree(turntableGroup);
 
   const groundReticleMat = createTacticalAuraMaterial('#38bdf8', '#e0f2fe', 0.62, 0);
   const groundReticleGeo = new THREE.PlaneGeometry(2.35, 2.35);
@@ -1726,11 +2388,19 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     jetpack.position.set(0, 0.44, spec.packZ);
     weaponPivot.position.set(spec.weaponX, 0.42, 0.14);
 
-    // Scale grounded contact shadow disc to mech stance
+    // Scale grounded contact shadow disc & holographic turntable platform to mech stance
     const shadowScale = spec.shadowRadius / 1.1;
     contactShadowDisc.scale.set(shadowScale, shadowScale, 1);
+    const turntableScale = 0.94 + (spec.shadowRadius - 1.0) * 0.42;
+    turntableGroup.scale.set(turntableScale, 1, turntableScale);
 
-    // Update ground reticle, chevron, and shield healthy color
+    // Update turntable bay illumination, ground reticle, chevron, and shield healthy color
+    turntableCalibMat.color.set(spec.reticleHex);
+    turntableOuterMat.color.set(spec.reticleHex);
+    turntableInnerMat.color.set(spec.chevronHex);
+    turntableConeMat.uniforms.uColor.value.set(spec.reticleHex);
+    turntableConeMat.uniforms.uAccentColor.value.set(spec.chevronHex);
+
     groundReticleMat.uniforms.uColor.value.set(spec.reticleHex);
     groundReticleMat.uniforms.uAccentColor.value.set(spec.chevronHex);
     chevronMat.color.set(spec.chevronHex);
@@ -1746,11 +2416,19 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       accentMat,
       weaponMetalMat,
       visorGlassMat,
+      opticLensCoatMat,
       glowMat,
       visorMat,
       outerFlameMat,
       innerFlameMat,
     } = mats;
+
+    const glassLensMeshes: THREE.Mesh[] = [];
+    const registerGlassLens = (mesh: THREE.Mesh): THREE.Mesh => {
+      mesh.renderOrder = 2;
+      glassLensMeshes.push(mesh);
+      return mesh;
+    };
 
     activeOuterFlameMat = outerFlameMat;
     activeInnerFlameMat = innerFlameMat;
@@ -2461,6 +3139,16 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       furnaceCore.position.set(0, 0.46, 0.335);
       torsoBaseAnchor.add(furnaceCore);
 
+      // Curved armored specular blast-glass lens over recessed chest furnace
+      const furnaceSightGlass = registerGlassLens(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.42, 0.175, 16, 1, true, -0.37, 0.74),
+          opticLensCoatMat
+        )
+      );
+      furnaceSightGlass.position.set(0, 0.46, -0.052);
+      torsoBaseAnchor.add(furnaceSightGlass);
+
       for (const barY of [0.415, 0.46, 0.505]) {
         const grilleRib = new THREE.Mesh(
           createBeveledBox(0.35, 0.024, 0.04, 0.005),
@@ -2673,6 +3361,14 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       diamondCore.position.set(0, 0.47, 0.25);
       torsoBaseAnchor.add(diamondCore);
 
+      // Faceted crystal specular glass lens dome over diamond chest core
+      const diamondLensCoat = registerGlassLens(
+        new THREE.Mesh(new THREE.OctahedronGeometry(0.076, 1), opticLensCoatMat)
+      );
+      diamondLensCoat.scale.set(0.85, 1.34, 0.56);
+      diamondLensCoat.position.set(0, 0.47, 0.254);
+      torsoBaseAnchor.add(diamondLensCoat);
+
       // High stealth collar shroud
       const stealthCollar = new THREE.Mesh(
         createBeveledPlate(
@@ -2825,6 +3521,21 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       starCorePip.scale.set(1.0, 1.0, 0.5);
       starCorePip.position.set(0, 0.46, 0.33);
       torsoBaseAnchor.add(starCorePip);
+
+      // Precision convex sapphire specular dome lens over celestial star-core
+      const starDomeGeo = new THREE.SphereGeometry(
+        0.094,
+        18,
+        12,
+        0,
+        Math.PI * 2,
+        0,
+        Math.PI * 0.46
+      );
+      const starDomeLens = registerGlassLens(new THREE.Mesh(starDomeGeo, opticLensCoatMat));
+      starDomeLens.rotation.x = Math.PI / 2;
+      starDomeLens.position.set(0, 0.46, 0.268);
+      torsoBaseAnchor.add(starDomeLens);
 
       // Regal ivory & brushed-gold high commander gorget
       const collarRim = new THREE.Mesh(
@@ -2993,6 +3704,23 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       reactorLens.rotation.x = Math.PI / 2;
       reactorLens.position.set(0, 0.46, 0.296);
       torsoBaseAnchor.add(reactorLens);
+
+      // Precision convex specular glass dome over recessed circular arc reactor
+      const reactorGlassGeo = new THREE.SphereGeometry(
+        0.086,
+        18,
+        12,
+        0,
+        Math.PI * 2,
+        0,
+        Math.PI * 0.46
+      );
+      const reactorGlassLens = registerGlassLens(
+        new THREE.Mesh(reactorGlassGeo, opticLensCoatMat)
+      );
+      reactorGlassLens.rotation.x = Math.PI / 2;
+      reactorGlassLens.position.set(0, 0.46, 0.266);
+      torsoBaseAnchor.add(reactorGlassLens);
 
       // Sculpted armored tactical collar
       const collarRing = new THREE.Mesh(
@@ -3212,6 +3940,25 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       vertSlit.position.set(0, -0.004, 0.244);
       headBaseAnchor.add(vertSlit);
 
+      // Crisp curved specular armored glass lens shield over recessed T-slit visor
+      const titanVisorCoat = registerGlassLens(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            0.241,
+            0.23,
+            0.118,
+            18,
+            1,
+            true,
+            -Math.PI * 0.35,
+            Math.PI * 0.7
+          ),
+          opticLensCoatMat
+        )
+      );
+      titanVisorCoat.position.set(0, 0.02, 0.021);
+      headBaseAnchor.add(titanVisorCoat);
+
       // Sculpted armored jaw chin-guard & cheek breathers
       const jawGuard = new THREE.Mesh(
         createBeveledPlate(
@@ -3346,6 +4093,25 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         headBaseAnchor.add(eye);
       }
 
+      // Razor-clean specular panoramic stealth visor glass canopy over twin violet eyes
+      const valkVisorCoat = registerGlassLens(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            0.198,
+            0.181,
+            0.114,
+            18,
+            1,
+            true,
+            -Math.PI * 0.4,
+            Math.PI * 0.8
+          ),
+          opticLensCoatMat
+        )
+      );
+      valkVisorCoat.position.set(0, 0.02, 0.02);
+      headBaseAnchor.add(valkVisorCoat);
+
       // Sculpted razor jaw guard
       const jawGuard = new THREE.Mesh(
         createBeveledPlate(
@@ -3467,6 +4233,25 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       );
       goldOptics.position.set(0, 0.028, 0.018);
       headBaseAnchor.add(goldOptics);
+
+      // Curved crystal specular visor lens overlay over recessed golden optics
+      const solarisVisorCoat = registerGlassLens(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            0.21,
+            0.198,
+            0.11,
+            18,
+            1,
+            true,
+            -Math.PI * 0.39,
+            Math.PI * 0.78
+          ),
+          opticLensCoatMat
+        )
+      );
+      solarisVisorCoat.position.set(0, 0.025, 0.02);
+      headBaseAnchor.add(solarisVisorCoat);
 
       // Sculpted ivory & gold knight chin-guard
       const chinGuard = new THREE.Mesh(
@@ -3646,6 +4431,25 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       );
       cyanOptics.position.set(0, 0.028, 0.018);
       headBaseAnchor.add(cyanOptics);
+
+      // Curved specular panoramic glass visor lens over recessed cyan optical strip
+      const echoVisorCoat = registerGlassLens(
+        new THREE.Mesh(
+          new THREE.CylinderGeometry(
+            0.22,
+            0.207,
+            0.122,
+            18,
+            1,
+            true,
+            -Math.PI * 0.39,
+            Math.PI * 0.78
+          ),
+          opticLensCoatMat
+        )
+      );
+      echoVisorCoat.position.set(0, 0.022, 0.02);
+      headBaseAnchor.add(echoVisorCoat);
 
       // Sculpted angular chin-guard & cheek breathers
       const chinGuard = new THREE.Mesh(
@@ -4323,6 +5127,10 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
     for (const coneGroup of thrusterCones) {
       disableShadowsOnTree(coneGroup);
     }
+    for (const lensMesh of glassLensMeshes) {
+      lensMesh.castShadow = false;
+      lensMesh.receiveShadow = false;
+    }
 
     syncCoreGlowBoost();
   };
@@ -4386,9 +5194,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Twin parallel beveled electromagnetic accelerator rails + glowing plasma channel
       const railSteel = mkGearMat({
         color: '#253143',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.015,
-        roughness: 0.25,
+        bumpScale: 0.03,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.34,
         metalness: 0.88,
       });
       const cyanPlasma = mkGearMat({
@@ -4457,9 +5267,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Heavy ribbed molten-orange thermal cannon shroud with lathed slag-vent crown
       const heatIron = mkGearMat({
         color: '#252222',
+        map: wornMicro.albedoDetailMap,
         bumpMap: wornMicro.bumpMap,
-        bumpScale: 0.018,
-        roughness: 0.32,
+        bumpScale: 0.034,
+        roughnessMap: wornMicro.roughnessMap,
+        roughness: 0.4,
         metalness: 0.88,
       });
       const magmaGlow = mkGearMat({
@@ -4473,9 +5285,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         color: '#b91c1c',
         emissive: '#7f1d1d',
         emissiveIntensity: 0.22,
+        map: wornMicro.albedoDetailMap,
         bumpMap: wornMicro.bumpMap,
-        bumpScale: 0.015,
-        roughness: 0.34,
+        bumpScale: 0.03,
+        roughnessMap: wornMicro.roughnessMap,
+        roughness: 0.42,
         metalness: 0.68,
       });
 
@@ -4562,9 +5376,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Frosted crystalline accelerator prongs + lathed pressurized cryo canister
       const frostAlloy = mkGearMat({
         color: '#d4dfec',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.014,
-        roughness: 0.24,
+        bumpScale: 0.028,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.32,
         metalness: 0.72,
       });
       const cryoCrystal = mkGearMat({
@@ -4643,9 +5459,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // LEGENDARY: Colossal beveled obsidian-gold void rail-cannon + spinning plasma ring
       const voidObsidian = mkGearMat({
         color: '#1b1630',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.015,
-        roughness: 0.25,
+        bumpScale: 0.032,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.34,
         metalness: 0.88,
       });
       const voidGold = mkGearMat({
@@ -4725,9 +5543,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // LEGENDARY: Tri-crystal golden prism barrel with glowing azure-gold emitter core
       const prismPearlMat = mkGearMat({
         color: '#f1f5f9',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.012,
-        roughness: 0.24,
+        bumpScale: 0.028,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.32,
         metalness: 0.68,
       });
       const prismGoldMat = mkGearMat({
@@ -4816,10 +5636,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Clean beveled sloped crimson-steel ERA reactive blast-armor plates
       const eraCrimsonMat = mkGearMat({
         color: '#c92626',
+        map: wornMicro.albedoDetailMap,
         bumpMap: wornMicro.bumpMap,
-        bumpScale: 0.02,
+        bumpScale: 0.036,
         roughnessMap: wornMicro.roughnessMap,
-        roughness: 0.34,
+        roughness: 0.44,
         metalness: 0.68,
       });
       const boltSteelMat = mkGearMat({
@@ -4894,10 +5715,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Massive angled twin fortress-shield shoulder pauldrons (beveled clean alloy + hazard amber)
       const fortressMat = mkGearMat({
         color: '#4b5c73',
+        map: wornMicro.albedoDetailMap,
         bumpMap: wornMicro.bumpMap,
-        bumpScale: 0.022,
+        bumpScale: 0.038,
         roughnessMap: wornMicro.roughnessMap,
-        roughness: 0.36,
+        roughness: 0.45,
         metalness: 0.78,
       });
       const hazardYellowMat = mkGearMat({
@@ -4976,9 +5798,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Swept dark-carbon aerodynamic stealth blades on shoulders & forearms
       const carbonMat = mkGearMat({
         color: '#181c2a',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.014,
-        roughness: 0.3,
+        bumpScale: 0.032,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.38,
         metalness: 0.78,
       });
       const tealEdgeMat = mkGearMat({
@@ -5054,8 +5878,9 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         emissive: '#92400e',
         emissiveIntensity: 0.2,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.012,
-        roughness: 0.22,
+        bumpScale: 0.026,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.28,
         metalness: 0.9,
       });
       const solarGlowMat = mkGearMat({
@@ -5185,9 +6010,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // LEGENDARY: Layered satin pearl-white & burnished-gold Dyson sovereign armor
       const dysonPearlMat = mkGearMat({
         color: '#f2f5f9',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.012,
-        roughness: 0.26,
+        bumpScale: 0.028,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.34,
         metalness: 0.6,
       });
       const dysonGoldMat = mkGearMat({
@@ -5316,9 +6143,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Swept multi-tiered vector-thruster airfoil wing-blades + lathed engine pods
       const wingAlloyMat = mkGearMat({
         color: '#dde6f0',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.014,
-        roughness: 0.28,
+        bumpScale: 0.03,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.36,
         metalness: 0.68,
       });
       const wingDarkMat = mkGearMat({
@@ -5418,9 +6247,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // 2 Autonomous Hovering Funnel Bit Turrets orbiting smoothly left & right of shoulders
       const funnelHullMat = mkGearMat({
         color: '#25213e',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.014,
-        roughness: 0.28,
+        bumpScale: 0.03,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.36,
         metalness: 0.84,
       });
       const funnelTrimMat = mkGearMat({
@@ -5532,10 +6363,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // Dual shoulder-mounted armored 6-tube micro-missile pods (clean satin alloy + beveled casing)
       const podArmorMat = mkGearMat({
         color: '#4b5c73',
+        map: wornMicro.albedoDetailMap,
         bumpMap: wornMicro.bumpMap,
-        bumpScale: 0.018,
+        bumpScale: 0.036,
         roughnessMap: wornMicro.roughnessMap,
-        roughness: 0.36,
+        roughness: 0.45,
         metalness: 0.78,
       });
       const tubeDarkMat = mkGearMat({
@@ -5710,9 +6542,11 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
       // LEGENDARY: Twin tall hovering vertical obsidian-gold orbital laser pylons
       const arrayObsidianMat = mkGearMat({
         color: '#1b1630',
+        map: cleanMicro.albedoDetailMap,
         bumpMap: cleanMicro.bumpMap,
-        bumpScale: 0.014,
-        roughness: 0.28,
+        bumpScale: 0.032,
+        roughnessMap: cleanMicro.roughnessMap,
+        roughness: 0.36,
         metalness: 0.86,
       });
       const arrayGoldMat = mkGearMat({
@@ -6703,6 +7537,22 @@ export function createSurvivorMesh(initialMechId: MechId = 'echo7'): SurvivorRig
         evoApexAuraMat.uniforms.uTime.value = time;
       }
     }
+
+    // Illuminated 3D Holographic Mech-Bay Turntable Ring (prominent when grounded/Armory,
+    // gracefully attenuated while sprinting/dashing in active combat)
+    const speedClamp = Math.max(0, Math.min(1, (speed - 0.06) / 0.48));
+    const idleShowcaseFactor = isDashing ? 0.06 : 1.0 - speedClamp * 0.72;
+    turntableOuterArcGroup.rotation.y = time * 0.34;
+    turntableInnerArcGroup.rotation.y = -time * 0.56;
+    turntableCalibDisc.rotation.y = time * 0.08;
+    turntableCalibMat.opacity =
+      (0.32 + 0.44 * idleShowcaseFactor) * (0.94 + Math.sin(time * 2.4) * 0.06);
+    turntableOuterMat.opacity = 0.24 + 0.32 * idleShowcaseFactor;
+    turntableInnerMat.opacity = 0.22 + 0.28 * idleShowcaseFactor;
+    turntableConeMat.uniforms.uTime.value = time;
+    const coneOpacity = isDashing ? 0.0 : 0.035 + 0.145 * idleShowcaseFactor;
+    turntableConeMat.uniforms.uOpacity.value = coneOpacity;
+    turntableLightCone.visible = coneOpacity > 0.01;
 
     // Ground reticle, directional chevron & shield collar
     groundReticleMat.uniforms.uTime.value = time;
