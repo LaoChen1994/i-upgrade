@@ -3,15 +3,3 @@
 
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
-
-/portal/index.html
-  Cache-Control: public, max-age=0, must-revalidate
-
-/portal/portal.css
-  Cache-Control: public, max-age=0, must-revalidate
-
-/portal/portal.js
-  Cache-Control: public, max-age=0, must-revalidate
-
-/portal/img/*
-  Cache-Control: public, max-age=604800

@@ -7,26 +7,21 @@ export default {
       return Response.redirect(`https://game.pidanzz.com/panda${pathname}${search}`, 308);
     }
 
-    // Official Game Studio Portal at https://game.pidanzz.com/
-    if (pathname === '/' || pathname === '/index.html') {
-      url.pathname = '/portal/';
-      return env.ASSETS.fetch(new Request(url, request));
-    }
-    if (pathname.startsWith('/portal/')) {
-      return env.ASSETS.fetch(request);
-    }
-
+    // Two live game sub-paths stay isolated on their own bundles/workers
     const match = pathname.match(/^\/(wasteland-survival|panda)(\/.*)?$/);
-    if (!match) return new Response('Not found', { status: 404 });
-
-    const [, game, path] = match;
-    if (!path || path === '/index.html') {
-      return Response.redirect(`${url.origin}/${game}/${search}`, 308);
+    if (match) {
+      const [, game, path] = match;
+      if (!path || path === '/index.html') {
+        return Response.redirect(`${url.origin}/${game}/${search}`, 308);
+      }
+      // 两个游戏都用相对路径加载资源，内部请求去掉各自的目录前缀。
+      url.pathname = path;
+      const service = game === 'panda' ? env.PANDA : env.ASSETS;
+      return service.fetch(new Request(url, request));
     }
 
-    // 两个游戏都用相对路径加载资源，内部请求去掉各自的目录前缀。
-    url.pathname = path;
-    const service = game === 'panda' ? env.PANDA : env.ASSETS;
-    return service.fetch(new Request(url, request));
+    // Everything else on game.pidanzz.com (/, /_next/*, /sites/game/*, etc.)
+    // is powered by the unified Next.js multi-site portal worker (pidanzz-frontend).
+    return env.PORTAL.fetch(request);
   },
 };

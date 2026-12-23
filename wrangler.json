@@ -16,6 +16,7 @@
     "not_found_handling": "none"
   },
   "services": [
-    { "binding": "PANDA", "service": "kongfu-panda" }
+    { "binding": "PANDA", "service": "kongfu-panda" },
+    { "binding": "PORTAL", "service": "pidanzz-frontend" }
   ]
 }
