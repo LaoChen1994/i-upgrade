@@ -658,36 +658,53 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         vec2 skyUv = vec2(azim * 0.6366, elev * 2.2);
 
         // ------------------------------------------------------------------
-        // DAY SKY: Sunlit Amber/Terracotta Wasteland Horizon -> Crisp Azure Zenith
+        // DAY / GOLDEN-DUSK SKY: Luminous Amber-Rose Horizon -> Deep Sapphire-Indigo Zenith
         // ------------------------------------------------------------------
-        vec3 dayHorizon = mix(vec3(0.92, 0.63, 0.42), vec3(0.86, 0.50, 0.28), uDustFactor);
-        vec3 dayMid = mix(vec3(0.66, 0.54, 0.49), vec3(0.74, 0.47, 0.32), uDustFactor);
-        vec3 dayZenith = vec3(0.14, 0.28, 0.46);
+        vec3 dayHorizon = mix(vec3(0.98, 0.56, 0.34), vec3(0.88, 0.46, 0.25), uDustFactor);
+        vec3 dayRoseBelt = mix(vec3(0.74, 0.39, 0.42), vec3(0.76, 0.43, 0.31), uDustFactor);
+        vec3 dayMidSapphire = mix(vec3(0.21, 0.26, 0.45), vec3(0.44, 0.34, 0.35), uDustFactor * 0.65);
+        vec3 dayZenith = vec3(0.055, 0.125, 0.29);
 
-        vec3 dayCol = mix(dayHorizon, dayMid, smoothstep(0.0, 0.34, h));
-        dayCol = mix(dayCol, dayZenith, smoothstep(0.24, 0.92, h));
+        // Smooth 4-stop atmospheric Rayleigh scattering transition
+        vec3 dayCol = mix(dayHorizon, dayRoseBelt, smoothstep(0.0, 0.17, elev));
+        dayCol = mix(dayCol, dayMidSapphire, smoothstep(0.11, 0.34, elev));
+        dayCol = mix(dayCol, dayZenith, smoothstep(0.28, 0.78, elev));
 
-        // Stylized Sun Glow & Mie Scatter
-        vec3 sunDir = normalize(vec3(0.52, 0.42, -0.74));
-        float sunDot = max(0.0, dot(dir, sunDir));
-        float sunGlow = pow(sunDot, 10.0) * 0.45 + pow(sunDot, 120.0) * 0.95;
-        float sunDisc = smoothstep(0.9965, 0.999, sunDot);
-        dayCol += vec3(1.0, 0.84, 0.56) * sunGlow + vec3(1.35, 1.25, 1.0) * sunDisc;
+        // Stylized Golden-Hour Sun Glow & Low-Horizon Mie Atmospheric Scattering
+        vec3 sunDir = normalize(vec3(0.48, 0.31, -0.82));
+        float sunDot = max(0.0001, dot(dir, sunDir));
+        float sunAzimAlign = max(0.0001, dot(normalize(vec2(dir.x, dir.z) + vec2(1e-5)), normalize(vec2(sunDir.x, sunDir.z))));
+        float rimDist = max(0.0, elev - 0.012) * 10.5;
+        float horizonRim = exp(-rimDist * rimDist) * smoothstep(-0.08, 0.015, elev);
+        vec3 scatterTint = mix(vec3(0.85, 0.38, 0.30), vec3(1.12, 0.68, 0.36), pow(sunAzimAlign, 1.8));
+        dayCol += scatterTint * horizonRim * (0.34 + 0.18 * uDustFactor);
 
-        // Drifting desert dust cloud bands
-        float cloudN = fbm(vec2(skyUv.x * 2.2 + uTime * 0.018, skyUv.y * 2.8 - uTime * 0.008));
-        float cloudBand = smoothstep(0.42, 0.82, cloudN) * smoothstep(0.02, 0.24, elev) * (1.0 - smoothstep(0.48, 0.85, elev));
-        dayCol = mix(dayCol, vec3(0.96, 0.76, 0.58), cloudBand * (0.28 + uDustFactor * 0.28));
+        float sunGlow = pow(sunDot, 8.0) * 0.38 + pow(sunDot, 96.0) * 0.85;
+        float sunDisc = smoothstep(0.9968, 0.9992, sunDot);
+        dayCol += vec3(1.04, 0.78, 0.48) * sunGlow + vec3(1.38, 1.24, 0.96) * sunDisc;
+
+        // Multi-layered sunlit dusk cirrus & desert dust veil clouds (warm rose-gold undersides)
+        float cloudN = fbm(vec2(skyUv.x * 2.1 + uTime * 0.016, skyUv.y * 2.9 - uTime * 0.007));
+        float cloudDetail = fbm(vec2(skyUv.x * 4.4 - uTime * 0.011, skyUv.y * 5.2 + 3.1));
+        float cloudMask = smoothstep(0.44, 0.84, cloudN * 0.72 + cloudDetail * 0.28);
+        float cloudBand = cloudMask * smoothstep(0.02, 0.16, elev) * (1.0 - smoothstep(0.36, 0.72, elev));
+        vec3 cloudLit = mix(vec3(1.02, 0.68, 0.48), vec3(0.84, 0.54, 0.56), smoothstep(0.08, 0.32, elev));
+        dayCol = mix(dayCol, cloudLit, cloudBand * (0.28 + uDustFactor * 0.26));
 
         // ------------------------------------------------------------------
         // NIGHT SKY: Deep Twilight Indigo + Twinkling Starfield + Alien Aurora
         // ------------------------------------------------------------------
-        vec3 nightHorizon = vec3(0.07, 0.11, 0.23);
-        vec3 nightMid = vec3(0.04, 0.06, 0.16);
-        vec3 nightZenith = vec3(0.015, 0.024, 0.075);
+        vec3 nightHorizon = vec3(0.08, 0.105, 0.23);
+        vec3 nightMid = vec3(0.036, 0.056, 0.155);
+        vec3 nightZenith = vec3(0.012, 0.02, 0.072);
 
-        vec3 nightCol = mix(nightHorizon, nightMid, smoothstep(0.0, 0.35, h));
-        nightCol = mix(nightCol, nightZenith, smoothstep(0.28, 0.95, h));
+        vec3 nightCol = mix(nightHorizon, nightMid, smoothstep(0.0, 0.34, h));
+        nightCol = mix(nightCol, nightZenith, smoothstep(0.26, 0.94, h));
+
+        // Faint twilight airglow rim along the mountain skyline for crisp mesa silhouettes at night
+        float nightRimDist = max(0.0, elev - 0.01) * 13.0;
+        float nightHorizonAirglow = exp(-nightRimDist * nightRimDist) * smoothstep(-0.06, 0.02, elev);
+        nightCol += vec3(0.11, 0.09, 0.19) * nightHorizonAirglow * 0.55;
 
         // Faint diagonal cosmic nebula dust ribbon
         float nebulaCoord = dir.x * 0.65 + dir.y * 0.55 - dir.z * 0.52;
@@ -695,7 +712,8 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         float nebulaTex = fbm(vec2(azim * 2.6, elev * 5.2));
         nightCol += mix(vec3(0.08, 0.20, 0.32), vec3(0.24, 0.10, 0.34), nebulaTex) * nebulaBand * 0.48;
 
-        // Procedural 2-layer twinkling starfield
+        // Procedural 2-layer twinkling starfield (bright stars also peek faintly in high sapphire dusk)
+        vec3 starAccum = vec3(0.0);
         if (elev > 0.02) {
           vec2 starGridA = vec2(azim * 26.0, elev * 46.0);
           vec2 cellA = floor(starGridA);
@@ -707,7 +725,7 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
             float twinkle = 0.65 + 0.35 * sin(uTime * (2.5 + rndA * 4.5) + rndA * 40.0);
             float starA = smoothstep(0.16, 0.02, dA) * twinkle * smoothstep(0.02, 0.22, elev);
             vec3 starTint = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.92, 0.78), fract(rndA * 17.0));
-            nightCol += starTint * starA * 1.15;
+            starAccum += starTint * starA * 1.15;
           }
 
           vec2 starGridB = vec2(azim * 54.0 + 19.0, elev * 88.0);
@@ -718,9 +736,12 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
             float dB = length(fB);
             float twinkleB = 0.55 + 0.45 * sin(uTime * 3.8 + rndB * 60.0);
             float starB = smoothstep(0.18, 0.03, dB) * twinkleB * smoothstep(0.05, 0.28, elev);
-            nightCol += vec3(0.82, 0.92, 1.0) * starB * 0.75;
+            starAccum += vec3(0.82, 0.92, 1.0) * starB * 0.75;
           }
         }
+        nightCol += starAccum;
+        // Whisper of upper-zenith stars in the deep sapphire dusk vault
+        dayCol += starAccum * smoothstep(0.24, 0.58, elev) * 0.26 * (1.0 - uDustFactor * 0.75);
 
         // Shimmering Emerald / Violet Alien Aurora Curtains
         float auroraBand = smoothstep(0.12, 0.30, elev) * (1.0 - smoothstep(0.48, 0.84, elev));
@@ -735,8 +756,14 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         vec3 auroraCol = mix(auroraEmerald, auroraViolet, smoothstep(0.24, 0.64, elev));
         nightCol += auroraCol * auroraIntensity * 0.72;
 
-        // Blend Day & Night smoothly
-        vec3 col = mix(dayCol, nightCol, clamp(uNightFactor, 0.0, 1.0));
+        // Blend Day & Night smoothly + enrich twilight amber-rose scattering peak along mountain skyline
+        float nf = clamp(uNightFactor, 0.0, 1.0);
+        vec3 col = mix(dayCol, nightCol, nf);
+        float duskPeak = sin(nf * 3.14159265);
+        float duskDist = max(0.0, elev - 0.045) * 9.0;
+        float duskBand = exp(-duskDist * duskDist) * smoothstep(-0.05, 0.02, elev);
+        vec3 duskAfterglow = mix(vec3(0.95, 0.36, 0.34), vec3(1.08, 0.58, 0.28), pow(sunAzimAlign, 1.5));
+        col += duskAfterglow * duskBand * duskPeak * 0.28;
 
         // Ion storm subtle electric sky tint & flickering upper arcs
         if (uIonFactor > 0.01) {
