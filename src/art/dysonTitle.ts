@@ -73,15 +73,54 @@ function disableShadowsAndCulling(root: THREE.Object3D): void {
 // 1. Planetary Orbital Ark Relay Megastructure (5 Progressive Dyson Stages)
 // ============================================================================
 
+function createTaperedSolarBladeGeometry(
+  length: number,
+  rootWidth: number,
+  tipWidth: number,
+  thickness: number
+): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  const rw = rootWidth * 0.5;
+  const tw = tipWidth * 0.5;
+  // Swept aerospace hexagonal blade silhouette (tapered toward outer tip)
+  shape.moveTo(0, -rw * 0.72);
+  shape.lineTo(length * 0.18, -rw);
+  shape.lineTo(length * 0.84, -tw * 1.15);
+  shape.lineTo(length, -tw * 0.45);
+  shape.lineTo(length, tw * 0.45);
+  shape.lineTo(length * 0.84, tw * 1.15);
+  shape.lineTo(length * 0.18, rw);
+  shape.lineTo(0, rw * 0.72);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.04,
+    bevelThickness: 0.035,
+  });
+  // Lay flat in XZ plane (extrude thickness along Y)
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, -thickness * 0.5, 0);
+  return geo;
+}
+
 export function createOrbitalArkRing(): OrbitalArkRingRig {
   const group = new THREE.Group();
   group.name = 'OrbitalArkRing';
 
-  const baseHoverY = 15.8;
+  // High-altitude wide orbital horizon placement:
+  // - Back arc (z = -66m) dips to y ≈ 27m -> sweeps majestically across the upper Title Screen sky
+  //   behind the Ark Beacon (+13.5°..+18° elevation).
+  // - Front arc (z = +66m) rises to y ≈ 57m -> mathematically guaranteed 100% clear of the
+  //   isometric gameplay camera frustum (y = 15..36m looking downward at -47.5°).
+  const baseHoverY = 42.0;
+  const ringRadius = 66.0;
   const tiltRoot = new THREE.Group();
   tiltRoot.position.set(0, baseHoverY, 0);
-  tiltRoot.scale.setScalar(0.54);
-  tiltRoot.rotation.set(0.18, 0.0, -0.11);
+  tiltRoot.rotation.set(-0.23, 0.0, -0.075);
   group.add(tiltRoot);
 
   const spinGroup = new THREE.Group();
@@ -89,50 +128,60 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
   tiltRoot.add(spinGroup);
   tiltRoot.add(counterSpinGroup);
 
-  // Materials (fog: false so the orbital megastructure gleams crisply in the sky)
-  const titaniumMat = new THREE.MeshStandardMaterial({
-    color: '#d8e3f0',
+  // Materials (fog: false so the orbital megastructure gleams crisply against the cosmic sky)
+  const darkTitaniumMat = new THREE.MeshStandardMaterial({
+    color: '#5c6d80',
     roughness: 0.28,
-    metalness: 0.86,
-    emissive: '#1e3a5f',
-    emissiveIntensity: 0.35,
+    metalness: 0.9,
+    emissive: '#102238',
+    emissiveIntensity: 0.22,
+    fog: false,
+  });
+
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: '#c4d1df',
+    roughness: 0.24,
+    metalness: 0.88,
+    emissive: '#18304d',
+    emissiveIntensity: 0.24,
     fog: false,
   });
 
   const goldAlloyMat = new THREE.MeshStandardMaterial({
-    color: '#f5c451',
-    roughness: 0.22,
-    metalness: 0.9,
-    emissive: '#b45309',
-    emissiveIntensity: 0.55,
+    color: '#d9ae54',
+    roughness: 0.2,
+    metalness: 0.92,
+    emissive: '#78350f',
+    emissiveIntensity: 0.28,
     fog: false,
   });
 
   const cyanGlowMat = new THREE.MeshStandardMaterial({
-    color: '#e0f2fe',
+    color: '#bae6fd',
     emissive: '#38bdf8',
-    emissiveIntensity: 2.0,
+    emissiveIntensity: 1.55,
     roughness: 0.14,
     metalness: 0.15,
     fog: false,
   });
 
   const goldGlowMat = new THREE.MeshStandardMaterial({
-    color: '#fef9c3',
-    emissive: '#facc15',
-    emissiveIntensity: 2.1,
+    color: '#fef08a',
+    emissive: '#f59e0b',
+    emissiveIntensity: 1.65,
     roughness: 0.14,
     metalness: 0.15,
     fog: false,
   });
 
+  // Sleek dark obsidian-slate metallic photovoltaic finish (zero garish bright-blue Lego glare)
   const solarSailMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
+    color: '#344960',
     map: getSolarCellTexture(),
-    emissive: '#1d4ed8',
-    emissiveIntensity: 0.65,
-    roughness: 0.18,
-    metalness: 0.62,
+    emissive: '#0c2542',
+    emissiveIntensity: 0.22,
+    roughness: 0.2,
+    metalness: 0.78,
     side: THREE.DoubleSide,
     fog: false,
   });
@@ -141,113 +190,165 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
   const blueprintMat = new THREE.MeshBasicMaterial({
     color: '#38bdf8',
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.18,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     fog: false,
   });
   const blueprintRing = new THREE.Mesh(
-    new THREE.TorusGeometry(26.0, 0.14, 6, 72),
+    new THREE.TorusGeometry(ringRadius, 0.16, 6, 96),
     blueprintMat
   );
   blueprintRing.rotation.x = Math.PI / 2;
   spinGroup.add(blueprintRing);
 
   // --------------------------------------------------------------------------
-  // STAGE 1 (>= 10%): Inner Gleaming Titanium/Gold Orbital Ring + Telemetry Nodes
+  // STAGE 1 (>= 10%): Multi-Layered Metallic Dyson Truss Ring + Telemetry Hubs
   // --------------------------------------------------------------------------
   const stage1Group = new THREE.Group();
   stage1Group.name = 'ArkStage1_InnerRing';
   spinGroup.add(stage1Group);
 
-  const mainRing = new THREE.Mesh(
-    new THREE.TorusGeometry(26.0, 0.68, 10, 72),
-    titaniumMat
-  );
-  mainRing.rotation.x = Math.PI / 2;
-  stage1Group.add(mainRing);
+  // Twin parallel dark-titanium orbital keel rings (upper & lower truss chords)
+  const keelGeo = new THREE.TorusGeometry(ringRadius, 0.34, 8, 96);
+  for (const yOff of [-0.78, 0.78]) {
+    const keel = new THREE.Mesh(keelGeo, darkTitaniumMat);
+    keel.rotation.x = Math.PI / 2;
+    keel.position.y = yOff;
+    stage1Group.add(keel);
+  }
 
+  // Inner brushed-gold aerospace spine rail
   const innerGoldBand = new THREE.Mesh(
-    new THREE.TorusGeometry(24.9, 0.28, 8, 64),
+    new THREE.TorusGeometry(ringRadius - 1.25, 0.22, 8, 96),
     goldAlloyMat
   );
   innerGoldBand.rotation.x = Math.PI / 2;
   stage1Group.add(innerGoldBand);
 
+  // Outer gleaming titanium stabilizer chord
+  const outerStabilizer = new THREE.Mesh(
+    new THREE.TorusGeometry(ringRadius + 1.25, 0.18, 8, 96),
+    titaniumMat
+  );
+  outerStabilizer.rotation.x = Math.PI / 2;
+  stage1Group.add(outerStabilizer);
+
+  // Twin razor-crisp golden-cyan orbital energy conduits
   const innerCyanTrack = new THREE.Mesh(
-    new THREE.TorusGeometry(26.0, 0.2, 8, 64),
+    new THREE.TorusGeometry(ringRadius - 0.55, 0.11, 6, 96),
     cyanGlowMat
   );
   innerCyanTrack.rotation.x = Math.PI / 2;
-  innerCyanTrack.position.y = -0.66;
+  innerCyanTrack.position.y = 0.34;
   stage1Group.add(innerCyanTrack);
 
-  // 12 armored orbital telemetry nodes around the inner ring
-  const nodeGeo = new THREE.BoxGeometry(1.5, 1.35, 2.3);
-  const beaconGeo = new THREE.OctahedronGeometry(0.55, 0);
+  const lowerGoldTrack = new THREE.Mesh(
+    new THREE.TorusGeometry(ringRadius - 0.55, 0.11, 6, 96),
+    goldGlowMat
+  );
+  lowerGoldTrack.rotation.x = Math.PI / 2;
+  lowerGoldTrack.position.y = -0.34;
+  stage1Group.add(lowerGoldTrack);
+
+  // 24 rhythmic radial Dyson truss cross-ribs framing the open ring architecture
+  const trussRibGeo = new THREE.BoxGeometry(2.6, 0.22, 0.24);
+  const trussPostGeo = new THREE.BoxGeometry(0.22, 1.65, 0.22);
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    const ribHolder = new THREE.Group();
+    ribHolder.rotation.y = a;
+
+    const topRib = new THREE.Mesh(trussRibGeo, darkTitaniumMat);
+    topRib.position.set(ringRadius, 0.65, 0);
+    ribHolder.add(topRib);
+
+    const botRib = new THREE.Mesh(trussRibGeo, darkTitaniumMat);
+    botRib.position.set(ringRadius, -0.65, 0);
+    ribHolder.add(botRib);
+
+    const post = new THREE.Mesh(trussPostGeo, titaniumMat);
+    post.position.set(ringRadius, 0, 0);
+    ribHolder.add(post);
+
+    stage1Group.add(ribHolder);
+  }
+
+  // 12 chamfered orbital telemetry bulkheads around the Dyson ring
+  const nodeCoreGeo = new THREE.BoxGeometry(2.2, 1.5, 3.1);
+  const nodeCollarGeo = new THREE.BoxGeometry(2.55, 0.42, 2.2);
+  const nodeSlitGeo = new THREE.BoxGeometry(2.65, 0.18, 1.35);
+  const beaconGeo = new THREE.OctahedronGeometry(0.45, 0);
   for (let i = 0; i < 12; i++) {
     const a = (i / 12) * Math.PI * 2;
     const nodeHolder = new THREE.Group();
     nodeHolder.rotation.y = a;
 
-    const bulkhead = new THREE.Mesh(nodeGeo, i % 3 === 0 ? goldAlloyMat : titaniumMat);
-    bulkhead.position.set(26.0, 0, 0);
+    const bulkhead = new THREE.Mesh(nodeCoreGeo, i % 3 === 0 ? goldAlloyMat : titaniumMat);
+    bulkhead.position.set(ringRadius, 0, 0);
     nodeHolder.add(bulkhead);
+
+    const collar = new THREE.Mesh(nodeCollarGeo, darkTitaniumMat);
+    collar.position.set(ringRadius, 0, 0);
+    nodeHolder.add(collar);
+
+    const slit = new THREE.Mesh(nodeSlitGeo, i % 2 === 0 ? cyanGlowMat : goldGlowMat);
+    slit.position.set(ringRadius, 0, 0);
+    nodeHolder.add(slit);
 
     const nodeBeacon = new THREE.Mesh(
       beaconGeo,
       i % 2 === 0 ? cyanGlowMat : goldGlowMat
     );
-    nodeBeacon.position.set(26.0, -1.1, 0);
+    nodeBeacon.position.set(ringRadius, -1.18, 0);
     nodeHolder.add(nodeBeacon);
 
     stage1Group.add(nodeHolder);
   }
 
   // --------------------------------------------------------------------------
-  // STAGE 2 (>= 30%): 4 Angled Orbital Solar Collector Sail Wings
+  // STAGE 2 (>= 30%): 8 Sleek Tapered Dark-Titanium & Gold Aerospace Solar Blades
   // --------------------------------------------------------------------------
   const stage2Group = new THREE.Group();
   stage2Group.name = 'ArkStage2_SolarSails';
   spinGroup.add(stage2Group);
 
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2;
+  const bladeBackGeo = createTaperedSolarBladeGeometry(6.8, 2.05, 0.92, 0.14);
+  const bladeCellGeo = createTaperedSolarBladeGeometry(6.25, 1.68, 0.72, 0.19);
+  const boomGeo = new THREE.BoxGeometry(7.6, 0.34, 0.44);
+  const boomTrimGeo = new THREE.BoxGeometry(7.2, 0.14, 0.56);
+  const tipPipGeo = new THREE.BoxGeometry(0.42, 0.16, 0.58);
+
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
     const wingGroup = new THREE.Group();
     wingGroup.rotation.y = a;
 
-    // Structural titanium truss boom projecting outward from r = 26m to r = 35m
-    const boom = new THREE.Mesh(
-      new THREE.BoxGeometry(9.6, 0.55, 0.72),
-      titaniumMat
-    );
-    boom.position.set(30.6, 0, 0);
+    // Sleek cantilevered titanium-and-gold truss boom projecting outward from r = 66m to r = 73.5m
+    const boom = new THREE.Mesh(boomGeo, darkTitaniumMat);
+    boom.position.set(ringRadius + 3.6, 0, 0);
     wingGroup.add(boom);
 
-    // Twin swept photovoltaic collector sail blades flanking each boom
+    const boomTrim = new THREE.Mesh(boomTrimGeo, goldAlloyMat);
+    boomTrim.position.set(ringRadius + 3.4, 0.16, 0);
+    wingGroup.add(boomTrim);
+
+    // Twin swept tapered aerospace photovoltaic blades flanking each boom
     for (const side of [-1, 1]) {
       const sailFrame = new THREE.Group();
-      sailFrame.position.set(31.2, 0.25, side * 3.8);
-      sailFrame.rotation.x = side * 0.26;
-      sailFrame.rotation.y = -side * 0.14;
+      sailFrame.position.set(ringRadius + 0.8, 0.12, side * 1.42);
+      sailFrame.rotation.x = side * 0.22;
+      sailFrame.rotation.y = -side * 0.16;
 
-      const backing = new THREE.Mesh(
-        new THREE.BoxGeometry(8.2, 0.16, 5.4),
-        goldAlloyMat
-      );
+      const backing = new THREE.Mesh(bladeBackGeo, goldAlloyMat);
       sailFrame.add(backing);
 
-      const pvCell = new THREE.Mesh(
-        new THREE.BoxGeometry(7.7, 0.22, 4.9),
-        solarSailMat
-      );
+      const pvCell = new THREE.Mesh(bladeCellGeo, solarSailMat);
+      pvCell.position.set(0.24, 0.02, 0);
       sailFrame.add(pvCell);
 
-      const tipGlow = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.3, 4.9),
-        cyanGlowMat
-      );
-      tipGlow.position.x = 4.05;
+      const tipGlow = new THREE.Mesh(tipPipGeo, cyanGlowMat);
+      tipGlow.position.set(6.72, 0.02, 0);
       sailFrame.add(tipGlow);
 
       wingGroup.add(sailFrame);
@@ -257,32 +358,32 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
   }
 
   // --------------------------------------------------------------------------
-  // STAGE 3 (>= 55%): Glowing Cyan Energy Lattice Arcs Connecting the Sails
+  // STAGE 3 (>= 55%): Glowing Cyan Energy Lattice Arcs Connecting the Blades
   // --------------------------------------------------------------------------
   const stage3Group = new THREE.Group();
   stage3Group.name = 'ArkStage3_EnergyLattice';
   spinGroup.add(stage3Group);
 
-  const latticeHoloMat = createHoloShieldMaterial('#38bdf8', 0.44);
-  latticeHoloMat.uniforms.uHexScale.value = 18.0;
+  const latticeHoloMat = createHoloShieldMaterial('#38bdf8', 0.36);
+  latticeHoloMat.uniforms.uHexScale.value = 22.0;
   latticeHoloMat.fog = false;
 
   const latticeConduit = new THREE.Mesh(
-    new THREE.TorusGeometry(31.2, 0.26, 8, 72),
+    new THREE.TorusGeometry(ringRadius + 3.5, 0.16, 8, 96),
     cyanGlowMat
   );
   latticeConduit.rotation.x = Math.PI / 2;
   stage3Group.add(latticeConduit);
 
-  // 4 curved holographic energy lattice ribbon arcs spanning between sail quadrants
-  for (let i = 0; i < 4; i++) {
-    const startAngle = (i / 4) * Math.PI * 2 + 0.24;
-    const arcLen = Math.PI * 0.5 - 0.48;
+  // 8 slender curved holographic energy lattice ribbon arcs spanning between blade quadrants
+  for (let i = 0; i < 8; i++) {
+    const startAngle = (i / 8) * Math.PI * 2 + 0.18;
+    const arcLen = Math.PI * 0.25 - 0.36;
     const ribbonGeo = new THREE.CylinderGeometry(
-      31.5,
-      30.9,
-      2.6,
-      20,
+      ringRadius + 3.75,
+      ringRadius + 3.25,
+      1.65,
+      16,
       1,
       true,
       startAngle,
@@ -293,54 +394,50 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
   }
 
   // --------------------------------------------------------------------------
-  // STAGE 4 (>= 75%): 4 Orbital Defense Prism Pylons + Pulsing Golden Halo
+  // STAGE 4 (>= 75%): 6 Orbital Defense Prism Pylons + Pulsing Golden Halo
   // --------------------------------------------------------------------------
   const stage4Group = new THREE.Group();
   stage4Group.name = 'ArkStage4_PrismPylons';
   counterSpinGroup.add(stage4Group);
 
   const goldenHalo = new THREE.Mesh(
-    new THREE.TorusGeometry(28.6, 0.36, 10, 72),
+    new THREE.TorusGeometry(ringRadius + 1.8, 0.22, 8, 96),
     goldGlowMat
   );
   goldenHalo.rotation.x = Math.PI / 2;
-  goldenHalo.position.y = 1.65;
+  goldenHalo.position.y = 1.45;
   stage4Group.add(goldenHalo);
 
   const prismPylons: THREE.Object3D[] = [];
-  for (let i = 0; i < 4; i++) {
-    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+  const pylonSpineGeo = new THREE.CylinderGeometry(0.32, 0.48, 3.6, 6);
+  const pylonUpperGeo = new THREE.OctahedronGeometry(0.82, 0);
+  const pylonLowerGeo = new THREE.OctahedronGeometry(0.72, 0);
+  const pylonRingGeo = new THREE.TorusGeometry(1.12, 0.11, 6, 16);
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
     const pylonGroup = new THREE.Group();
-    pylonGroup.position.set(Math.cos(a) * 28.6, 0, Math.sin(a) * 28.6);
+    pylonGroup.position.set(
+      Math.cos(a) * (ringRadius + 1.8),
+      0.3,
+      Math.sin(a) * (ringRadius + 1.8)
+    );
     pylonGroup.rotation.y = -a;
 
-    // Upper & lower armored fork cradles
-    const spine = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.45, 0.65, 5.2, 6),
-      titaniumMat
-    );
+    const spine = new THREE.Mesh(pylonSpineGeo, darkTitaniumMat);
     pylonGroup.add(spine);
 
-    const upperPrism = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.15, 0),
-      cyanGlowMat
-    );
-    upperPrism.scale.set(0.72, 1.55, 0.72);
-    upperPrism.position.y = 3.2;
+    const upperPrism = new THREE.Mesh(pylonUpperGeo, cyanGlowMat);
+    upperPrism.scale.set(0.68, 1.48, 0.68);
+    upperPrism.position.y = 2.25;
     pylonGroup.add(upperPrism);
 
-    const lowerPrism = new THREE.Mesh(
-      new THREE.OctahedronGeometry(1.05, 0),
-      goldGlowMat
-    );
-    lowerPrism.scale.set(0.75, 1.65, 0.75);
-    lowerPrism.position.y = -3.4;
+    const lowerPrism = new THREE.Mesh(pylonLowerGeo, goldGlowMat);
+    lowerPrism.scale.set(0.7, 1.38, 0.7);
+    lowerPrism.position.y = -2.15;
     pylonGroup.add(lowerPrism);
 
-    const pylonRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.14, 6, 16),
-      goldAlloyMat
-    );
+    const pylonRing = new THREE.Mesh(pylonRingGeo, goldAlloyMat);
     pylonRing.rotation.x = Math.PI / 2;
     pylonGroup.add(pylonRing);
 
@@ -349,52 +446,59 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
   }
 
   // --------------------------------------------------------------------------
-  // STAGE 5 (>= 95%): Full Radiant Terraforming Crown + Golden Dawn Shimmer
+  // STAGE 5 (>= 95%): Radiant Terraforming Crown + Upward Golden Dawn Corona
   // --------------------------------------------------------------------------
   const stage5Group = new THREE.Group();
   stage5Group.name = 'ArkStage5_TerraformingCrown';
   counterSpinGroup.add(stage5Group);
 
   const outerCrownRing = new THREE.Mesh(
-    new THREE.TorusGeometry(34.2, 0.44, 10, 84),
+    new THREE.TorusGeometry(ringRadius + 6.8, 0.28, 8, 96),
     goldGlowMat
   );
   outerCrownRing.rotation.x = Math.PI / 2;
   stage5Group.add(outerCrownRing);
 
-  const dawnBeamMat = createVolumetricBeamMaterial('#fde047', 0.28);
+  // Upward-sweeping celestial dawn corona (radiates heavenward, never clips gameplay camera)
+  const dawnBeamMat = createVolumetricBeamMaterial('#fde047', 0.24);
   dawnBeamMat.fog = false;
   const dawnBeam = new THREE.Mesh(
-    new THREE.CylinderGeometry(24.0, 14.0, 26.0, 32, 1, true),
+    new THREE.CylinderGeometry(ringRadius + 4.0, ringRadius - 2.0, 14.0, 48, 1, true),
     dawnBeamMat
   );
-  dawnBeam.position.y = -13.5;
+  dawnBeam.position.y = 7.2;
   stage5Group.add(dawnBeam);
 
   const crownSprites: THREE.SpriteMaterial[] = [];
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const fin = new THREE.Mesh(
-      new THREE.ConeGeometry(0.95, 5.4, 4),
-      goldAlloyMat
+  const crownFinGeo = new THREE.ConeGeometry(0.65, 4.4, 4);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const fin = new THREE.Mesh(crownFinGeo, goldAlloyMat);
+    fin.position.set(
+      Math.cos(a) * (ringRadius + 6.9),
+      1.35,
+      Math.sin(a) * (ringRadius + 6.9)
     );
-    fin.position.set(Math.cos(a) * 34.4, 1.4, Math.sin(a) * 34.4);
-    fin.rotation.z = -Math.cos(a) * 0.45;
-    fin.rotation.x = Math.sin(a) * 0.45;
+    fin.rotation.z = -Math.cos(a) * 0.42;
+    fin.rotation.x = Math.sin(a) * 0.42;
     stage5Group.add(fin);
 
     const spriteMat = new THREE.SpriteMaterial({
       map: getGlowSpriteTexture(),
       color: i % 2 === 0 ? '#fde047' : '#38bdf8',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.62,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });
     const glowSprite = new THREE.Sprite(spriteMat);
-    glowSprite.position.set(Math.cos(a) * 34.2, 0.4, Math.sin(a) * 34.2);
-    glowSprite.scale.set(9.5, 9.5, 1);
+    glowSprite.position.set(
+      Math.cos(a) * (ringRadius + 6.8),
+      0.55,
+      Math.sin(a) * (ringRadius + 6.8)
+    );
+    glowSprite.scale.set(7.8, 7.8, 1);
     stage5Group.add(glowSprite);
     crownSprites.push(spriteMat);
   }
@@ -429,14 +533,14 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
     const nf = Math.max(0, Math.min(1, nightFactor));
     const step = Math.min(1, dt * 2.4);
 
-    // Gentle celestial hover & counter-rotation
-    tiltRoot.position.y = baseHoverY + Math.sin(time * 0.45) * 0.65;
-    spinGroup.rotation.y += dt * (0.08 + (progressPct / 100) * 0.06);
-    counterSpinGroup.rotation.y -= dt * 0.055;
+    // Majestic slow celestial hover & counter-rotation
+    tiltRoot.position.y = baseHoverY + Math.sin(time * 0.38) * 0.55;
+    spinGroup.rotation.y += dt * (0.045 + (progressPct / 100) * 0.035);
+    counterSpinGroup.rotation.y -= dt * 0.032;
 
     // Blueprint ring fades subtly once Stage 1 materializes
     blueprintMat.opacity =
-      (progressPct >= 10 ? 0.08 : 0.22 + Math.sin(time * 2.6) * 0.08) * (1 + nf * 0.45);
+      (progressPct >= 10 ? 0.06 : 0.18 + Math.sin(time * 2.4) * 0.06) * (1 + nf * 0.45);
 
     // Smoothly materialize each Dyson construction stage
     for (const s of stages) {
@@ -447,31 +551,32 @@ export function createOrbitalArkRing(): OrbitalArkRingRig {
       } else {
         s.group.visible = true;
         const eased = 1 - Math.pow(1 - s.blend, 3);
-        const sc = 0.62 + eased * 0.38;
+        const sc = 0.72 + eased * 0.28;
         s.group.scale.set(sc, sc, sc);
       }
     }
 
-    // Scale emissive brilliance smoothly with nightFactor
-    const pulse = Math.sin(time * 2.2) * 0.22;
-    cyanGlowMat.emissiveIntensity = 1.65 + nf * 1.15 + pulse;
-    goldGlowMat.emissiveIntensity = 1.75 + nf * 1.25 - pulse * 0.8;
-    titaniumMat.emissiveIntensity = 0.25 + nf * 0.55;
-    goldAlloyMat.emissiveIntensity = 0.42 + nf * 0.72;
-    solarSailMat.emissiveIntensity = 0.5 + nf * 0.65;
+    // Scale emissive brilliance smoothly with nightFactor (calibrated for refined HDR bloom)
+    const pulse = Math.sin(time * 2.0) * 0.18;
+    cyanGlowMat.emissiveIntensity = 1.35 + nf * 0.95 + pulse;
+    goldGlowMat.emissiveIntensity = 1.4 + nf * 1.0 - pulse * 0.75;
+    darkTitaniumMat.emissiveIntensity = 0.16 + nf * 0.32;
+    titaniumMat.emissiveIntensity = 0.18 + nf * 0.38;
+    goldAlloyMat.emissiveIntensity = 0.22 + nf * 0.44;
+    solarSailMat.emissiveIntensity = 0.18 + nf * 0.34;
 
     latticeHoloMat.uniforms.uTime.value = time;
-    latticeHoloMat.uniforms.uOpacity.value = (0.32 + nf * 0.34) * stages[2].blend;
+    latticeHoloMat.uniforms.uOpacity.value = (0.24 + nf * 0.28) * stages[2].blend;
 
     dawnBeamMat.uniforms.uTime.value = time * 0.8;
-    dawnBeamMat.uniforms.uOpacity.value = (0.2 + nf * 0.24) * stages[4].blend;
+    dawnBeamMat.uniforms.uOpacity.value = (0.18 + nf * 0.22) * stages[4].blend;
 
     for (let i = 0; i < prismPylons.length; i++) {
-      prismPylons[i].position.y = Math.sin(time * 1.8 + i * 1.57) * 0.75;
+      prismPylons[i].position.y = 0.3 + Math.sin(time * 1.6 + i * 1.05) * 0.55;
     }
     for (let i = 0; i < crownSprites.length; i++) {
       crownSprites[i].opacity =
-        (0.55 + Math.sin(time * 2.8 + i) * 0.18 + nf * 0.22) * stages[4].blend;
+        (0.45 + Math.sin(time * 2.4 + i) * 0.16 + nf * 0.2) * stages[4].blend;
     }
   };
 
@@ -553,36 +658,53 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         vec2 skyUv = vec2(azim * 0.6366, elev * 2.2);
 
         // ------------------------------------------------------------------
-        // DAY SKY: Sunlit Amber/Terracotta Wasteland Horizon -> Crisp Azure Zenith
+        // DAY / GOLDEN-DUSK SKY: Luminous Amber-Rose Horizon -> Deep Sapphire-Indigo Zenith
         // ------------------------------------------------------------------
-        vec3 dayHorizon = mix(vec3(0.92, 0.63, 0.42), vec3(0.86, 0.50, 0.28), uDustFactor);
-        vec3 dayMid = mix(vec3(0.66, 0.54, 0.49), vec3(0.74, 0.47, 0.32), uDustFactor);
-        vec3 dayZenith = vec3(0.14, 0.28, 0.46);
+        vec3 dayHorizon = mix(vec3(0.98, 0.56, 0.34), vec3(0.88, 0.46, 0.25), uDustFactor);
+        vec3 dayRoseBelt = mix(vec3(0.74, 0.39, 0.42), vec3(0.76, 0.43, 0.31), uDustFactor);
+        vec3 dayMidSapphire = mix(vec3(0.21, 0.26, 0.45), vec3(0.44, 0.34, 0.35), uDustFactor * 0.65);
+        vec3 dayZenith = vec3(0.055, 0.125, 0.29);
 
-        vec3 dayCol = mix(dayHorizon, dayMid, smoothstep(0.0, 0.34, h));
-        dayCol = mix(dayCol, dayZenith, smoothstep(0.24, 0.92, h));
+        // Smooth 4-stop atmospheric Rayleigh scattering transition
+        vec3 dayCol = mix(dayHorizon, dayRoseBelt, smoothstep(0.0, 0.17, elev));
+        dayCol = mix(dayCol, dayMidSapphire, smoothstep(0.11, 0.34, elev));
+        dayCol = mix(dayCol, dayZenith, smoothstep(0.28, 0.78, elev));
 
-        // Stylized Sun Glow & Mie Scatter
-        vec3 sunDir = normalize(vec3(0.52, 0.42, -0.74));
-        float sunDot = max(0.0, dot(dir, sunDir));
-        float sunGlow = pow(sunDot, 10.0) * 0.45 + pow(sunDot, 120.0) * 0.95;
-        float sunDisc = smoothstep(0.9965, 0.999, sunDot);
-        dayCol += vec3(1.0, 0.84, 0.56) * sunGlow + vec3(1.35, 1.25, 1.0) * sunDisc;
+        // Stylized Golden-Hour Sun Glow & Low-Horizon Mie Atmospheric Scattering
+        vec3 sunDir = normalize(vec3(0.48, 0.31, -0.82));
+        float sunDot = max(0.0001, dot(dir, sunDir));
+        float sunAzimAlign = max(0.0001, dot(normalize(vec2(dir.x, dir.z) + vec2(1e-5)), normalize(vec2(sunDir.x, sunDir.z))));
+        float rimDist = max(0.0, elev - 0.012) * 10.5;
+        float horizonRim = exp(-rimDist * rimDist) * smoothstep(-0.08, 0.015, elev);
+        vec3 scatterTint = mix(vec3(0.85, 0.38, 0.30), vec3(1.12, 0.68, 0.36), pow(sunAzimAlign, 1.8));
+        dayCol += scatterTint * horizonRim * (0.34 + 0.18 * uDustFactor);
 
-        // Drifting desert dust cloud bands
-        float cloudN = fbm(vec2(skyUv.x * 2.2 + uTime * 0.018, skyUv.y * 2.8 - uTime * 0.008));
-        float cloudBand = smoothstep(0.42, 0.82, cloudN) * smoothstep(0.02, 0.24, elev) * (1.0 - smoothstep(0.48, 0.85, elev));
-        dayCol = mix(dayCol, vec3(0.96, 0.76, 0.58), cloudBand * (0.28 + uDustFactor * 0.28));
+        float sunGlow = pow(sunDot, 8.0) * 0.38 + pow(sunDot, 96.0) * 0.85;
+        float sunDisc = smoothstep(0.9968, 0.9992, sunDot);
+        dayCol += vec3(1.04, 0.78, 0.48) * sunGlow + vec3(1.38, 1.24, 0.96) * sunDisc;
+
+        // Multi-layered sunlit dusk cirrus & desert dust veil clouds (warm rose-gold undersides)
+        float cloudN = fbm(vec2(skyUv.x * 2.1 + uTime * 0.016, skyUv.y * 2.9 - uTime * 0.007));
+        float cloudDetail = fbm(vec2(skyUv.x * 4.4 - uTime * 0.011, skyUv.y * 5.2 + 3.1));
+        float cloudMask = smoothstep(0.44, 0.84, cloudN * 0.72 + cloudDetail * 0.28);
+        float cloudBand = cloudMask * smoothstep(0.02, 0.16, elev) * (1.0 - smoothstep(0.36, 0.72, elev));
+        vec3 cloudLit = mix(vec3(1.02, 0.68, 0.48), vec3(0.84, 0.54, 0.56), smoothstep(0.08, 0.32, elev));
+        dayCol = mix(dayCol, cloudLit, cloudBand * (0.28 + uDustFactor * 0.26));
 
         // ------------------------------------------------------------------
         // NIGHT SKY: Deep Twilight Indigo + Twinkling Starfield + Alien Aurora
         // ------------------------------------------------------------------
-        vec3 nightHorizon = vec3(0.07, 0.11, 0.23);
-        vec3 nightMid = vec3(0.04, 0.06, 0.16);
-        vec3 nightZenith = vec3(0.015, 0.024, 0.075);
+        vec3 nightHorizon = vec3(0.08, 0.105, 0.23);
+        vec3 nightMid = vec3(0.036, 0.056, 0.155);
+        vec3 nightZenith = vec3(0.012, 0.02, 0.072);
 
-        vec3 nightCol = mix(nightHorizon, nightMid, smoothstep(0.0, 0.35, h));
-        nightCol = mix(nightCol, nightZenith, smoothstep(0.28, 0.95, h));
+        vec3 nightCol = mix(nightHorizon, nightMid, smoothstep(0.0, 0.34, h));
+        nightCol = mix(nightCol, nightZenith, smoothstep(0.26, 0.94, h));
+
+        // Faint twilight airglow rim along the mountain skyline for crisp mesa silhouettes at night
+        float nightRimDist = max(0.0, elev - 0.01) * 13.0;
+        float nightHorizonAirglow = exp(-nightRimDist * nightRimDist) * smoothstep(-0.06, 0.02, elev);
+        nightCol += vec3(0.11, 0.09, 0.19) * nightHorizonAirglow * 0.55;
 
         // Faint diagonal cosmic nebula dust ribbon
         float nebulaCoord = dir.x * 0.65 + dir.y * 0.55 - dir.z * 0.52;
@@ -590,7 +712,8 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         float nebulaTex = fbm(vec2(azim * 2.6, elev * 5.2));
         nightCol += mix(vec3(0.08, 0.20, 0.32), vec3(0.24, 0.10, 0.34), nebulaTex) * nebulaBand * 0.48;
 
-        // Procedural 2-layer twinkling starfield
+        // Procedural 2-layer twinkling starfield (bright stars also peek faintly in high sapphire dusk)
+        vec3 starAccum = vec3(0.0);
         if (elev > 0.02) {
           vec2 starGridA = vec2(azim * 26.0, elev * 46.0);
           vec2 cellA = floor(starGridA);
@@ -602,7 +725,7 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
             float twinkle = 0.65 + 0.35 * sin(uTime * (2.5 + rndA * 4.5) + rndA * 40.0);
             float starA = smoothstep(0.16, 0.02, dA) * twinkle * smoothstep(0.02, 0.22, elev);
             vec3 starTint = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.92, 0.78), fract(rndA * 17.0));
-            nightCol += starTint * starA * 1.15;
+            starAccum += starTint * starA * 1.15;
           }
 
           vec2 starGridB = vec2(azim * 54.0 + 19.0, elev * 88.0);
@@ -613,9 +736,12 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
             float dB = length(fB);
             float twinkleB = 0.55 + 0.45 * sin(uTime * 3.8 + rndB * 60.0);
             float starB = smoothstep(0.18, 0.03, dB) * twinkleB * smoothstep(0.05, 0.28, elev);
-            nightCol += vec3(0.82, 0.92, 1.0) * starB * 0.75;
+            starAccum += vec3(0.82, 0.92, 1.0) * starB * 0.75;
           }
         }
+        nightCol += starAccum;
+        // Whisper of upper-zenith stars in the deep sapphire dusk vault
+        dayCol += starAccum * smoothstep(0.24, 0.58, elev) * 0.26 * (1.0 - uDustFactor * 0.75);
 
         // Shimmering Emerald / Violet Alien Aurora Curtains
         float auroraBand = smoothstep(0.12, 0.30, elev) * (1.0 - smoothstep(0.48, 0.84, elev));
@@ -630,8 +756,14 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
         vec3 auroraCol = mix(auroraEmerald, auroraViolet, smoothstep(0.24, 0.64, elev));
         nightCol += auroraCol * auroraIntensity * 0.72;
 
-        // Blend Day & Night smoothly
-        vec3 col = mix(dayCol, nightCol, clamp(uNightFactor, 0.0, 1.0));
+        // Blend Day & Night smoothly + enrich twilight amber-rose scattering peak along mountain skyline
+        float nf = clamp(uNightFactor, 0.0, 1.0);
+        vec3 col = mix(dayCol, nightCol, nf);
+        float duskPeak = sin(nf * 3.14159265);
+        float duskDist = max(0.0, elev - 0.045) * 9.0;
+        float duskBand = exp(-duskDist * duskDist) * smoothstep(-0.05, 0.02, elev);
+        vec3 duskAfterglow = mix(vec3(0.95, 0.36, 0.34), vec3(1.08, 0.58, 0.28), pow(sunAzimAlign, 1.5));
+        col += duskAfterglow * duskBand * duskPeak * 0.28;
 
         // Ion storm subtle electric sky tint & flickering upper arcs
         if (uIonFactor > 0.01) {

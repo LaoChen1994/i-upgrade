@@ -566,11 +566,19 @@ export class AudioEngine {
         const ctx = this.canPlay('turret_mortar', 95);
         if (!ctx) return;
         this.playTone(ctx, {
+          type: 'sine',
+          startFreq: 92,
+          endFreq: 28,
+          duration: 0.28,
+          volume: 0.24,
+          attack: 0.002,
+        });
+        this.playTone(ctx, {
           type: 'triangle',
           startFreq: 220,
           endFreq: 52,
           duration: 0.24,
-          volume: 0.26,
+          volume: 0.24,
         });
         this.playNoise(ctx, {
           duration: 0.18,
@@ -648,13 +656,24 @@ export class AudioEngine {
   public playExplosion(big = false): void {
     const ctx = this.canPlay(big ? 'exp_big' : 'exp_small', big ? 90 : 65);
     if (!ctx) return;
-    const dur = big ? 0.65 : 0.34;
+    const dur = big ? 0.68 : 0.34;
+    if (big) {
+      // Rich low-end seismic sub-thump for heavy artillery / detonations
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 76,
+        endFreq: 22,
+        duration: 0.52,
+        volume: 0.34,
+        attack: 0.002,
+      });
+    }
     this.playTone(ctx, {
       type: 'sine',
       startFreq: big ? 130 : 160,
       endFreq: 28,
       duration: dur,
-      volume: big ? 0.38 : 0.24,
+      volume: big ? 0.36 : 0.24,
     });
     this.playNoise(ctx, {
       duration: dur * 1.05,
@@ -740,13 +759,21 @@ export class AudioEngine {
     const ctx = this.canPlay(isBoss ? 'death_boss' : 'death', isBoss ? 150 : 50);
     if (!ctx) return;
     if (isBoss) {
-      // Dramatic multi-stage boss defeat roar + sub collapse
+      // Dramatic multi-stage boss defeat roar + deep sub-bass collapse thump
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 68,
+        endFreq: 20,
+        duration: 0.95,
+        volume: 0.42,
+        attack: 0.002,
+      });
       this.playTone(ctx, {
         type: 'sawtooth',
         startFreq: 155,
         endFreq: 32,
         duration: 1.05,
-        volume: 0.36,
+        volume: 0.34,
         filterFreq: 640,
       });
       this.playTone(ctx, {
@@ -754,7 +781,7 @@ export class AudioEngine {
         startFreq: 110,
         endFreq: 24,
         duration: 1.15,
-        volume: 0.38,
+        volume: 0.36,
         delay: 0.08,
       });
       this.playNoise(ctx, {
@@ -1002,12 +1029,24 @@ export class AudioEngine {
   public playUiClick(): void {
     const ctx = this.canPlay('ui_click', 35);
     if (!ctx) return;
+    // Crisp tactile switch transient + clean subtle confirmation ping
+    this.playNoise(ctx, {
+      duration: 0.018,
+      volume: 0.065,
+      filterType: 'bandpass',
+      startFreq: 3600,
+      endFreq: 2100,
+      q: 2.4,
+    });
     this.playTone(ctx, {
-      type: 'sine',
-      startFreq: 920,
-      endFreq: 680,
-      duration: 0.045,
-      volume: 0.11,
+      type: 'triangle',
+      startFreq: 1080,
+      endFreq: 720,
+      duration: 0.042,
+      volume: 0.095,
+      attack: 0.002,
+      filterType: 'lowpass',
+      filterFreq: 2800,
     });
   }
 
@@ -1541,13 +1580,21 @@ export class AudioEngine {
 
     const j = 0.95 + Math.random() * 0.1;
 
-    // 1. Deep ancient artillery bass thump + warm low-mid plasma punch
+    // 1. Deep ancient artillery bass thump + low-end seismic punch + warm low-mid plasma
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 80 * j,
+      endFreq: 24,
+      duration: 0.4,
+      volume: 0.32,
+      attack: 0.002,
+    });
     this.playTone(ctx, {
       type: 'sine',
       startFreq: 185 * j,
       endFreq: 34,
       duration: 0.32,
-      volume: 0.34,
+      volume: 0.32,
       attack: 0.002,
     });
     this.playTone(ctx, {

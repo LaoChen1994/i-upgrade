@@ -170,6 +170,24 @@ const TEMP_VEC3 = new THREE.Vector3();
 const TEMP_VEC3_B = new THREE.Vector3();
 const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+// Cinematic Title Screen (frames Hero Mech + Ark Beacon in open right 56% viewport)
+const TITLE_CAM_BASE_X = -6.0;
+const TITLE_CAM_BASE_Y = 5.4;
+const TITLE_CAM_BASE_Z = 20.6;
+const TITLE_LOOK_BASE_X = -4.0;
+const TITLE_LOOK_BASE_Y = 4.1;
+const TITLE_LOOK_BASE_Z = 4.2;
+const TITLE_HERO_YAW = -0.24;
+
+// Armory 3D Showcase (low 3/4 hero portrait in open left 52%, facing away from Beacon)
+const ARMORY_CAM_X = -5.08;
+const ARMORY_CAM_Y = 2.55;
+const ARMORY_CAM_Z = 4.94;
+const ARMORY_LOOK_X = -1.23;
+const ARMORY_LOOK_Y = 1.35;
+const ARMORY_LOOK_Z = 10.26;
+const ARMORY_HERO_YAW = -1.94;
+
 function createEmptyRunStats(): RunStats {
   return {
     score: 0,
@@ -201,6 +219,8 @@ export class GameEngine implements IGameController {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly beaconLight: THREE.PointLight;
   private readonly playerLight: THREE.PointLight;
+  private readonly armoryKeyLight: THREE.PointLight;
+  private readonly armoryRimLight: THREE.PointLight;
 
   // World Groups & Art Systems
   private environment!: WastelandEnvironment;
@@ -263,7 +283,7 @@ export class GameEngine implements IGameController {
   private disposed = false;
   private lastFrameMs = 0;
   private simTime = 0;
-  private dioramaAngle = 0.4;
+  private dioramaAngle = 0;
   private nightFactor = 0.15;
   private broadcastAccum = 0;
   private fpsSmoothed = 60;
@@ -274,8 +294,12 @@ export class GameEngine implements IGameController {
   // Camera State
   private zoomHeight = 22.5;
   private readonly cameraTarget = new THREE.Vector3(0, 0, 8.5);
-  private readonly titleCamLookAt = new THREE.Vector3(0, 3.8, 0);
-  private armoryShowcaseYaw = 0.28;
+  private readonly titleCamLookAt = new THREE.Vector3(
+    TITLE_LOOK_BASE_X,
+    TITLE_LOOK_BASE_Y,
+    TITLE_LOOK_BASE_Z
+  );
+  private armoryShowcaseYaw = TITLE_HERO_YAW;
   private cameraShake = 0;
 
   // Input State
@@ -432,6 +456,9 @@ export class GameEngine implements IGameController {
   private comboCount = 0;
   private comboTimer = 0;
   private hitStopTimer = 0;
+  private hitStopCooldown = 0;
+  private dashCameraImpulseX = 0;
+  private dashCameraImpulseZ = 0;
   private isDebugKill = false;
 
   // Permanent Achievement Medals & Toast Queue (V3)
@@ -471,6 +498,7 @@ export class GameEngine implements IGameController {
   private pendingRocketSalvos: PendingRocketSalvo[] = [];
   private napalmZones: NapalmZone[] = [];
   private floatingTexts: FloatingTextEvent[] = [];
+  private readonly floatingTextSlotOffsets = new Map<number, number>();
 
   // Cached Snapshot
   private latestSnapshot!: GameStateSnapshot;
@@ -574,8 +602,8 @@ export class GameEngine implements IGameController {
     const width = this.container.clientWidth || window.innerWidth || 1280;
     const height = this.container.clientHeight || window.innerHeight || 720;
     this.camera = new THREE.PerspectiveCamera(46, width / height, 0.5, 950);
-    this.camera.position.set(0, 20, 25);
-    this.camera.lookAt(0, 3.5, 0);
+    this.camera.position.set(TITLE_CAM_BASE_X, TITLE_CAM_BASE_Y, TITLE_CAM_BASE_Z + 0.85);
+    this.camera.lookAt(TITLE_LOOK_BASE_X, TITLE_LOOK_BASE_Y, TITLE_LOOK_BASE_Z);
 
     // Lights
     this.hemiLight = new THREE.HemisphereLight(DAY_HEMI_SKY, DAY_HEMI_GROUND, 1.15);
@@ -601,6 +629,16 @@ export class GameEngine implements IGameController {
     this.playerLight = new THREE.PointLight('#7dd3fc', 2.4, 18, 1.5);
     this.playerLight.position.set(0, 2.6, 8.5);
     this.scene.add(this.playerLight);
+
+    // Dedicated Armory Mech-Bay Studio Lights (warm golden key + crisp cool cyan rim)
+    // Intensity remains 0 outside Armory to avoid WebGL shader recompiles on mode toggle.
+    this.armoryKeyLight = new THREE.PointLight('#ffe4b5', 0, 15, 1.35);
+    this.armoryKeyLight.position.set(-2.5, 3.65, 5.2);
+    this.scene.add(this.armoryKeyLight);
+
+    this.armoryRimLight = new THREE.PointLight('#38bdf8', 0, 14, 1.35);
+    this.armoryRimLight.position.set(2.8, 3.15, 10.7);
+    this.scene.add(this.armoryRimLight);
 
     // Shared Projectile Resources (HDR-boosted for crisp UnrealBloom glow)
     const bulletGeo = new THREE.CapsuleGeometry(0.11, 0.52, 4, 8);
@@ -948,6 +986,8 @@ export class GameEngine implements IGameController {
     this.isArmoryPreviewing = false;
     this.armoryPreviewYaw = 0;
     this.armoryDragActive = false;
+    this.armoryKeyLight.intensity = 0;
+    this.armoryRimLight.intensity = 0;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.funnelBitsTimer = 0.6;
@@ -999,6 +1039,9 @@ export class GameEngine implements IGameController {
     this.comboCount = 0;
     this.comboTimer = 0;
     this.hitStopTimer = 0;
+    this.hitStopCooldown = 0;
+    this.dashCameraImpulseX = 0;
+    this.dashCameraImpulseZ = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
@@ -1091,36 +1134,10 @@ export class GameEngine implements IGameController {
     this.recomputePowerGrid();
     this.rebuildWaveWarningChevrons();
 
-    // Audio & Intro Narrative (Mech-aware greeting)
+    // Audio & Intro Narrative (Mech-Specific Deployment Voice + A.R.I.A. Tactical Brief)
     audioEngine.setGameIntensity('day');
     const activeMechId = metaStore.getProfile().selectedMechId;
-    if (activeMechId === 'titan_x') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '泰坦十号出击！按 1-8 或按 B 一键造塔，开打时用 Q「震地大锤」晕怪、E「护盾大罩子」回盾修塔，按 I 可随时换装备。',
-        7.5,
-        'normal'
-      );
-    } else if (activeMechId === 'valkyrie_9') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '女武神九号出击！白天靠高移速跑图捡晶核、占电站；开打用 Q「追踪飞刀雨」和 E「极速狂飙」收割，按 I 随时换装备。',
-        7.5,
-        'normal'
-      );
-    } else if (activeMechId === 'solaris_0') {
-      this.narrative.triggerCustom(
-        'A.R.I.A.',
-        '前哨战术助手',
-        '曜阳零号出击！自带 +20 电力让炮塔更猛——用 Q「穿透大激光」扫怪、E「金色增幅塔」给炮塔狂加速，按 B 可一键布阵！',
-        7.5,
-        'normal'
-      );
-    } else {
-      this.narrative.trigger('intro');
-    }
+    this.narrative.triggerMechDeployment(activeMechId);
     if (dailyOverride) {
       this.showBanner(
         `今日星穹试炼 · ${dailyOverride.title}`,
@@ -1186,6 +1203,9 @@ export class GameEngine implements IGameController {
     this.comboCount = 0;
     this.comboTimer = 0;
     this.hitStopTimer = 0;
+    this.hitStopCooldown = 0;
+    this.dashCameraImpulseX = 0;
+    this.dashCameraImpulseZ = 0;
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
@@ -1221,6 +1241,8 @@ export class GameEngine implements IGameController {
     this.isArmoryPreviewing = false;
     this.armoryPreviewYaw = 0;
     this.armoryDragActive = false;
+    this.armoryKeyLight.intensity = 0;
+    this.armoryRimLight.intensity = 0;
     this.activeGearDropToast = null;
     this.gearDropToastTimer = 0;
     this.equippedBackUnit = profile.equippedGear.back_unit;
@@ -1259,7 +1281,11 @@ export class GameEngine implements IGameController {
     this.playerX = 0;
     this.playerZ = 8.5;
     this.playerAimAngle = 0;
-    this.titleCamLookAt.set(0, 3.8, 0);
+    this.dioramaAngle = 0;
+    this.armoryShowcaseYaw = TITLE_HERO_YAW;
+    this.titleCamLookAt.set(TITLE_LOOK_BASE_X, TITLE_LOOK_BASE_Y, TITLE_LOOK_BASE_Z);
+    this.camera.position.set(TITLE_CAM_BASE_X, TITLE_CAM_BASE_Y, TITLE_CAM_BASE_Z + 0.85);
+    this.camera.lookAt(this.titleCamLookAt);
     this.survivorRig.setLoadout(profile.selectedMechId, profile.equippedGear, profile.equipmentRanks);
     this.survivorRig.setEvolutionTier(0);
     this.survivorRig.group.position.set(this.playerX, 0, this.playerZ);
@@ -1784,6 +1810,7 @@ export class GameEngine implements IGameController {
     );
     audioEngine.playSuperlaserFire();
     this.addCameraShake(1.15);
+    this.triggerHitStop(0.04);
     this.showBanner(
       '天基恒星裂解炮 · 轨道裁决',
       '毁灭级恒星光束贯通地表',
@@ -2188,6 +2215,19 @@ export class GameEngine implements IGameController {
       this.recomputePowerGrid();
     } else {
       this.powerProducedMw = this.computeTitlePowerProducedMw();
+      // Immediately orient newly selected Mech toward the active Title or Armory camera
+      if (this.isArmoryPreviewing) {
+        this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+        this.armoryPreviewYaw = 0;
+      } else {
+        this.armoryShowcaseYaw = TITLE_HERO_YAW;
+      }
+      const accent = MECHS[id]?.accentColor ?? '#38bdf8';
+      this.survivorRig.group.position.set(0, 0, 8.5);
+      this.survivorRig.update(this.simTime, 0, 0, this.armoryShowcaseYaw, false, 0);
+      this.survivorRig.group.rotation.y = this.armoryShowcaseYaw;
+      this.vfx.spawnShockwave(new THREE.Vector3(0, 0.24, 8.5), 3.9, accent, 0.44);
+      this.vfx.spawnBurst(new THREE.Vector3(0, 1.35, 8.5), accent, 14, 6.5, 0.22);
     }
     audioEngine.playWeaponSwitch();
     this.broadcastSnapshot();
@@ -2294,13 +2334,48 @@ export class GameEngine implements IGameController {
     if (this.isArmoryPreviewing === active) return;
     this.isArmoryPreviewing = active;
     if (active) {
+      this.armoryDragActive = false;
+      this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+      this.armoryPreviewYaw = 0;
       this.survivorRig.setEvolutionTier(this.armoryPreviewEvoTier);
+      this.survivorRig.group.position.set(0, 0, 8.5);
+      this.survivorRig.group.rotation.y = ARMORY_HERO_YAW;
+      // Instant clean camera & studio lighting cut so frame 1 never sweeps across the Ark Beacon
+      if (this.screen === 'title') {
+        this.camera.position.set(ARMORY_CAM_X, ARMORY_CAM_Y, ARMORY_CAM_Z);
+        this.titleCamLookAt.set(ARMORY_LOOK_X, ARMORY_LOOK_Y, ARMORY_LOOK_Z);
+        this.camera.lookAt(this.titleCamLookAt);
+        this.scene.environmentIntensity = 1.24;
+        this.playerLight.position.set(0, 2.8, 8.5);
+        this.playerLight.intensity = 3.4;
+        this.armoryKeyLight.intensity = 7.6;
+        this.armoryRimLight.intensity = 6.8;
+      }
     } else {
       this.armoryDragActive = false;
       this.armoryPreviewYaw = 0;
+      this.armoryShowcaseYaw = TITLE_HERO_YAW;
       const actualTier =
         this.screen === 'title' ? 0 : getEvolutionTierForLevel(this.level);
       this.survivorRig.setEvolutionTier(actualTier);
+      if (this.screen === 'title') {
+        const swayX = Math.sin(this.dioramaAngle) * 1.9;
+        const swayY = Math.sin(this.dioramaAngle * 0.72) * 0.38;
+        const swayZ = Math.cos(this.dioramaAngle * 0.85) * 0.85;
+        this.camera.position.set(
+          TITLE_CAM_BASE_X + swayX,
+          TITLE_CAM_BASE_Y + swayY,
+          TITLE_CAM_BASE_Z + swayZ
+        );
+        this.titleCamLookAt.set(
+          TITLE_LOOK_BASE_X + swayX * 0.22,
+          TITLE_LOOK_BASE_Y,
+          TITLE_LOOK_BASE_Z
+        );
+        this.camera.lookAt(this.titleCamLookAt);
+        this.armoryKeyLight.intensity = 0;
+        this.armoryRimLight.intensity = 0;
+      }
     }
     this.broadcastSnapshot();
   }
@@ -2423,6 +2498,19 @@ export class GameEngine implements IGameController {
       this.recomputePowerGrid();
     } else {
       this.powerProducedMw = this.computeTitlePowerProducedMw();
+      // Immediately orient newly selected Mech toward the active Title or Armory camera
+      if (this.isArmoryPreviewing) {
+        this.armoryShowcaseYaw = ARMORY_HERO_YAW;
+        this.armoryPreviewYaw = 0;
+      } else {
+        this.armoryShowcaseYaw = TITLE_HERO_YAW;
+      }
+      const accent = MECHS[profile.selectedMechId]?.accentColor ?? '#38bdf8';
+      this.survivorRig.group.position.set(0, 0, 8.5);
+      this.survivorRig.update(this.simTime, 0, 0, this.armoryShowcaseYaw, false, 0);
+      this.survivorRig.group.rotation.y = this.armoryShowcaseYaw;
+      this.vfx.spawnShockwave(new THREE.Vector3(0, 0.24, 8.5), 3.9, accent, 0.44);
+      this.vfx.spawnBurst(new THREE.Vector3(0, 1.35, 8.5), accent, 14, 6.5, 0.22);
     }
     audioEngine.playWeaponSwitch();
     this.broadcastSnapshot();
@@ -2791,6 +2879,8 @@ export class GameEngine implements IGameController {
         this.cameraTarget.set(this.playerX, 0, this.playerZ);
       }
       this.cameraShake = 0;
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
     } finally {
       if (!this.disposed) {
         this.rafId = window.requestAnimationFrame(this.frameLoop);
@@ -2901,6 +2991,9 @@ export class GameEngine implements IGameController {
     );
 
     // Micro-Hitstop: brief crisp impact freeze of sim movement while VFX & camera shake keep ticking
+    if (this.hitStopCooldown > 0) {
+      this.hitStopCooldown = Math.max(0, this.hitStopCooldown - dt);
+    }
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       this.updateCamera(dt);
@@ -3003,28 +3096,38 @@ export class GameEngine implements IGameController {
     const smooth = 1 - Math.exp(-5.5 * dt);
 
     if (this.isArmoryPreviewing) {
-      // Dramatic Hero Close-Up framing the Mech on the LEFT side (angled clear of Beacon core glare)
-      TEMP_VEC3.set(3.2, 3.8, 14.8);
-      TEMP_VEC3_B.set(2.3, 1.5, 8.5);
-      this.camera.position.lerp(TEMP_VEC3, smooth);
-      this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
+      // Dramatic low 3/4 Hero Portrait framing Mech in left 52% over open dusk wasteland (clear of Beacon)
+      const armorySmooth = 1 - Math.exp(-7.2 * dt);
+      TEMP_VEC3.set(ARMORY_CAM_X, ARMORY_CAM_Y, ARMORY_CAM_Z);
+      TEMP_VEC3_B.set(ARMORY_LOOK_X, ARMORY_LOOK_Y, ARMORY_LOOK_Z);
+      this.camera.position.lerp(TEMP_VEC3, armorySmooth);
+      this.titleCamLookAt.lerp(TEMP_VEC3_B, armorySmooth);
       this.camera.lookAt(this.titleCamLookAt);
       if (!this.armoryDragActive) {
-        this.armoryShowcaseYaw += dt * 0.36;
+        this.armoryShowcaseYaw += dt * 0.22;
       }
     } else {
-      this.dioramaAngle += dt * 0.14;
-      const radius = 27.5;
-      const camX = Math.cos(this.dioramaAngle) * radius;
-      const camZ = Math.sin(this.dioramaAngle) * radius;
-      TEMP_VEC3.set(camX, 18.5 + Math.sin(this.simTime * 0.45) * 1.1, camZ);
-      TEMP_VEC3_B.set(0, 3.8, 0);
+      // Hero Title Diorama: subtle front-corridor parallax framing Mech + Ark Beacon in open right 56%
+      this.dioramaAngle += dt * 0.28;
+      const swayX = Math.sin(this.dioramaAngle) * 1.9;
+      const swayY = Math.sin(this.dioramaAngle * 0.72) * 0.38;
+      const swayZ = Math.cos(this.dioramaAngle * 0.85) * 0.85;
+      TEMP_VEC3.set(
+        TITLE_CAM_BASE_X + swayX,
+        TITLE_CAM_BASE_Y + swayY,
+        TITLE_CAM_BASE_Z + swayZ
+      );
+      TEMP_VEC3_B.set(
+        TITLE_LOOK_BASE_X + swayX * 0.22,
+        TITLE_LOOK_BASE_Y,
+        TITLE_LOOK_BASE_Z
+      );
       this.camera.position.lerp(TEMP_VEC3, smooth);
       this.titleCamLookAt.lerp(TEMP_VEC3_B, smooth);
       this.camera.lookAt(this.titleCamLookAt);
       this.armoryShowcaseYaw = lerpAngle(
         this.armoryShowcaseYaw,
-        Math.sin(this.simTime * 0.5) * 0.35,
+        TITLE_HERO_YAW + Math.sin(this.simTime * 0.48) * 0.14,
         smooth
       );
     }
@@ -3071,10 +3174,11 @@ export class GameEngine implements IGameController {
     this.sunLight.color.copy(DAY_SUN_COLOR).lerp(targetSun, nf);
     this.sunLight.intensity = lerp(2.55, 1.52, nf);
 
+    const armoryStudioActive = this.screen === 'title' && this.isArmoryPreviewing;
     this.hemiLight.color.copy(DAY_HEMI_SKY).lerp(NIGHT_HEMI_SKY, nf);
     this.hemiLight.groundColor.copy(DAY_HEMI_GROUND).lerp(NIGHT_HEMI_GROUND, nf);
     this.hemiLight.intensity = lerp(1.28, 1.05, nf);
-    this.scene.environmentIntensity = lerp(0.98, 0.56, nf);
+    this.scene.environmentIntensity = armoryStudioActive ? 1.24 : lerp(0.98, 0.56, nf);
 
     // Keep shadow frustum anchored smoothly between Outpost and Player
     const focusX = this.screen === 'title' ? 0 : this.playerX * 0.45;
@@ -3094,9 +3198,21 @@ export class GameEngine implements IGameController {
     }
     this.beaconLight.intensity = 5.5 + nf * 4.5 + Math.sin(this.simTime * 3.0) * 0.6;
 
-    this.playerLight.position.set(this.playerX, 2.8, this.playerZ);
-    this.playerLight.intensity =
-      this.screen === 'title' && this.isArmoryPreviewing ? 5.2 : 2.2 + nf * 4.2;
+    const mechX = this.screen === 'title' ? 0 : this.playerX;
+    const mechZ = this.screen === 'title' ? 8.5 : this.playerZ;
+    this.playerLight.position.set(mechX, 2.8, mechZ);
+    this.playerLight.intensity = armoryStudioActive ? 3.4 : 2.2 + nf * 4.2;
+
+    // Dedicated Armory Studio Lighting Boost (warm key + cool cyan rim, smoothly zeroed outside Armory)
+    const studioSmooth = 1 - Math.exp(-7.5 * dt);
+    const targetKey = armoryStudioActive ? 7.6 : 0;
+    const targetRim = armoryStudioActive ? 6.8 : 0;
+    this.armoryKeyLight.intensity = lerp(this.armoryKeyLight.intensity, targetKey, studioSmooth);
+    this.armoryRimLight.intensity = lerp(this.armoryRimLight.intensity, targetRim, studioSmooth);
+    if (!armoryStudioActive && this.armoryKeyLight.intensity < 0.02) {
+      this.armoryKeyLight.intensity = 0;
+      this.armoryRimLight.intensity = 0;
+    }
   }
 
   private updateAmbientDust(_dt: number): void {
@@ -3140,8 +3256,10 @@ export class GameEngine implements IGameController {
     const desiredZ = this.playerZ + clamp(Number.isFinite(leadZ) ? leadZ : 0, -3.5, 3.5);
 
     let camHeight = this.zoomHeight;
+    let offsetZMult = 0.8846; // (0, 26, 23) at zoomHeight = 26
+    let lookY = 0.8;
 
-    // V9.0 Boss Arrival Cinematic Camera Pan -> Spotlight Hold -> Smooth Return
+    // V9.0 Boss Arrival Cinematic Camera Pan -> Full-Body Hero Framing -> Smooth Return
     if (this.bossIntroTimer > 0) {
       const liveBoss =
         this.bossIntroBossUid !== null
@@ -3159,23 +3277,37 @@ export class GameEngine implements IGameController {
         const p = 1 - this.bossIntroTimer / Math.max(0.1, this.bossIntroDuration);
         const smoothstep = (t: number) => t * t * (3 - 2 * t);
 
+        // Scale pullback, elevation & vertical target from Boss height so head/crown never clip
+        const bCfg = ENEMIES[liveBoss.enemyId];
+        const scaleFactor = clamp((bCfg.visualScale - 2.4) / 1.5, 0, 1.2);
+        const introHeight = Math.max(
+          this.zoomHeight + 1.8 + scaleFactor * 4.2,
+          23.5 + scaleFactor * 3.8 + (bCfg.isFlying ? 1.2 : 0)
+        );
+        const introOffsetZMult = 0.8846 + (0.195 + scaleFactor * 0.065);
+        const introLookY = 2.0 + scaleFactor * 0.85 + (bCfg.isFlying ? 0.35 : 0);
+
+        let introBlend = 1;
         if (p < 0.24) {
           const t = smoothstep(p / 0.24);
+          introBlend = t;
           this.cameraTarget.x = lerp(this.bossIntroStartX, this.bossIntroTargetX, t);
           this.cameraTarget.z = lerp(this.bossIntroStartZ, this.bossIntroTargetZ, t);
-          camHeight = lerp(this.zoomHeight, Math.max(18.5, this.zoomHeight - 3.6), t);
         } else if (p < 0.76) {
           const holdT = (p - 0.24) / 0.52;
           const drift = Math.sin(holdT * Math.PI) * 1.2;
           this.cameraTarget.x = this.bossIntroTargetX + drift;
           this.cameraTarget.z = this.bossIntroTargetZ;
-          camHeight = Math.max(18.5, this.zoomHeight - 3.6);
         } else {
           const t = smoothstep((p - 0.76) / 0.24);
+          introBlend = 1 - t;
           this.cameraTarget.x = lerp(this.bossIntroTargetX, desiredX, t);
           this.cameraTarget.z = lerp(this.bossIntroTargetZ, desiredZ, t);
-          camHeight = lerp(Math.max(18.5, this.zoomHeight - 3.6), this.zoomHeight, t);
         }
+
+        camHeight = lerp(this.zoomHeight, introHeight, introBlend);
+        offsetZMult = lerp(0.8846, introOffsetZMult, introBlend);
+        lookY = lerp(0.8, introLookY, introBlend);
 
         if (this.bossIntroTimer <= 0) {
           this.bossIntroBossUid = null;
@@ -3199,13 +3331,33 @@ export class GameEngine implements IGameController {
       shakeY = (Math.random() - 0.5) * 2 * amp;
     }
 
-    const offsetZ = camHeight * 0.8846; // (0, 26, 23) at zoomHeight = 26
+    // Tactile Dash Camera Impulse decay
+    if (!Number.isFinite(this.dashCameraImpulseX) || !Number.isFinite(this.dashCameraImpulseZ)) {
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
+    } else if (
+      Math.abs(this.dashCameraImpulseX) > 0.005 ||
+      Math.abs(this.dashCameraImpulseZ) > 0.005
+    ) {
+      const impDecay = Math.exp(-11.5 * dt);
+      this.dashCameraImpulseX *= impDecay;
+      this.dashCameraImpulseZ *= impDecay;
+    } else {
+      this.dashCameraImpulseX = 0;
+      this.dashCameraImpulseZ = 0;
+    }
+
+    const offsetZ = camHeight * offsetZMult;
     this.camera.position.set(
-      this.cameraTarget.x + shakeX,
+      this.cameraTarget.x + this.dashCameraImpulseX + shakeX,
       camHeight + shakeY,
-      this.cameraTarget.z + offsetZ
+      this.cameraTarget.z + this.dashCameraImpulseZ + offsetZ
     );
-    this.camera.lookAt(this.cameraTarget.x, 0.8, this.cameraTarget.z);
+    this.camera.lookAt(
+      this.cameraTarget.x + this.dashCameraImpulseX * 0.42,
+      lookY,
+      this.cameraTarget.z + this.dashCameraImpulseZ * 0.42
+    );
   }
 
   private addCameraShake(amount: number): void {
@@ -3745,6 +3897,9 @@ export class GameEngine implements IGameController {
     this.dashCooldownRemaining = stats.dashCooldown;
 
     audioEngine.playDash();
+    this.dashCameraImpulseX = this.dashDirX * 1.45;
+    this.dashCameraImpulseZ = this.dashDirZ * 1.45;
+    this.addCameraShake(0.16);
     this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 0.8, this.playerZ), '#38bdf8', 10, 7, 0.22);
 
     // Valkyrie-9 Lv.4 Evolution: Explosive violet decoy shockwave (6.5m) at dash origin during Overdrive
@@ -4290,7 +4445,7 @@ export class GameEngine implements IGameController {
         this.vfx.spawnOrbitalBeam(pos, strike.radius);
         audioEngine.playOrbitalStrike();
         this.addCameraShake(1.15);
-        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+        this.triggerHitStop(0.032);
 
         const killsBefore = this.runStats.enemiesKilled;
         const burnDps = pCfg.orbitalBurnDps + stats.burnDpsBonus;
@@ -4521,7 +4676,7 @@ export class GameEngine implements IGameController {
 
     audioEngine.playExplosion(true);
     this.addCameraShake(1.25);
-    this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
+    this.triggerHitStop(0.035);
     this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.25, slamZ), slamRadius, '#ef4444', 0.65);
     this.vfx.spawnShockwave(new THREE.Vector3(slamX, 0.35, slamZ), slamRadius * 0.72, '#f59e0b', 0.48);
     this.vfx.spawnExplosion(new THREE.Vector3(slamX, 0.7, slamZ), slamRadius * 0.65, '#f97316');
@@ -4779,7 +4934,7 @@ export class GameEngine implements IGameController {
 
     audioEngine.playSolarLance();
     this.addCameraShake(1.1);
-    this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
+    this.triggerHitStop(0.032);
     this.vfx.spawnShockwave(new THREE.Vector3(originX, 0.3, originZ), 5.8, '#facc15', 0.5);
     this.vfx.spawnBurst(new THREE.Vector3(originX, originY, originZ), '#fde047', 16, 10, 0.24);
 
@@ -5469,7 +5624,21 @@ export class GameEngine implements IGameController {
     this.dispatchBuilderDrone(snapped.x, 1.3, snapped.z);
 
     audioEngine.playBuild();
-    this.spawnFloatingText(snapped.x, 2.2, snapped.z, cfg.name, cfg.accentColor, 1.0);
+    // Avoid cluttering the center wave banner with redundant tower name popups during build/day phase
+    let suppressBuildLabel = false;
+    if (this.bannerTimer > 0 && this.phase === 'day') {
+      TEMP_VEC3_B.set(snapped.x, 1.75, snapped.z).project(this.camera);
+      const w = this.container.clientWidth || window.innerWidth || 1280;
+      const h = this.container.clientHeight || window.innerHeight || 720;
+      const sx = (TEMP_VEC3_B.x * 0.5 + 0.5) * w;
+      const sy = (-TEMP_VEC3_B.y * 0.5 + 0.5) * h;
+      if (Math.abs(sx - w * 0.5) < w * 0.25 && sy > h * 0.17 && sy < h * 0.39) {
+        suppressBuildLabel = true;
+      }
+    }
+    if (!suppressBuildLabel) {
+      this.spawnFloatingText(snapped.x, 1.75, snapped.z, cfg.name, cfg.accentColor, 0.88);
+    }
     this.markOnboardingStep('builtTower');
     this.broadcastSnapshot();
     return true;
@@ -6339,6 +6508,20 @@ export class GameEngine implements IGameController {
     this.vfx.spawnShockwave(bossPos, 11.5, cfg.accentColor || '#ef4444', 1.0);
     this.vfx.spawnShockwave(bossPos, 7.2, '#fde047', 0.72);
     this.addCameraShake(0.85);
+
+    // Trigger dramatic Boss Encounter Radio Warning + Mech-Specific Counter Comms
+    if (
+      boss.enemyId === 'rift_behemoth' ||
+      boss.enemyId === 'overlord_leviathan' ||
+      boss.enemyId === 'void_sovereign'
+    ) {
+      this.narrative.triggerBossEncounter(
+        boss.enemyId,
+        metaStore.getProfile().selectedMechId,
+        this.waveNumber
+      );
+    }
+
     this.broadcastSnapshot();
   }
 
@@ -7195,8 +7378,16 @@ export class GameEngine implements IGameController {
           enemy.z + (Math.random() - 0.5) * 1.1,
           isCrit ? `${displayDmg}!` : `${displayDmg}`,
           col,
-          isCrit ? 1.25 : 0.92
+          isCrit ? (cfg.isBoss ? 1.38 : 1.28) : 0.92
         );
+      }
+      if (isCrit && !this.isDebugKill) {
+        if (source === 'player') {
+          this.addCameraShake(cfg.isBoss ? 0.16 : 0.075);
+        }
+        if (cfg.isBoss && (enemy.hp <= 0 || finalDamage >= enemy.maxHp * 0.055)) {
+          this.triggerHitStop(enemy.hp <= 0 ? 0.042 : 0.026);
+        }
       }
     }
 
@@ -7298,9 +7489,7 @@ export class GameEngine implements IGameController {
     this.runStats.score += Math.round(baseKillScore * this.getComboScoreMultiplier() * mutMult);
     if (cfg.isBoss) {
       this.runStats.bossesKilled += 1;
-      if (!this.isDebugKill) {
-        this.hitStopTimer = Math.max(this.hitStopTimer, 0.032);
-      }
+      this.triggerHitStop(0.042);
       const bossChrono = Math.round(cfg.chronoShardDrop * diffCfg.chronoShardMult * mutMult);
       this.runStats.chronoShardsEarned += bossChrono;
       this.spawnFloatingText(enemy.x, 3.6, enemy.z, `+${bossChrono} 时空碎片!`, '#fde047', 1.45);
@@ -7446,6 +7635,7 @@ export class GameEngine implements IGameController {
 
     // V7 Elite Variant bonus bounty (Crystal, XP, Chrono Shards + Achievement)
     if (enemy.eliteAffix) {
+      this.triggerHitStop(0.026);
       const affix = ELITE_AFFIXES[enemy.eliteAffix];
       const bonusChrono = Math.max(1, Math.round(affix.bonusChrono * diffCfg.chronoShardMult * mutMult));
       const bonusCrystal = Math.max(
@@ -8184,6 +8374,23 @@ export class GameEngine implements IGameController {
     this.bannerTimer = durationSec;
   }
 
+  private triggerHitStop(durationSec: number): void {
+    if (this.isDebugKill || this.screen !== 'playing') return;
+    if (this.hitStopCooldown > 0) return;
+    const clamped = clamp(durationSec, 0.025, 0.042);
+    this.hitStopTimer = Math.max(this.hitStopTimer, clamped);
+    this.hitStopCooldown = 0.22;
+  }
+
+  private estimateFloatingTextHalfWidth(ft: FloatingTextEvent): number {
+    // Wide CJK glyphs read ~14-15px at scale 1.0; ASCII/digits ~8.5px
+    let px = 0;
+    for (let i = 0; i < ft.text.length; i++) {
+      px += ft.text.charCodeAt(i) > 255 ? 14.5 : 8.5;
+    }
+    return Math.max(44, px * ft.scale * 0.52 + 10);
+  }
+
   private spawnFloatingText(
     worldX: number,
     worldY: number,
@@ -8193,7 +8400,10 @@ export class GameEngine implements IGameController {
     scale = 1.0
   ): void {
     if (this.floatingTexts.length >= MAX_FLOATING_TEXTS) {
-      this.floatingTexts.shift();
+      const evicted = this.floatingTexts.shift();
+      if (evicted) {
+        this.floatingTextSlotOffsets.delete(evicted.id);
+      }
     }
     const ev: FloatingTextEvent = {
       id: this.uidCounter++,
@@ -8207,29 +8417,79 @@ export class GameEngine implements IGameController {
       color,
       scale,
       age: 0,
-      duration: 0.95,
+      duration: scale >= 1.25 ? 1.35 : 0.95,
     };
+    this.floatingTextSlotOffsets.set(ev.id, 0);
     this.projectFloatingText(ev);
+
+    // Assign a clean non-overlapping vertical screen-space slot against recent labels (< 0.9s)
+    const evHalfW = this.estimateFloatingTextHalfWidth(ev);
+    const baseScreenY = ev.screenY;
+    const isLarge = ev.scale >= 1.15 || ev.text.length >= 10;
+    const slotStep = isLarge ? 34 : 24;
+    const slotCandidates = [
+      0,
+      -slotStep,
+      slotStep,
+      -slotStep * 2,
+      slotStep * 2,
+      -slotStep * 3,
+      slotStep * 3,
+      -slotStep * 4,
+      slotStep * 4,
+    ];
+
+    let chosenOffset = 0;
+    for (const offset of slotCandidates) {
+      const candidateY = baseScreenY + offset;
+      let overlaps = false;
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const other = this.floatingTexts[i];
+        if (!other.visible || other.age > 0.9) continue;
+        const otherHalfW = this.estimateFloatingTextHalfWidth(other);
+        const minSepY =
+          ev.scale >= 1.15 || other.scale >= 1.15 ? 34 : 24;
+        if (
+          Math.abs(other.screenX - ev.screenX) < evHalfW + otherHalfW &&
+          Math.abs(other.screenY - candidateY) < minSepY
+        ) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (!overlaps) {
+        chosenOffset = offset;
+        break;
+      }
+      chosenOffset = offset;
+    }
+
+    this.floatingTextSlotOffsets.set(ev.id, chosenOffset);
     this.floatingTexts.push(ev);
+    this.projectFloatingText(ev);
+    this.resolveFloatingTextOverlaps();
   }
 
   private updateFloatingTexts(dt: number): void {
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.age += dt;
-      ft.worldY += dt * 1.45;
+      ft.worldY += dt * (ft.scale >= 1.25 ? 1.05 : 1.45);
       if (ft.age >= ft.duration) {
         this.floatingTexts.splice(i, 1);
+        this.floatingTextSlotOffsets.delete(ft.id);
       } else {
         this.projectFloatingText(ft);
       }
     }
+    this.resolveFloatingTextOverlaps();
   }
 
   private updateFloatingTextProjections(): void {
     for (const ft of this.floatingTexts) {
       this.projectFloatingText(ft);
     }
+    this.resolveFloatingTextOverlaps();
   }
 
   private projectFloatingText(ft: FloatingTextEvent): void {
@@ -8239,8 +8499,63 @@ export class GameEngine implements IGameController {
     const width = this.container.clientWidth || window.innerWidth || 1280;
     const height = this.container.clientHeight || window.innerHeight || 720;
     ft.screenX = (TEMP_VEC3_B.x * 0.5 + 0.5) * width;
-    ft.screenY = (-TEMP_VEC3_B.y * 0.5 + 0.5) * height;
-    ft.visible = inFront && ft.screenX >= -60 && ft.screenX <= width + 60 && ft.screenY >= -40 && ft.screenY <= height + 40;
+    ft.screenY =
+      (-TEMP_VEC3_B.y * 0.5 + 0.5) * height +
+      (this.floatingTextSlotOffsets.get(ft.id) ?? 0);
+    // Keep floating labels clear of the center wave banner while active
+    if (
+      this.bannerTimer > 0 &&
+      Math.abs(ft.screenX - width * 0.5) < width * 0.24 &&
+      ft.screenY > height * 0.18 &&
+      ft.screenY < height * 0.37
+    ) {
+      ft.screenY = ft.screenY < height * 0.275 ? height * 0.165 : height * 0.39;
+    }
+    ft.visible =
+      inFront &&
+      ft.screenX >= -60 &&
+      ft.screenX <= width + 60 &&
+      ft.screenY >= -40 &&
+      ft.screenY <= height + 40;
+  }
+
+  private resolveFloatingTextOverlaps(): void {
+    if (this.floatingTexts.length < 2) return;
+    const height = this.container.clientHeight || window.innerHeight || 720;
+    const placed: Array<{ ft: FloatingTextEvent; halfW: number }> = [];
+
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
+      if (!ft.visible) continue;
+      const halfW = this.estimateFloatingTextHalfWidth(ft);
+
+      // Push colliding newer labels into distinct vertical rows (min >= 34px for large/celebration labels)
+      for (let pass = 0; pass < 6; pass++) {
+        let shifted = false;
+        for (let j = 0; j < placed.length; j++) {
+          const other = placed[j];
+          if (Math.abs(other.ft.screenX - ft.screenX) >= halfW + other.halfW) {
+            continue;
+          }
+          const minSepY =
+            ft.scale >= 1.15 || other.ft.scale >= 1.15 ? 34 : 24;
+          const dy = ft.screenY - other.ft.screenY;
+          if (Math.abs(dy) < minSepY) {
+            // Prefer stacking downward cleanly beneath active top banners, or upward near viewport bottom
+            const preferDown =
+              other.ft.screenY < height * 0.72 ? dy >= 0 || other.ft.screenY < height * 0.42 : dy > 0;
+            ft.screenY = preferDown
+              ? other.ft.screenY + minSepY
+              : other.ft.screenY - minSepY;
+            ft.screenY = clamp(ft.screenY, 26, height - 26);
+            shifted = true;
+          }
+        }
+        if (!shifted) break;
+      }
+
+      placed.push({ ft, halfW });
+    }
   }
 
   // ==========================================================================
@@ -9837,6 +10152,7 @@ export class GameEngine implements IGameController {
     this.playerDmgSamples = [];
     this.towerDmgSamples = [];
     this.floatingTexts = [];
+    this.floatingTextSlotOffsets.clear();
     this.activeSpawnGroups = [];
     this.powerGridVisuals.rebuildLinks([]);
     this.clearWaveWarningChevrons();

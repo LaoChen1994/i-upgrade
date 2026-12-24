@@ -46,6 +46,7 @@ import type {
 import {
   ARMORY_SLOT_ORDER,
   DIFFICULTY_BADGES,
+  DRAFT_TAG_ART,
   EVOLUTION_STAGE_LABELS,
   GEAR_SET_SHORT_NAMES,
   GEAR_SLOT_ICONS,
@@ -587,6 +588,7 @@ export function renderDraftCardsHtml(
           data-draft-index="${index}"
           data-testid="draft-card-${index}"
         >
+          <div class="draft-top-beam"></div>
           <div class="draft-card-glow"></div>
           ${recommendBannerHtml}
           <div class="draft-card-top">
@@ -595,11 +597,14 @@ export function renderDraftCardsHtml(
             <span class="draft-key mono">[${index + 1}]</span>
           </div>
 
-          <div class="draft-card-head">
-            <div class="draft-card-name">${escapeHtml(cfg.name)}</div>
-            <div class="draft-card-meta mono">
-              <span>${escapeHtml(cfg.callsign)}</span>
-              ${ownedStacks > 0 ? `<span class="stack-pill">已有 ${ownedStacks}/${cfg.maxStacks}</span>` : `<span class="stack-pill muted">上限 ${cfg.maxStacks}</span>`}
+          <div class="draft-card-hero">
+            <div class="draft-card-art" aria-hidden="true">${DRAFT_TAG_ART[cfg.tag]}</div>
+            <div class="draft-card-head">
+              <div class="draft-card-name">${escapeHtml(cfg.name)}</div>
+              <div class="draft-card-meta mono">
+                <span>${escapeHtml(cfg.callsign)}</span>
+                ${ownedStacks > 0 ? `<span class="stack-pill">已有 ${ownedStacks}/${cfg.maxStacks}</span>` : `<span class="stack-pill muted">上限 ${cfg.maxStacks}</span>`}
+              </div>
             </div>
           </div>
 
@@ -623,7 +628,7 @@ export function renderDraftCardsHtml(
           </div>
 
           <div class="draft-card-flavor">“${escapeHtml(cfg.flavorText)}”</div>
-          <div class="draft-card-cta mono">选这张 [按 ${index + 1}]</div>
+          <div class="draft-card-cta mono">装配协议 // [按 ${index + 1}]</div>
         </button>
       `;
     })

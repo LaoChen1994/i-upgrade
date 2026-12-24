@@ -4,9 +4,16 @@
 // ============================================================================
 
 import {
+  BOSS_ENCOUNTER_COMMS,
+  MECH_ARIA_BRIEFINGS,
+  MECH_BOSS_RESPONSE_COMMS,
+  MECH_DEPLOYMENT_COMMS,
   NARRATIVE_TRANSMISSIONS,
+  type BossEncounterId,
   type FieldLogEntry,
+  type MechId,
   type NarrativeTransmission,
+  type ScriptedRadioLine,
   type TransmissionTrigger,
 } from '../data';
 
@@ -27,16 +34,57 @@ export class NarrativeManager {
   private logToastQueue: Array<{ log: FieldLogEntry; durationSec: number }> = [];
 
   private customSeq = 0;
+  private firedBossEncounterKeys = new Set<string>();
 
   public reset(): void {
     this.activeTransmission = null;
     this.activeTimer = 0;
     this.queue = [];
     this.firedIds.clear();
+    this.firedBossEncounterKeys.clear();
     this.activeLogToast = null;
     this.logToastTimer = 0;
     this.logToastQueue = [];
     this.customSeq = 0;
+  }
+
+  public triggerMechDeployment(mechId: MechId): void {
+    const pilotLine = MECH_DEPLOYMENT_COMMS[mechId] ?? MECH_DEPLOYMENT_COMMS.echo7;
+    const ariaBrief = MECH_ARIA_BRIEFINGS[mechId] ?? MECH_ARIA_BRIEFINGS.echo7;
+
+    if (!this.firedIds.has(pilotLine.id)) {
+      this.firedIds.add(pilotLine.id);
+      this.enqueueTransmission(this.toTransmission(pilotLine, 'intro'));
+    }
+    if (!this.firedIds.has(ariaBrief.id)) {
+      this.firedIds.add(ariaBrief.id);
+      this.enqueueTransmission(this.toTransmission(ariaBrief, 'intro'));
+    }
+  }
+
+  public triggerBossEncounter(
+    bossId: BossEncounterId,
+    mechId: MechId,
+    waveNumber?: number
+  ): void {
+    const bossLine = BOSS_ENCOUNTER_COMMS[bossId];
+    if (!bossLine) return;
+
+    const dedupeKey = `${bossId}:${waveNumber ?? 0}`;
+    if (this.firedBossEncounterKeys.has(dedupeKey)) return;
+    this.firedBossEncounterKeys.add(dedupeKey);
+
+    // Clear stale non-urgent chatter so the boss warning + pilot retort play cleanly
+    this.queue = this.queue.filter((item) => item.priority === 'urgent');
+
+    const suffix = waveNumber !== undefined ? `_w${waveNumber}` : `_${++this.customSeq}`;
+    this.enqueueTransmission(this.toTransmission(bossLine, 'wave_start', suffix));
+
+    const mechResponses = MECH_BOSS_RESPONSE_COMMS[mechId] ?? MECH_BOSS_RESPONSE_COMMS.echo7;
+    const pilotRetort = mechResponses[bossId];
+    if (pilotRetort) {
+      this.enqueueTransmission(this.toTransmission(pilotRetort, 'wave_start', suffix));
+    }
   }
 
   public trigger(trigger: TransmissionTrigger, waveNumber?: number): void {
@@ -143,6 +191,22 @@ export class NarrativeManager {
   public dismissTransmission(): void {
     if (!this.activeTransmission) return;
     this.advanceTransmissionQueue();
+  }
+
+  private toTransmission(
+    line: ScriptedRadioLine,
+    trigger: TransmissionTrigger,
+    idSuffix = ''
+  ): NarrativeTransmission {
+    return {
+      id: `${line.id}${idSuffix}`,
+      speaker: line.speaker,
+      speakerTitle: line.speakerTitle,
+      trigger,
+      text: line.text,
+      durationSec: line.durationSec,
+      priority: line.priority,
+    };
   }
 
   private resolveTransmission(

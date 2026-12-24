@@ -1,7 +1,7 @@
 // ============================================================================
 // LAST BEACON: ASHES OF TERRA (《最后信标：地球余烬》)
-// Sculpted Biomechanical 3D Alien Enemies & Monumental Bosses (6 Regular + 3 Bosses)
-// Zero External Assets — 100% Procedural Sculpted Geometries, PBR Chitin & GLSL Shaders
+// AAA Procedural Hard-Surface & Biomechanical Creature Sculpting
+// 6 Regular Swarm Archetypes + 3 Colossal Bosses — Zero External Assets
 // ============================================================================
 
 import * as THREE from 'three';
@@ -21,11 +21,13 @@ import { getChitinPBR, getGlowSpriteTexture } from './textures';
 import { createEnergyCoreMaterial, createHoloShieldMaterial } from './shaders';
 
 // ============================================================================
-// Procedural Geometry & Shadow Cache (Shared Across Instances for 60 FPS)
+// Shared Geometry, Texture & Non-Flashable Material Caches (Zero GC Spikes)
 // ============================================================================
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
-let softShadowTex: THREE.CanvasTexture | null = null;
+const sharedMatCache = new Map<string, THREE.Material>();
+let contactShadowTex: THREE.CanvasTexture | null = null;
+let magmaGroundAuraTex: THREE.CanvasTexture | null = null;
 
 function cachedGeo(key: string, factory: () => THREE.BufferGeometry): THREE.BufferGeometry {
   const existing = geoCache.get(key);
@@ -35,69 +37,452 @@ function cachedGeo(key: string, factory: () => THREE.BufferGeometry): THREE.Buff
   return created;
 }
 
-/** Soft radial dark shadow decal for flying enemies (zero hard circular edge) */
-function getSoftGroundShadowTexture(): THREE.CanvasTexture {
-  if (softShadowTex) return softShadowTex;
-  const size = 64;
+function cachedMat<T extends THREE.Material>(key: string, factory: () => T): T {
+  const existing = sharedMatCache.get(key);
+  if (existing) return existing as T;
+  const created = factory();
+  sharedMatCache.set(key, created);
+  return created;
+}
+
+/** Soft radial dark contact shadow disc texture grounded beneath every unit (y = 0.03) */
+function getContactShadowTexture(): THREE.CanvasTexture {
+  if (contactShadowTex) return contactShadowTex;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const half = size * 0.5;
-    const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-    grad.addColorStop(0.0, 'rgba(6, 5, 10, 0.62)');
-    grad.addColorStop(0.55, 'rgba(6, 5, 10, 0.32)');
-    grad.addColorStop(0.85, 'rgba(6, 5, 10, 0.08)');
-    grad.addColorStop(1.0, 'rgba(6, 5, 10, 0.0)');
+    const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
+    grad.addColorStop(0.0, 'rgba(4, 3, 8, 0.92)');
+    grad.addColorStop(0.38, 'rgba(6, 5, 11, 0.68)');
+    grad.addColorStop(0.68, 'rgba(6, 5, 11, 0.28)');
+    grad.addColorStop(0.88, 'rgba(6, 5, 11, 0.07)');
+    grad.addColorStop(1.0, 'rgba(6, 5, 11, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  softShadowTex = tex;
+  contactShadowTex = tex;
   return tex;
 }
 
+/** Subtle radial volcanic magma heat-pool aura for Rift Behemoth's scorched footprint */
+function getMagmaAuraTexture(): THREE.CanvasTexture {
+  if (magmaGroundAuraTex) return magmaGroundAuraTex;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 6, half, half, half);
+    grad.addColorStop(0.0, 'rgba(255, 110, 20, 0.75)');
+    grad.addColorStop(0.32, 'rgba(239, 68, 68, 0.45)');
+    grad.addColorStop(0.62, 'rgba(185, 28, 28, 0.16)');
+    grad.addColorStop(0.85, 'rgba(127, 29, 29, 0.04)');
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  magmaGroundAuraTex = tex;
+  return tex;
+}
+
+function getContactShadowMaterial(isFlying: boolean, isBoss: boolean): THREE.MeshBasicMaterial {
+  const key = `contact_shadow_${isFlying ? 'fly' : 'gnd'}_${isBoss ? 'boss' : 'std'}`;
+  const opacity = isFlying ? (isBoss ? 0.56 : 0.48) : isBoss ? 0.62 : 0.56;
+  return cachedMat(
+    key,
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getContactShadowTexture(),
+        transparent: true,
+        opacity,
+        depthWrite: false,
+      })
+  );
+}
+
 // ============================================================================
-// Organic-Biomechanical Sculpting Geometry Builders
+// Procedural Hard-Surface & Faceted Chitin Sculpting Toolkit
 // ============================================================================
 
+/** Converts a BufferGeometry to crisp flat-faceted hard-surface normals (zero clay smoothing) */
+function toFaceted(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+  if (nonIdx !== geo) geo.dispose();
+  nonIdx.computeVertexNormals();
+  return nonIdx;
+}
+
 /**
- * Creates a smooth organic LatheGeometry from [radius, y] profile points.
- * Supports optional non-uniform axis scaling before baking normals.
+ * Faceted LatheGeometry for armored pods, segmented abdomens, bio-mortar chambers,
+ * horned skull vaults, and limb segments. Uses crisp angular sides (6–10) instead of smooth balls.
  */
-function createLatheProfile(
+function createFacetedPodGeo(
   profile: Array<[number, number]>,
-  segments = 12,
-  scale: [number, number, number] = [1, 1, 1]
+  segments = 8,
+  scale: [number, number, number] = [1, 1, 1],
+  faceted = true
 ): THREE.BufferGeometry {
-  // LatheGeometry requires ascending Y order for outward-facing triangle winding
   const ordered =
     profile.length >= 2 && profile[0][1] > profile[profile.length - 1][1]
       ? [...profile].reverse()
       : profile;
   const pts = ordered.map(([r, y]) => new THREE.Vector2(Math.max(0.001, r), y));
-  const geo = new THREE.LatheGeometry(pts, segments);
+  let geo: THREE.BufferGeometry = new THREE.LatheGeometry(pts, segments);
   if (scale[0] !== 1 || scale[1] !== 1 || scale[2] !== 1) {
     geo.scale(scale[0], scale[1], scale[2]);
   }
-  geo.computeVertexNormals();
+  if (faceted) {
+    geo = toFaceted(geo);
+  } else {
+    geo.computeVertexNormals();
+  }
   return geo;
 }
 
 /**
- * Sweeps a tapered, optionally oval/ridged cross-section along a 3D CatmullRomCurve3.
- * Produces organic curved horns, mandibles, articulated insect legs, sternum ribs,
- * wing bone-spars, and tapering tentacles with clean UVs and smooth vertex normals.
+ * Extrudes an angular polygonal armor plate with crisp 45-degree bevels,
+ * lays it into the XZ plane (+Y shape -> +Z forward), and sculpts an arch + central dorsal keel.
+ */
+function createBeveledPlateGeo(
+  outlineXZ: Array<[number, number]>,
+  thickness: number,
+  opts: {
+    bevelThickness?: number;
+    bevelSize?: number;
+    archX?: number;
+    archZ?: number;
+    ridgeHeight?: number;
+    faceted?: boolean;
+  } = {}
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  let maxX = 0.001;
+  let maxZ = 0.001;
+  for (let i = 0; i < outlineXZ.length; i++) {
+    const [x, z] = outlineXZ[i];
+    maxX = Math.max(maxX, Math.abs(x));
+    maxZ = Math.max(maxZ, Math.abs(z));
+    if (i === 0) shape.moveTo(x, z);
+    else shape.lineTo(x, z);
+  }
+  shape.closePath();
+
+  const bThick = opts.bevelThickness ?? Math.min(thickness * 0.45, 0.045);
+  const bSize = opts.bevelSize ?? Math.min(maxX * 0.08, 0.045);
+
+  let geo: THREE.BufferGeometry = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: bThick,
+    bevelSize: bSize,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.rotateX(Math.PI / 2);
+
+  const archX = opts.archX ?? 0;
+  const archZ = opts.archZ ?? 0;
+  const ridge = opts.ridgeHeight ?? 0;
+  if (archX !== 0 || archZ !== 0 || ridge !== 0) {
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const nx = x / maxX;
+      const nz = z / maxZ;
+      const keel = Math.max(0, 1 - Math.abs(nx) * 1.9) * ridge;
+      const bendY = -nx * nx * archX - nz * nz * archZ + keel;
+      pos.setY(i, y + bendY);
+    }
+    pos.needsUpdate = true;
+  }
+
+  return opts.faceted !== false ? toFaceted(geo) : (geo.computeVertexNormals(), geo);
+}
+
+/**
+ * Convenience builder for hexagonal/chevron beveled dorsal carapace & pauldron armor plates.
+ * Front (+Z) tapers into a crisp prow wedge; sides flare into armored facets; rear notches cleanly.
+ */
+function createChevronArmorPlateGeo(
+  width: number,
+  length: number,
+  thickness: number,
+  archX: number,
+  archZ: number,
+  frontTaper = 0.62,
+  rearTaper = 0.78,
+  ridgeHeight = 0.08,
+  rearNotch = 0.14
+): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const hl = length * 0.5;
+  const pts: Array<[number, number]> = [
+    [0, hl],
+    [hw * frontTaper, hl * 0.64],
+    [hw, hl * 0.08],
+    [hw * rearTaper, -hl * 0.84],
+    [hw * 0.28, -hl],
+    [0, -hl * (1 - rearNotch)],
+    [-hw * 0.28, -hl],
+    [-hw * rearTaper, -hl * 0.84],
+    [-hw, hl * 0.08],
+    [-hw * frontTaper, hl * 0.64],
+  ];
+  return createBeveledPlateGeo(pts, thickness, {
+    bevelThickness: Math.min(thickness * 0.42, 0.055),
+    bevelSize: Math.min(width * 0.055, 0.055),
+    archX,
+    archZ,
+    ridgeHeight,
+    faceted: true,
+  });
+}
+
+/**
+ * Tapered chamfered octagonal hard-surface armor housing (for kaiju siege gauntlets,
+ * rhino battering rams, armored shins, war-titan cuirass blocks, and weapon barrels).
+ * Vertically oriented from y = 0 down to y = -height (or centered if centered = true).
+ */
+function createBeveledArmorBlockGeo(
+  topW: number,
+  botW: number,
+  topD: number,
+  botD: number,
+  height: number,
+  chamfer = 0.24,
+  centered = false
+): THREE.BufferGeometry {
+  const c = Math.max(0.05, Math.min(0.45, chamfer));
+  const ring = (w: number, d: number, y: number): Array<[number, number, number]> => {
+    const hw = w * 0.5;
+    const hd = d * 0.5;
+    const cw = hw * (1 - c);
+    const cd = hd * (1 - c);
+    return [
+      [-cw, y, hd],
+      [cw, y, hd],
+      [hw, y, cd],
+      [hw, y, -cd],
+      [cw, y, -hd],
+      [-cw, y, -hd],
+      [-hw, y, -cd],
+      [-hw, y, cd],
+    ];
+  };
+
+  const yTop = centered ? height * 0.5 : 0;
+  const yBot = centered ? -height * 0.5 : -height;
+  const bevH = Math.min(height * 0.14, 0.08);
+  const topBevelScale = 0.86;
+  const botBevelScale = 0.84;
+
+  const rings = [
+    ring(topW * topBevelScale, topD * topBevelScale, yTop),
+    ring(topW, topD, yTop - bevH),
+    ring(botW, botD, yBot + bevH),
+    ring(botW * botBevelScale, botD * botBevelScale, yBot),
+  ];
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const n = 8;
+
+  for (let r = 0; r < rings.length; r++) {
+    const vCoord = r / (rings.length - 1);
+    for (let i = 0; i < n; i++) {
+      const [x, y, z] = rings[r][i];
+      positions.push(x, y, z);
+      uvs.push(i / n, vCoord);
+    }
+  }
+
+  for (let r = 0; r < rings.length - 1; r++) {
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      const a = r * n + i;
+      const b = r * n + next;
+      const cIdx = (r + 1) * n + next;
+      const d = (r + 1) * n + i;
+      indices.push(a, d, b);
+      indices.push(b, d, cIdx);
+    }
+  }
+
+  // Top cap
+  const topCenter = positions.length / 3;
+  positions.push(0, yTop, 0);
+  uvs.push(0.5, 0.5);
+  for (let i = 0; i < n; i++) {
+    indices.push(topCenter, i, (i + 1) % n);
+  }
+
+  // Bottom cap
+  const botCenter = positions.length / 3;
+  const botStart = (rings.length - 1) * n;
+  positions.push(0, yBot, 0);
+  uvs.push(0.5, 0.5);
+  for (let i = 0; i < n; i++) {
+    indices.push(botCenter, botStart + ((i + 1) % n), botStart + i);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return toFaceted(geo);
+}
+
+/**
+ * Extrudes an angular, razor-sharp beveled biomechanical scythe blade, dorsal fin,
+ * mandible fang, or celestial war-glaive extending along +Z (blade plane in YZ, thin in X).
+ */
+function createBeveledScytheGeo(
+  length: number,
+  width: number,
+  thickness: number,
+  hookDrop = 0.24,
+  serrated = false
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, width * 0.34);
+  shape.lineTo(length * 0.34, width * 0.52);
+  shape.lineTo(length * 0.72, width * 0.32);
+  shape.lineTo(length, -hookDrop * length);
+  if (serrated) {
+    shape.lineTo(length * 0.76, -width * 0.08 - hookDrop * length * 0.35);
+    shape.lineTo(length * 0.68, width * 0.04);
+    shape.lineTo(length * 0.46, -width * 0.16);
+    shape.lineTo(length * 0.38, -width * 0.04);
+    shape.lineTo(length * 0.16, -width * 0.34);
+  } else {
+    shape.lineTo(length * 0.64, -width * 0.04 - hookDrop * length * 0.25);
+    shape.lineTo(length * 0.22, -width * 0.34);
+  }
+  shape.lineTo(0, -width * 0.24);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.48,
+    bevelSize: Math.min(width * 0.14, 0.028),
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.rotateY(-Math.PI / 2);
+  return toFaceted(geo);
+}
+
+/**
+ * Faceted angular volcanic crystal spike or swept chitin horn extending along +Y
+ * with optional forward/backward lean along Z and lateral curve along X.
+ */
+function createJaggedSpikeGeo(
+  height: number,
+  baseRadius: number,
+  leanZ = 0,
+  leanX = 0,
+  sides = 5
+): THREE.BufferGeometry {
+  const profile: Array<[number, number]> = [
+    [baseRadius * 0.92, 0.0],
+    [baseRadius, height * 0.16],
+    [baseRadius * 0.72, height * 0.52],
+    [baseRadius * 0.32, height * 0.82],
+    [0.004, height],
+  ];
+  const geo = createFacetedPodGeo(profile, sides, [1.0, 1.0, 1.22], true);
+  if (leanZ !== 0 || leanX !== 0) {
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const t = Math.max(0, y / Math.max(0.001, height));
+      const curve = t * t;
+      pos.setZ(i, pos.getZ(i) + leanZ * curve);
+      pos.setX(i, pos.getX(i) + leanX * curve);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+  return geo;
+}
+
+/**
+ * Sharp multi-faceted biomechanical wing-blade extending along +X (mirror with scale.x = -1).
+ * Features a crisp swept leading edge, notched trailing vane, and beveled dihedral profile.
+ */
+function createBeveledWingBladeGeo(
+  span: number,
+  chord: number,
+  thickness: number,
+  sweepBack = 0.36,
+  camber = 0.14
+): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, chord * 0.4);
+  shape.lineTo(span * 0.38, chord * 0.52);
+  shape.lineTo(span * 0.76, chord * 0.16 - sweepBack * span * 0.45);
+  shape.lineTo(span, -sweepBack * span);
+  shape.lineTo(span * 0.72, -chord * 0.36 - sweepBack * span * 0.55);
+  shape.lineTo(span * 0.56, -chord * 0.22 - sweepBack * span * 0.32);
+  shape.lineTo(span * 0.24, -chord * 0.44);
+  shape.lineTo(0, -chord * 0.34);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: thickness * 0.44,
+    bevelSize: Math.min(chord * 0.055, 0.025),
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+
+  geo.translate(0, 0, -thickness * 0.5);
+  geo.rotateX(Math.PI / 2);
+
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const u = Math.max(0, Math.min(1, x / Math.max(0.001, span)));
+    const arch = Math.sin(u * Math.PI) * camber - u * u * camber * 0.38;
+    pos.setY(i, y + arch);
+  }
+  pos.needsUpdate = true;
+  return toFaceted(geo);
+}
+
+/**
+ * Sweeps a faceted angular cross-section (5–6 sides by default) along a 3D CatmullRomCurve3.
+ * Produces sharp chitinous curved horns, articulated insect limbs, bone ribs, and tentacles.
  */
 function createTaperedTubeGeo(
   controlPoints: Array<[number, number, number]>,
   radiusFn: (t: number) => number,
-  tubularSegs = 10,
-  radialSegs = 7,
-  aspect: [number, number] = [1, 1]
+  tubularSegs = 9,
+  radialSegs = 5,
+  aspect: [number, number] = [1, 1],
+  faceted = true
 ): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(
     controlPoints.map(([x, y, z]) => new THREE.Vector3(x, y, z))
@@ -137,13 +522,11 @@ function createTaperedTubeGeo(
       const b = (i + 1) * ringStride + j;
       const c = (i + 1) * ringStride + (j + 1);
       const d = i * ringStride + (j + 1);
-      // Outward-facing winding: (+dTheta) x (+T) = +N
       indices.push(a, d, b);
       indices.push(b, d, c);
     }
   }
 
-  // Cap start and end cleanly if radius is non-trivial
   const startCenterIdx = positions.length / 3;
   const pStart = curve.getPointAt(0);
   positions.push(pStart.x, pStart.y, pStart.z);
@@ -165,164 +548,35 @@ function createTaperedTubeGeo(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Creates a double-curved, beveled overlapping carapace shell plate (for dorsal armor,
- * shoulder pauldrons, brow shields, and overlapping beetle elytra).
- * Lies roughly in XZ plane, arched smoothly along X and curved longitudinally along Z.
- */
-function createCurvedCarapacePlateGeo(
-  width: number,
-  length: number,
-  thickness: number,
-  archX: number,
-  archZ: number,
-  taperFront = 0.72,
-  taperBack = 0.85
-): THREE.BufferGeometry {
-  const hw = width * 0.5;
-  const hl = length * 0.5;
-
-  const shape = new THREE.Shape();
-  shape.moveTo(0, hl);
-  shape.quadraticCurveTo(hw * taperFront, hl * 0.85, hw, 0);
-  shape.quadraticCurveTo(hw * taperBack, -hl * 0.85, 0, -hl);
-  shape.quadraticCurveTo(-hw * taperBack, -hl * 0.85, -hw, 0);
-  shape.quadraticCurveTo(-hw * taperFront, hl * 0.85, 0, hl);
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: Math.min(thickness * 0.45, 0.045),
-    bevelSize: Math.min(width * 0.06, 0.045),
-    bevelSegments: 2,
-    curveSegments: 8,
-  });
-
-  // Center extrusion depth and rotate flat into XZ plane (shape +Y becomes +Z)
-  geo.translate(0, 0, -thickness * 0.5);
-  geo.rotateX(Math.PI / 2);
-
-  // Bend smoothly into an organic convex dome with subtle central dorsal ridge
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const nx = x / Math.max(0.001, hw);
-    const nz = z / Math.max(0.001, hl);
-    const ridgeBoost = Math.max(0, 1 - Math.abs(nx) * 2.2) * thickness * 0.35;
-    const bendY = -nx * nx * archX - nz * nz * archZ + ridgeBoost;
-    pos.setY(i, y + bendY);
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Creates a swept, razor-sharp curved biomechanical scythe blade or dorsal fin
- * extending primarily along +Z (blade plane in YZ, thin along X).
- */
-function createScytheBladeGeo(
-  length: number,
-  width: number,
-  thickness: number,
-  hookDrop = 0.25
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, width * 0.35);
-  shape.quadraticCurveTo(length * 0.52, width * 0.58, length, -hookDrop * length);
-  shape.quadraticCurveTo(length * 0.58, -width * 0.05, length * 0.18, -width * 0.38);
-  shape.lineTo(0, -width * 0.25);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: thickness * 0.48,
-    bevelSize: Math.min(width * 0.14, 0.03),
-    bevelSegments: 2,
-    curveSegments: 10,
-  });
-
-  geo.translate(0, 0, -thickness * 0.5);
-  // Rotate so shape +X runs along +Z, thickness runs along X
-  geo.rotateY(-Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Creates a swept manta / bio-wasp organic wing fin extending along +X (mirror with scale.x = -1).
- */
-function createWingFinGeo(
-  span: number,
-  chord: number,
-  thickness: number,
-  sweepBack = 0.38,
-  camber = 0.14
-): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  shape.moveTo(0, chord * 0.42);
-  shape.quadraticCurveTo(span * 0.45, chord * 0.56, span, -sweepBack * span);
-  shape.quadraticCurveTo(span * 0.68, -chord * 0.34 - sweepBack * span * 0.45, span * 0.25, -chord * 0.44);
-  shape.lineTo(0, -chord * 0.36);
-  shape.closePath();
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: thickness,
-    bevelEnabled: true,
-    bevelThickness: thickness * 0.4,
-    bevelSize: Math.min(chord * 0.06, 0.025),
-    bevelSegments: 1,
-    curveSegments: 8,
-  });
-
-  geo.translate(0, 0, -thickness * 0.5);
-  // Pure rotation (+90° around X) preserves outward winding: shape +X stays +X, shape +Y becomes +Z
-  geo.rotateX(Math.PI / 2);
-
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const u = Math.max(0, Math.min(1, x / Math.max(0.001, span)));
-    const arch = Math.sin(u * Math.PI) * camber - u * u * camber * 0.35;
-    pos.setY(i, y + arch);
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
+  return faceted ? toFaceted(geo) : (geo.computeVertexNormals(), geo);
 }
 
 // ============================================================================
-// Material Factory Helpers (IBL Glossy Chitin + HDR Bioluminescence)
+// Material Palette Factory (PBR Obsidian Chitin + Gunmetal Frame + HDR Glow)
 // ============================================================================
 
 interface EnemyPalette {
-  /** Primary glossy obsidian carapace (flashable) */
+  /** Primary glossy obsidian carapace (flashable per-instance) */
   obsidian: THREE.MeshStandardMaterial;
-  /** Secondary sculpted chitin / joint armor (flashable) */
+  /** Secondary sculpted chitin / bone armor (flashable per-instance) */
   chitin: THREE.MeshStandardMaterial;
-  /** Recessed darker joint sinew / bone (flashable) */
-  sinew: THREE.MeshStandardMaterial;
-  /** HDR bioluminescent accent veins & blades (NOT flashable so glow never washes out!) */
+  /** Dark gunmetal/basalt inner frame (flashable per-instance) */
+  frame: THREE.MeshStandardMaterial;
+  /** HDR bioluminescent accent seams & vents (shared & cached, NOT flashable) */
   glow: THREE.MeshStandardMaterial;
-  /** Blazing HDR eye / hot core material (NOT flashable) */
+  /** Blazing HDR recessed eyes & weakspots (shared & cached, NOT flashable) */
   eye: THREE.MeshStandardMaterial;
 }
 
 function createEnemyPalette(
+  cacheTag: string,
   flashables: FlashableMatEntry[],
   opts: {
     obsidianBase: string;
     obsidianVein: string;
     chitinBase: string;
     chitinVein: string;
+    frameHex?: string;
     glowHex: string;
     eyeHex?: string;
     glowIntensity?: number;
@@ -340,10 +594,11 @@ function createEnemyPalette(
       color: '#ffffff',
       map: obsPbr.map,
       bumpMap: obsPbr.bumpMap,
-      bumpScale: 0.085,
+      bumpScale: 0.09,
       roughnessMap: obsPbr.roughnessMap,
-      roughness: opts.obsidianRoughness ?? 0.28,
-      metalness: opts.metalness ?? 0.46,
+      emissive: 0x000000,
+      roughness: opts.obsidianRoughness ?? 0.34,
+      metalness: opts.metalness ?? 0.48,
     })
   );
 
@@ -353,44 +608,56 @@ function createEnemyPalette(
       color: '#ffffff',
       map: chiPbr.map,
       bumpMap: chiPbr.bumpMap,
-      bumpScale: 0.065,
+      bumpScale: 0.07,
       roughnessMap: chiPbr.roughnessMap,
-      roughness: 0.36,
-      metalness: 0.34,
+      emissive: 0x000000,
+      roughness: 0.4,
+      metalness: 0.38,
     })
   );
 
-  const sinew = registerFlashable(
+  const frame = registerFlashable(
     flashables,
     new THREE.MeshStandardMaterial({
-      color: '#181421',
-      roughness: 0.56,
-      metalness: 0.22,
+      color: opts.frameHex ?? '#1a202c',
+      emissive: 0x000000,
+      roughness: 0.46,
+      metalness: 0.62,
     })
   );
 
-  const glow = new THREE.MeshStandardMaterial({
-    color: opts.glowHex,
-    emissive: opts.glowHex,
-    emissiveIntensity: opts.glowIntensity ?? 1.85,
-    roughness: 0.2,
-    metalness: 0.1,
-  });
+  const glowIntensity = opts.glowIntensity ?? 2.05;
+  const glow = cachedMat(
+    `glow_${cacheTag}_${opts.glowHex}_${glowIntensity}`,
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: opts.glowHex,
+        emissive: opts.glowHex,
+        emissiveIntensity: glowIntensity,
+        roughness: 0.18,
+        metalness: 0.1,
+      })
+  );
 
   const eyeColor = opts.eyeHex ?? opts.glowHex;
-  const eye = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    emissive: eyeColor,
-    emissiveIntensity: opts.eyeIntensity ?? 2.25,
-    roughness: 0.14,
-    metalness: 0.05,
-  });
+  const eyeIntensity = opts.eyeIntensity ?? 2.4;
+  const eye = cachedMat(
+    `eye_${cacheTag}_${eyeColor}_${eyeIntensity}`,
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        emissive: eyeColor,
+        emissiveIntensity: eyeIntensity,
+        roughness: 0.12,
+        metalness: 0.05,
+      })
+  );
 
-  return { obsidian, chitin, sinew, glow, eye };
+  return { obsidian, chitin, frame, glow, eye };
 }
 
 // ============================================================================
-// Articulated 2-Segment Insect/Walker Leg Helper
+// Articulated 2-Segment Faceted Insect / Walker Leg Helper
 // ============================================================================
 
 interface ArticulatedLegRef {
@@ -429,12 +696,12 @@ function buildArticulatedLeg(
   knee.position.set(opts.side * opts.kneePos[0], opts.kneePos[1], opts.kneePos[2]);
 
   if (opts.jointMat) {
-    const jointOrb = new THREE.Mesh(
-      cachedGeo('leg_joint_orb', () => new THREE.SphereGeometry(1, 7, 6)),
+    const jointGem = new THREE.Mesh(
+      cachedGeo('leg_joint_oct', () => new THREE.OctahedronGeometry(1, 0)),
       opts.jointMat
     );
-    jointOrb.scale.setScalar(opts.jointRadius ?? 0.065);
-    knee.add(jointOrb);
+    jointGem.scale.setScalar(opts.jointRadius ?? 0.062);
+    knee.add(jointGem);
   }
 
   const tibia = new THREE.Mesh(opts.tibiaGeo, opts.tibiaMat);
@@ -455,7 +722,7 @@ function buildArticulatedLeg(
 }
 
 // ============================================================================
-// Main Export: Create Any of the 9 Sculpted Biomechanical Enemy Visual Rigs
+// Main Export: Create Any of the 9 AAA Sculpted Enemy & Boss Rigs
 // ============================================================================
 
 export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
@@ -471,25 +738,19 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
   const noShadowMeshes: THREE.Object3D[] = [];
   const animators: Array<(time: number, dt: number, moveSpeed: number) => void> = [];
 
-  // Soft radial ground shadow disc for flying enemies (crisp spatial readability)
-  if (cfg.isFlying) {
-    const shadowDisc = new THREE.Mesh(
-      cachedGeo('fly_shadow_plane', () => new THREE.PlaneGeometry(2, 2)),
-      new THREE.MeshBasicMaterial({
-        map: getSoftGroundShadowTexture(),
-        transparent: true,
-        opacity: cfg.isBoss ? 0.85 : 0.72,
-        depthWrite: false,
-      })
-    );
-    shadowDisc.rotation.x = -Math.PI / 2;
-    shadowDisc.position.y = 0.06;
-    const rad = cfg.collisionRadius * (cfg.isBoss ? 1.25 : 1.15);
-    shadowDisc.scale.set(rad, rad, 1);
-    shadowDisc.castShadow = false;
-    shadowDisc.receiveShadow = false;
-    group.add(shadowDisc);
-  }
+  // Grounded radial contact shadow disc beneath EVERY enemy and boss (y = 0.03)
+  const baseShadowRadius =
+    cfg.collisionRadius * (cfg.isFlying ? (cfg.isBoss ? 1.38 : 1.48) : cfg.isBoss ? 1.34 : 1.38);
+  const shadowDisc = new THREE.Mesh(
+    cachedGeo('unit_contact_shadow_plane', () => new THREE.PlaneGeometry(2, 2)),
+    getContactShadowMaterial(cfg.isFlying, cfg.isBoss)
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.y = 0.03;
+  shadowDisc.scale.set(baseShadowRadius, baseShadowRadius, 1);
+  shadowDisc.castShadow = false;
+  shadowDisc.receiveShadow = false;
+  group.add(shadowDisc);
 
   let hpBarY = 2.0;
   let hpBarWidth = cfg.isBoss ? 4.6 : 1.55;
@@ -497,79 +758,97 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
 
   switch (id) {
     // ========================================================================
-    // 1. SKITTERLING (虚空跳虫) — Sleek 6-legged void-raptor / arachnid
+    // 1. SKITTERLING (虚空爬虫) — Razor-Backed 6-Legged Chitinous Stalker
     // ========================================================================
     case 'skitterling': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#181c22',
+      const pal = createEnemyPalette('skit', flashables, {
+        obsidianBase: '#161b22',
         obsidianVein: '#22c55e',
-        chitinBase: '#1e2e24',
+        chitinBase: '#1e3026',
         chitinVein: '#4ade80',
+        frameHex: '#1a202c',
         glowHex: '#4ade80',
-        eyeHex: '#86efac',
-        glowIntensity: 1.9,
-        eyeIntensity: 2.35,
-        obsidianRoughness: 0.27,
-        metalness: 0.45,
+        eyeHex: '#a7f3d0',
+        glowIntensity: 2.05,
+        eyeIntensity: 2.5,
+        obsidianRoughness: 0.34,
+        metalness: 0.48,
       });
 
       const torsoGroup = new THREE.Group();
       bodyRoot.add(torsoGroup);
 
-      // Sculpted curved cephalothorax oriented horizontally along Z
-      const cephaloGeo = cachedGeo('skit_cephalo', () => {
-        const g = createLatheProfile(
+      // Dark gunmetal inner endoskeleton spine
+      const spineFrameGeo = cachedGeo('skit_inner_frame', () => {
+        const g = createFacetedPodGeo(
           [
-            [0.04, -0.34],
-            [0.24, -0.22],
-            [0.31, 0.0],
-            [0.27, 0.24],
-            [0.16, 0.42],
-            [0.04, 0.5],
+            [0.05, -0.45],
+            [0.2, -0.18],
+            [0.24, 0.12],
+            [0.18, 0.38],
+            [0.06, 0.48],
           ],
-          12,
-          [1.05, 1.0, 0.72]
+          6,
+          [1.0, 1.0, 0.62],
+          true
         );
         g.rotateX(Math.PI / 2);
         return g;
       });
-      const cephalo = new THREE.Mesh(cephaloGeo, pal.obsidian);
-      cephalo.position.set(0, 0.46, 0.12);
-      torsoGroup.add(cephalo);
+      const spineFrame = new THREE.Mesh(spineFrameGeo, pal.frame);
+      spineFrame.position.set(0, 0.42, 0.06);
+      torsoGroup.add(spineFrame);
 
-      // Overlapping dorsal chitin carapace plates on cephalothorax
-      const plateGeo = cachedGeo('skit_dorsal_plate', () =>
-        createCurvedCarapacePlateGeo(0.54, 0.42, 0.055, 0.15, 0.07, 0.65, 0.88)
+      // 3 Overlapping beveled chevron dorsal carapace plates + serrated dorsal razor spines
+      const dorsalPlateGeo = cachedGeo('skit_dorsal_chevron', () =>
+        createChevronArmorPlateGeo(0.62, 0.38, 0.055, 0.16, 0.06, 0.54, 0.86, 0.075, 0.2)
       );
-      for (let i = 0; i < 2; i++) {
-        const plate = new THREE.Mesh(plateGeo, pal.chitin);
-        plate.position.set(0, 0.64 - i * 0.04, 0.26 - i * 0.26);
-        plate.rotation.x = 0.14 - i * 0.2;
-        plate.scale.setScalar(1 - i * 0.08);
+      const dorsalRazorGeo = cachedGeo('skit_dorsal_razor', () =>
+        createBeveledScytheGeo(0.28, 0.12, 0.028, -0.22, false)
+      );
+      const seamGlowGeo = cachedGeo('skit_seam_glow', () =>
+        createBeveledArmorBlockGeo(0.32, 0.38, 0.055, 0.055, 0.055, 0.2, true)
+      );
+
+      for (let i = 0; i < 3; i++) {
+        const plate = new THREE.Mesh(dorsalPlateGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+        plate.position.set(0, 0.62 - i * 0.055, 0.3 - i * 0.25);
+        plate.rotation.x = 0.16 - i * 0.15;
+        plate.scale.set(1.04 - i * 0.09, 1, 1.0 - i * 0.06);
         torsoGroup.add(plate);
+
+        const spine = new THREE.Mesh(dorsalRazorGeo, pal.obsidian);
+        spine.position.set(0, 0.66 - i * 0.05, 0.24 - i * 0.25);
+        spine.rotation.x = -1.9 - i * 0.12;
+        spine.scale.setScalar(1.0 - i * 0.14);
+        torsoGroup.add(spine);
+
+        if (i < 2) {
+          const seam = new THREE.Mesh(seamGlowGeo, pal.glow);
+          seam.position.set(0, 0.56 - i * 0.05, 0.17 - i * 0.25);
+          torsoGroup.add(seam);
+        }
       }
 
-      // Sculpted segmented glowing emerald venom abdomen (LatheGeometry)
+      // Faceted glowing toxic-emerald abdomen core caged under 3 angular obsidian ribs
       const abdGroup = new THREE.Group();
-      abdGroup.position.set(0, 0.52, -0.18);
-      abdGroup.rotation.x = 0.22;
+      abdGroup.position.set(0, 0.49, -0.22);
+      abdGroup.rotation.x = 0.2;
       torsoGroup.add(abdGroup);
 
-      const abdomenGeo = cachedGeo('skit_abdomen_lathe', () => {
-        const g = createLatheProfile(
+      const abdomenGeo = cachedGeo('skit_abdomen_faceted', () => {
+        const g = createFacetedPodGeo(
           [
-            [0.06, 0.0],
-            [0.24, -0.14],
-            [0.21, -0.24],
-            [0.34, -0.38],
-            [0.3, -0.5],
-            [0.32, -0.62],
-            [0.22, -0.78],
-            [0.09, -0.92],
-            [0.02, -1.0],
+            [0.05, 0.0],
+            [0.24, -0.15],
+            [0.33, -0.36],
+            [0.29, -0.58],
+            [0.16, -0.82],
+            [0.02, -0.98],
           ],
-          14,
-          [0.92, 1.0, 0.86]
+          6,
+          [0.92, 1.0, 0.78],
+          true
         );
         g.rotateX(Math.PI / 2);
         return g;
@@ -577,114 +856,115 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       const abdomen = new THREE.Mesh(abdomenGeo, pal.glow);
       abdGroup.add(abdomen);
 
-      // 3 Curved obsidian dorsal rib-bands caging the glowing venom sac
       const ribGeo = cachedGeo('skit_abd_rib', () =>
         createTaperedTubeGeo(
           [
-            [-0.31, -0.05, 0],
-            [-0.24, 0.2, 0.03],
-            [0, 0.29, 0.05],
-            [0.24, 0.2, 0.03],
-            [0.31, -0.05, 0],
+            [-0.31, -0.06, 0],
+            [-0.26, 0.18, 0.03],
+            [0, 0.28, 0.06],
+            [0.26, 0.18, 0.03],
+            [0.31, -0.06, 0],
           ],
-          (t) => 0.042 * (0.55 + Math.sin(t * Math.PI) * 0.65),
-          10,
-          6,
-          [1.0, 1.35]
+          (t) => 0.044 * (0.55 + Math.sin(t * Math.PI) * 0.65),
+          8,
+          5,
+          [0.9, 1.4],
+          true
         )
       );
-      const ribZ = [-0.22, -0.46, -0.7];
-      const ribS = [0.85, 1.06, 0.78];
+      const ribZ = [-0.2, -0.44, -0.68];
+      const ribS = [0.88, 1.08, 0.76];
       for (let i = 0; i < 3; i++) {
         const rib = new THREE.Mesh(ribGeo, pal.obsidian);
-        rib.position.set(0, 0.04, ribZ[i]);
+        rib.position.set(0, 0.03, ribZ[i]);
         rib.scale.setScalar(ribS[i]);
         abdGroup.add(rib);
       }
 
-      // 4 Blazing acid-green predator eyes facing +Z
-      const eyeGeo = cachedGeo('skit_eye', () => new THREE.SphereGeometry(0.055, 7, 6));
+      // Angular V-shaped beveled brow head + recessed predator eyes + razor scythe mandibles
+      const headBrowGeo = cachedGeo('skit_head_brow', () =>
+        createChevronArmorPlateGeo(0.46, 0.36, 0.06, 0.12, 0.06, 0.42, 0.9, 0.05, 0.1)
+      );
+      const headBrow = new THREE.Mesh(headBrowGeo, pal.obsidian);
+      headBrow.position.set(0, 0.56, 0.5);
+      headBrow.rotation.x = 0.28;
+      torsoGroup.add(headBrow);
+
+      const eyeSlitGeo = cachedGeo('skit_eye_slit', () => new THREE.OctahedronGeometry(0.052, 0));
       for (const side of [-1, 1]) {
-        const mainEye = new THREE.Mesh(eyeGeo, pal.eye);
-        mainEye.position.set(side * 0.11, 0.54, 0.52);
-        mainEye.scale.set(1.15, 0.85, 1.1);
+        const mainEye = new THREE.Mesh(eyeSlitGeo, pal.eye);
+        mainEye.position.set(side * 0.11, 0.49, 0.55);
+        mainEye.scale.set(1.25, 0.6, 1.1);
+        mainEye.rotation.y = side * 0.25;
         torsoGroup.add(mainEye);
 
-        const outerEye = new THREE.Mesh(eyeGeo, pal.eye);
-        outerEye.position.set(side * 0.21, 0.5, 0.44);
-        outerEye.scale.set(0.72, 0.68, 0.85);
+        const outerEye = new THREE.Mesh(eyeSlitGeo, pal.eye);
+        outerEye.position.set(side * 0.2, 0.47, 0.46);
+        outerEye.scale.set(0.82, 0.48, 0.85);
         torsoGroup.add(outerEye);
       }
 
-      // Twin curved scythe mandibles sweeping forward (+Z)
-      const mandibleGeo = cachedGeo('skit_mandible', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 0, 0],
-            [0.14, -0.03, 0.18],
-            [0.16, -0.05, 0.36],
-            [0.04, -0.04, 0.52],
-          ],
-          (t) => 0.062 * (1 - t * 0.82),
-          9,
-          6,
-          [0.7, 1.25]
-        )
+      const mandibleGeo = cachedGeo('skit_mandible_blade', () =>
+        createBeveledScytheGeo(0.52, 0.15, 0.035, 0.06, true)
       );
       const mandibles: THREE.Group[] = [];
       for (const side of [-1, 1] as const) {
         const mPivot = new THREE.Group();
-        mPivot.position.set(side * 0.13, 0.39, 0.44);
+        mPivot.position.set(side * 0.14, 0.39, 0.46);
         const fang = new THREE.Mesh(mandibleGeo, pal.chitin);
-        if (side < 0) fang.scale.x = -1;
+        fang.rotation.z = side * (Math.PI / 2 - 0.18);
+        fang.rotation.y = -side * 0.24;
         mPivot.add(fang);
         torsoGroup.add(mPivot);
         mandibles.push(mPivot);
       }
 
-      // 6 Articulated 2-segment raptor-arachnid legs touching y = 0
+      // 6 Articulated faceted chitin stalker legs touching y = 0
       const femurGeo = cachedGeo('skit_femur', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.16, 0.14, 0.02],
-            [0.34, 0.16, 0.03],
+            [0.18, 0.16, 0.02],
+            [0.36, 0.16, 0.03],
           ],
-          (t) => 0.058 * (1 - t * 0.28),
-          7,
-          6
+          (t) => 0.06 * (1 - t * 0.25),
+          6,
+          5,
+          [0.9, 1.25],
+          true
         )
       );
       const tibiaGeo = cachedGeo('skit_tibia', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.14, -0.22, 0.02],
-            [0.24, -0.58, 0.04],
+            [0.16, -0.22, 0.02],
+            [0.28, -0.56, 0.04],
           ],
-          (t) => 0.048 * (1 - t * 0.78),
-          8,
-          6,
-          [0.85, 1.2]
+          (t) => 0.052 * (1 - t * 0.82),
+          7,
+          5,
+          [0.75, 1.35],
+          true
         )
       );
 
       const legs: ArticulatedLegRef[] = [];
-      const legZ = [0.28, 0.02, -0.22];
-      const legYaw = [0.46, 0.04, -0.48];
+      const legZ = [0.28, 0.0, -0.24];
+      const legYaw = [0.5, 0.02, -0.52];
       for (let i = 0; i < 3; i++) {
         for (const side of [-1, 1] as const) {
           legs.push(
             buildArticulatedLeg(torsoGroup, {
-              hipPos: [side * 0.24, 0.42, legZ[i]],
+              hipPos: [side * 0.23, 0.4, legZ[i]],
               side,
               femurGeo,
               tibiaGeo,
-              kneePos: [0.34, 0.16, 0.03],
+              kneePos: [0.36, 0.16, 0.03],
               femurMat: pal.obsidian,
               tibiaMat: pal.chitin,
               jointMat: pal.glow,
-              jointRadius: 0.042,
+              jointRadius: 0.045,
               yawOffset: side * legYaw[i],
             })
           );
@@ -696,8 +976,7 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 1.4;
 
       animators.push((time, _dt, moveSpeed) => {
-        const freq = 14.0 + moveSpeed * 1.65;
-        // Tripod arachnid gait (alternating 3 legs per half-cycle)
+        const freq = 14.2 + moveSpeed * 1.65;
         for (let i = 0; i < legs.length; i++) {
           const leg = legs[i];
           const pairIdx = Math.floor(i / 2);
@@ -712,10 +991,9 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         torsoGroup.position.y = Math.abs(Math.sin(time * freq * 0.5)) * 0.06;
         torsoGroup.rotation.x = Math.min(0.14, moveSpeed * 0.015) + Math.sin(time * freq) * 0.03;
 
-        // Snappy venom abdomen pulse & mandible twitch
         const p = 1 + Math.sin(time * 7.5) * 0.07;
         abdGroup.scale.set(p, 1 / Math.sqrt(p), p);
-        const snap = Math.sin(time * 9.0) * 0.16;
+        const snap = Math.sin(time * 9.5) * 0.18;
         mandibles[0].rotation.y = snap;
         mandibles[1].rotation.y = -snap;
       });
@@ -723,522 +1001,506 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
     }
 
     // ========================================================================
-    // 2. CARAPACE BRUTE (甲壳重装虫) — Hunched armored siege rhino-beetle
+    // 2. CARAPACE BRUTE (重甲掘进兽) — Low-Slung Armored Rhino-Beetle Juggernaut
     // ========================================================================
     case 'carapace_brute': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#1b1723',
+      const pal = createEnemyPalette('brute', flashables, {
+        obsidianBase: '#181520',
         obsidianVein: '#f97316',
-        chitinBase: '#331e19',
+        chitinBase: '#331d17',
         chitinVein: '#fb923c',
-        glowHex: '#fb923c',
+        frameHex: '#1f2430',
+        glowHex: '#ff6b1a',
         eyeHex: '#fde047',
-        glowIntensity: 2.0,
-        eyeIntensity: 2.35,
-        obsidianRoughness: 0.26,
-        metalness: 0.48,
+        glowIntensity: 2.15,
+        eyeIntensity: 2.5,
+        obsidianRoughness: 0.32,
+        metalness: 0.52,
       });
 
-      const torsoPivot = new THREE.Group();
-      torsoPivot.position.set(0, 1.05, 0);
-      bodyRoot.add(torsoPivot);
+      const chassisPivot = new THREE.Group();
+      chassisPivot.position.set(0, 0.72, 0);
+      bodyRoot.add(chassisPivot);
 
-      // Hunched muscular siege hull
-      const hullGeo = cachedGeo('brute_hull', () => {
-        const g = createLatheProfile(
-          [
-            [0.12, -0.68],
-            [0.52, -0.52],
-            [0.74, -0.15],
-            [0.82, 0.22],
-            [0.66, 0.56],
-            [0.34, 0.78],
-            [0.06, 0.86],
-          ],
-          14,
-          [1.14, 1.0, 0.94]
-        );
-        g.rotateX(Math.PI / 2 - 0.26);
+      // Dark gunmetal inner siege chassis block
+      const innerHullGeo = cachedGeo('brute_inner_hull', () => {
+        const g = createBeveledArmorBlockGeo(1.02, 0.92, 1.48, 1.32, 0.62, 0.26, true);
         return g;
       });
-      const hull = new THREE.Mesh(hullGeo, pal.obsidian);
-      hull.position.set(0, 0.08, -0.02);
-      torsoPivot.add(hull);
+      const innerHull = new THREE.Mesh(innerHullGeo, pal.frame);
+      innerHull.position.set(0, 0.02, -0.06);
+      chassisPivot.add(innerHull);
 
-      // 4 Overlapping curved ribbed obsidian dorsal shell plates + glowing amber thermal vents
-      const shellPlateGeo = cachedGeo('brute_shell_plate', () =>
-        createCurvedCarapacePlateGeo(1.42, 0.56, 0.12, 0.34, 0.09, 0.82, 0.92)
+      // 4 Overlapping stepped beveled obsidian dorsal carapace plates + glowing magma seam vents
+      const dorsalShellGeo = cachedGeo('brute_dorsal_chevron', () =>
+        createChevronArmorPlateGeo(1.48, 0.58, 0.13, 0.34, 0.08, 0.72, 0.92, 0.12, 0.16)
       );
-      const ventBarGeo = cachedGeo('brute_vent_bar', () =>
-        createTaperedTubeGeo(
-          [
-            [-0.46, -0.06, 0],
-            [-0.22, 0.08, 0.02],
-            [0, 0.12, 0.03],
-            [0.22, 0.08, 0.02],
-            [0.46, -0.06, 0],
-          ],
-          (t) => 0.052 * (0.4 + Math.sin(t * Math.PI) * 0.7),
-          9,
-          6
-        )
+      const dorsalVentGeo = cachedGeo('brute_dorsal_vent', () =>
+        createBeveledArmorBlockGeo(0.76, 0.84, 0.09, 0.09, 0.08, 0.18, true)
       );
 
       for (let p = 0; p < 4; p++) {
-        const s = 1.04 - p * 0.11;
-        const plate = new THREE.Mesh(shellPlateGeo, p % 2 === 0 ? pal.obsidian : pal.chitin);
-        plate.position.set(0, 0.76 - p * 0.14, 0.34 - p * 0.38);
-        plate.rotation.x = 0.06 - p * 0.24;
-        plate.scale.set(s, 1, 1 - p * 0.04);
-        torsoPivot.add(plate);
+        const scaleX = 1.06 - p * 0.1;
+        const plate = new THREE.Mesh(dorsalShellGeo, p % 2 === 0 ? pal.obsidian : pal.chitin);
+        plate.position.set(0, 0.56 - p * 0.08, 0.38 - p * 0.38);
+        plate.rotation.x = 0.12 - p * 0.18;
+        plate.scale.set(scaleX, 1.0, 1.0 - p * 0.05);
+        chassisPivot.add(plate);
 
         if (p < 3) {
-          const vent = new THREE.Mesh(ventBarGeo, pal.glow);
-          vent.position.set(0, 0.62 - p * 0.14, 0.18 - p * 0.37);
-          vent.rotation.x = -0.18 - p * 0.2;
-          vent.scale.setScalar(0.96 - p * 0.12);
-          torsoPivot.add(vent);
+          const vent = new THREE.Mesh(dorsalVentGeo, pal.glow);
+          vent.position.set(0, 0.44 - p * 0.08, 0.18 - p * 0.38);
+          vent.scale.set(1.0 - p * 0.12, 1, 1);
+          chassisPivot.add(vent);
         }
       }
 
-      // Molten furnace sternum core slats facing +Z
-      for (let i = 0; i < 3; i++) {
-        const chestVent = new THREE.Mesh(
-          cachedGeo('brute_chest_vent', () => new THREE.CapsuleGeometry(0.055, 0.28, 4, 8)),
-          pal.glow
-        );
-        chestVent.rotation.z = Math.PI / 2;
-        chestVent.position.set(0, 0.12 - i * 0.16, 0.74 - i * 0.05);
-        chestVent.scale.set(1, 1.0 - i * 0.2, 0.7);
-        torsoPivot.add(chestVent);
+      // Twin armored molten shoulder vent cowls with glowing radiator fins
+      const ventCowlGeo = cachedGeo('brute_vent_cowl', () =>
+        createBeveledArmorBlockGeo(0.36, 0.44, 0.56, 0.64, 0.34, 0.28, true)
+      );
+      const ventGrateGeo = cachedGeo('brute_vent_grate', () =>
+        createBeveledArmorBlockGeo(0.24, 0.24, 0.1, 0.1, 0.2, 0.15, true)
+      );
+      for (const side of [-1, 1]) {
+        const cowl = new THREE.Mesh(ventCowlGeo, pal.obsidian);
+        cowl.position.set(side * 0.72, 0.4, 0.18);
+        cowl.rotation.set(-0.22, side * 0.18, -side * 0.38);
+        chassisPivot.add(cowl);
+
+        for (let g = 0; g < 2; g++) {
+          const grate = new THREE.Mesh(ventGrateGeo, pal.glow);
+          grate.position.set(side * (0.78 + g * 0.04), 0.38 - g * 0.06, 0.24 - g * 0.22);
+          grate.rotation.z = -side * 0.38;
+          chassisPivot.add(grate);
+        }
       }
 
-      // Recessed armored rhino-beetle head + sweeping twin rhino-horns
-      const headGroup = new THREE.Group();
-      headGroup.position.set(0, 0.18, 0.78);
-      torsoPivot.add(headGroup);
+      // MASSIVE BEVELED OBSIDIAN BATTERING-RAM PROW + RHINO HORN & TUSKS (+Z)
+      const prowGroup = new THREE.Group();
+      prowGroup.position.set(0, 0.04, 0.74);
+      chassisPivot.add(prowGroup);
 
-      const browGeo = cachedGeo('brute_brow', () =>
-        createCurvedCarapacePlateGeo(0.78, 0.62, 0.14, 0.18, 0.1, 0.56, 0.92)
+      const ramShieldGeo = cachedGeo('brute_ram_shield', () =>
+        createChevronArmorPlateGeo(1.36, 0.86, 0.18, 0.24, 0.14, 0.48, 0.94, 0.14, 0.08)
       );
-      const brow = new THREE.Mesh(browGeo, pal.obsidian);
-      brow.position.set(0, 0.14, 0.08);
-      brow.rotation.x = 0.34;
-      headGroup.add(brow);
+      const ramShield = new THREE.Mesh(ramShieldGeo, pal.obsidian);
+      ramShield.position.set(0, 0.24, 0.14);
+      ramShield.rotation.x = 0.52;
+      prowGroup.add(ramShield);
 
-      // 4 Recessed molten eyes beneath armored brow
-      const bEyeGeo = cachedGeo('brute_eye', () => new THREE.SphereGeometry(0.058, 7, 6));
+      // Reinforced lower siege plow wedge
+      const lowerPlowGeo = cachedGeo('brute_lower_plow', () =>
+        createBeveledArmorBlockGeo(0.84, 1.06, 0.44, 0.54, 0.32, 0.32, true)
+      );
+      const lowerPlow = new THREE.Mesh(lowerPlowGeo, pal.chitin);
+      lowerPlow.position.set(0, -0.08, 0.18);
+      lowerPlow.rotation.x = 0.24;
+      prowGroup.add(lowerPlow);
+
+      // Glowing molten impact core slit across prow brow
+      const prowSlit = new THREE.Mesh(
+        cachedGeo('brute_prow_slit', () =>
+          createBeveledArmorBlockGeo(0.68, 0.58, 0.08, 0.08, 0.07, 0.2, true)
+        ),
+        pal.glow
+      );
+      prowSlit.position.set(0, 0.08, 0.42);
+      prowGroup.add(prowSlit);
+
+      // 4 Recessed blazing amber-gold predator eyes beneath prow overhang
+      const bEyeGeo = cachedGeo('brute_eye_oct', () => new THREE.OctahedronGeometry(0.065, 0));
       for (const side of [-1, 1]) {
         const e1 = new THREE.Mesh(bEyeGeo, pal.eye);
-        e1.position.set(side * 0.17, 0.04, 0.28);
-        e1.scale.set(1.3, 0.62, 0.8);
-        headGroup.add(e1);
+        e1.position.set(side * 0.22, 0.11, 0.42);
+        e1.scale.set(1.4, 0.55, 0.85);
+        prowGroup.add(e1);
+
         const e2 = new THREE.Mesh(bEyeGeo, pal.eye);
-        e2.position.set(side * 0.29, 0.08, 0.2);
-        e2.scale.set(0.85, 0.52, 0.7);
-        headGroup.add(e2);
+        e2.position.set(side * 0.38, 0.14, 0.32);
+        e2.scale.set(0.95, 0.48, 0.75);
+        prowGroup.add(e2);
       }
 
-      // Sweeping twin curved rhino-horns + central nasal siege spike
-      const twinHornGeo = cachedGeo('brute_twin_horn', () =>
+      // Colossal central rhino-beetle siege ramming horn + twin forward cheek tusks
+      const mainHornGeo = cachedGeo('brute_main_rhino_horn', () =>
         createTaperedTubeGeo(
           [
-            [0.14, 0.06, 0.04],
-            [0.34, 0.16, 0.34],
-            [0.36, 0.42, 0.62],
-            [0.22, 0.72, 0.74],
+            [0, -0.04, 0.22],
+            [0, 0.08, 0.56],
+            [0, 0.34, 0.86],
+            [0, 0.68, 0.96],
           ],
-          (t) => 0.115 * (1 - t * 0.86),
-          11,
-          7,
-          [0.85, 1.15]
-        )
-      );
-      for (const side of [-1, 1]) {
-        const horn = new THREE.Mesh(twinHornGeo, pal.chitin);
-        if (side < 0) horn.scale.x = -1;
-        headGroup.add(horn);
-      }
-      const centerHorn = new THREE.Mesh(
-        cachedGeo('brute_center_horn', () =>
-          createTaperedTubeGeo(
-            [
-              [0, -0.04, 0.18],
-              [0, 0.04, 0.42],
-              [0, 0.24, 0.58],
-            ],
-            (t) => 0.095 * (1 - t * 0.88),
-            8,
-            6
-          )
-        ),
-        pal.obsidian
-      );
-      headGroup.add(centerHorn);
-
-      // Articulated heavy shoulder pauldrons & curved crushing pincer-gauntlets
-      const pauldronGeo = cachedGeo('brute_pauldron', () =>
-        createCurvedCarapacePlateGeo(0.76, 0.86, 0.13, 0.28, 0.16, 0.78, 0.82)
-      );
-      const upperArmGeo = cachedGeo('brute_upper_arm', () =>
-        createLatheProfile(
-          [
-            [0.18, 0.0],
-            [0.26, -0.22],
-            [0.22, -0.48],
-            [0.16, -0.58],
-          ],
-          10
-        )
-      );
-      const forearmGeo = cachedGeo('brute_forearm', () =>
-        createLatheProfile(
-          [
-            [0.16, 0.0],
-            [0.29, -0.18],
-            [0.33, -0.45],
-            [0.24, -0.66],
-            [0.12, -0.74],
-          ],
-          10,
-          [1.05, 1.0, 1.24]
-        )
-      );
-      const pincerClawGeo = cachedGeo('brute_pincer_claw', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 0, 0],
-            [0.12, -0.06, 0.2],
-            [0.1, -0.12, 0.42],
-            [-0.06, -0.1, 0.58],
-          ],
-          (t) => 0.095 * (1 - t * 0.84),
+          (t) => 0.145 * (1 - t * 0.86),
           9,
-          6,
-          [0.75, 1.3]
+          5,
+          [0.72, 1.35],
+          true
         )
       );
+      prowGroup.add(new THREE.Mesh(mainHornGeo, pal.obsidian));
 
-      const arms: Array<{ shoulder: THREE.Group; elbow: THREE.Group; pincers: THREE.Group[] }> = [];
-      for (const side of [-1, 1] as const) {
-        const shoulder = new THREE.Group();
-        shoulder.position.set(side * 0.94, 0.22, 0.14);
-        shoulder.rotation.z = side * 0.16;
-
-        // Curved armored pauldron + molten rim vent
-        const pauldron = new THREE.Mesh(pauldronGeo, pal.obsidian);
-        pauldron.position.set(side * 0.12, 0.22, -0.02);
-        pauldron.rotation.z = -side * 0.42;
-        shoulder.add(pauldron);
-
-        const pauldronTrim = new THREE.Mesh(
-          cachedGeo('brute_pauldron_trim', () => new THREE.TorusGeometry(0.24, 0.036, 6, 12, Math.PI)),
-          pal.glow
-        );
-        pauldronTrim.position.set(side * 0.18, 0.05, 0.22);
-        pauldronTrim.rotation.y = side * 0.45;
-        shoulder.add(pauldronTrim);
-
-        const upperArm = new THREE.Mesh(upperArmGeo, pal.chitin);
-        shoulder.add(upperArm);
-
-        // Articulated elbow -> massive crushing pincer gauntlet
-        const elbow = new THREE.Group();
-        elbow.position.set(side * 0.06, -0.52, 0.06);
-        elbow.rotation.x = -0.32;
-        shoulder.add(elbow);
-
-        const forearm = new THREE.Mesh(forearmGeo, pal.obsidian);
-        elbow.add(forearm);
-
-        // Glowing thermal piston strip on gauntlet
-        const gauntletGlow = new THREE.Mesh(
-          cachedGeo('brute_gauntlet_glow', () => new THREE.CapsuleGeometry(0.055, 0.34, 4, 8)),
-          pal.glow
-        );
-        gauntletGlow.position.set(side * 0.14, -0.38, 0.26);
-        gauntletGlow.rotation.x = 0.25;
-        elbow.add(gauntletGlow);
-
-        // Opposing curved crushing pincers
-        const pincerGroup: THREE.Group[] = [];
-        for (const pSide of [-1, 1] as const) {
-          const pPivot = new THREE.Group();
-          pPivot.position.set(pSide * 0.14, -0.54, 0.16);
-          const claw = new THREE.Mesh(pincerClawGeo, pal.chitin);
-          if (pSide < 0) claw.scale.x = -1;
-          pPivot.add(claw);
-          elbow.add(pPivot);
-          pincerGroup.push(pPivot);
-        }
-
-        torsoPivot.add(shoulder);
-        arms.push({ shoulder, elbow, pincers: pincerGroup });
+      const sideTuskGeo = cachedGeo('brute_side_tusk', () =>
+        createTaperedTubeGeo(
+          [
+            [0.34, -0.1, 0.14],
+            [0.54, -0.06, 0.46],
+            [0.44, 0.16, 0.72],
+          ],
+          (t) => 0.105 * (1 - t * 0.85),
+          8,
+          5,
+          [0.82, 1.2],
+          true
+        )
+      );
+      for (const side of [-1, 1]) {
+        const tusk = new THREE.Mesh(sideTuskGeo, pal.chitin);
+        if (side < 0) tusk.scale.x = -1;
+        prowGroup.add(tusk);
       }
 
-      // Heavy articulated bipedal armored beetle legs planted at y = 0
-      const legThighGeo = cachedGeo('brute_thigh', () =>
-        createLatheProfile(
-          [
-            [0.22, 0.0],
-            [0.28, -0.22],
-            [0.22, -0.48],
-          ],
-          10
-        )
+      // 4 HEAVY PISTON-LIKE ARMORED JUGGERNAUT LEGS planted solidly at y = 0
+      const upperPistonGeo = cachedGeo('brute_leg_upper', () =>
+        createBeveledArmorBlockGeo(0.38, 0.32, 0.44, 0.36, 0.36, 0.28, false)
       );
-      const legShinGeo = cachedGeo('brute_shin', () =>
-        createLatheProfile(
-          [
-            [0.2, 0.0],
-            [0.24, -0.26],
-            [0.3, -0.52],
-            [0.26, -0.58],
-          ],
-          10,
-          [1.0, 1.0, 1.2]
-        )
+      const lowerPistonGeo = cachedGeo('brute_leg_lower', () =>
+        createBeveledArmorBlockGeo(0.32, 0.44, 0.36, 0.52, 0.42, 0.26, false)
       );
-      const bruteLegs: Array<{ hip: THREE.Group; knee: THREE.Group }> = [];
-      for (const side of [-1, 1]) {
+      const pistonRodGeo = cachedGeo('brute_piston_rod', () =>
+        new THREE.CylinderGeometry(0.055, 0.055, 0.34, 6)
+      );
+      const clawToeGeo = cachedGeo('brute_foot_claw', () =>
+        createJaggedSpikeGeo(0.26, 0.075, 0.12, 0, 5)
+      );
+
+      const bruteLegs: Array<{ hip: THREE.Group; knee: THREE.Group; side: -1 | 1; isFront: boolean }> = [];
+      const legSpecs: Array<{ x: number; z: number; side: -1 | 1; isFront: boolean }> = [
+        { x: -0.78, z: 0.42, side: -1, isFront: true },
+        { x: 0.78, z: 0.42, side: 1, isFront: true },
+        { x: -0.74, z: -0.48, side: -1, isFront: false },
+        { x: 0.74, z: -0.48, side: 1, isFront: false },
+      ];
+
+      for (const ls of legSpecs) {
         const hip = new THREE.Group();
-        hip.position.set(side * 0.54, 0.96, -0.14);
-        const thigh = new THREE.Mesh(legThighGeo, pal.chitin);
-        thigh.rotation.x = -0.22;
-        hip.add(thigh);
+        hip.position.set(ls.x, 0.72, ls.z);
+
+        const upperArmor = new THREE.Mesh(upperPistonGeo, pal.chitin);
+        upperArmor.position.set(ls.side * 0.06, 0.04, 0);
+        upperArmor.rotation.z = ls.side * 0.18;
+        hip.add(upperArmor);
+
+        // Glowing hydraulic piston actuator rod visible in the joint recess
+        const pistonRod = new THREE.Mesh(pistonRodGeo, pal.glow);
+        pistonRod.position.set(ls.side * 0.18, -0.24, 0.1);
+        hip.add(pistonRod);
 
         const knee = new THREE.Group();
-        knee.position.set(0, -0.42, 0.08);
-        const shin = new THREE.Mesh(legShinGeo, pal.obsidian);
-        knee.add(shin);
+        knee.position.set(ls.side * 0.12, -0.3, 0.02);
 
-        // Armored knee cap + toe claws
-        const kneeCap = new THREE.Mesh(
-          cachedGeo('brute_kneecap', () => new THREE.SphereGeometry(0.16, 8, 6)),
-          pal.chitin
-        );
-        kneeCap.position.set(0, 0.02, 0.16);
-        knee.add(kneeCap);
+        const lowerArmor = new THREE.Mesh(lowerPistonGeo, pal.obsidian);
+        knee.add(lowerArmor);
+
+        // Twin front siege-foot claws planted at y = 0
+        for (const cSide of [-1, 1]) {
+          const toe = new THREE.Mesh(clawToeGeo, pal.frame);
+          toe.position.set(cSide * 0.12, -0.38, 0.22);
+          toe.rotation.x = Math.PI * 0.42;
+          knee.add(toe);
+        }
 
         hip.add(knee);
         bodyRoot.add(hip);
-        bruteLegs.push({ hip, knee });
+        bruteLegs.push({ hip, knee, side: ls.side, isFront: ls.isFront });
       }
 
+      // Armored rear exhaust bumper
+      const rearBumper = new THREE.Mesh(
+        cachedGeo('brute_rear_bumper', () =>
+          createChevronArmorPlateGeo(0.92, 0.44, 0.12, 0.22, 0.12, 0.68, 0.82, 0.08, 0.14)
+        ),
+        pal.obsidian
+      );
+      rearBumper.position.set(0, 0.04, -0.84);
+      rearBumper.rotation.x = -0.85;
+      chassisPivot.add(rearBumper);
+
       bodyRoot.scale.setScalar(cfg.visualScale);
-      hpBarY = 3.55;
+      hpBarY = 3.45;
       hpBarWidth = 2.15;
 
       animators.push((time, _dt, moveSpeed) => {
-        const stomp = time * (4.4 + moveSpeed * 0.55);
-        const s = Math.sin(stomp);
-        const c = Math.cos(stomp);
-
-        bruteLegs[0].hip.rotation.x = s * 0.42;
-        bruteLegs[0].knee.rotation.x = Math.max(0, -c) * 0.35;
-        bruteLegs[1].hip.rotation.x = -s * 0.42;
-        bruteLegs[1].knee.rotation.x = Math.max(0, c) * 0.35;
-
-        torsoPivot.position.y = 1.05 + Math.abs(s) * 0.07;
-        torsoPivot.rotation.z = s * 0.075;
-        torsoPivot.rotation.y = -s * 0.06;
-
-        arms[0].shoulder.rotation.x = -s * 0.45;
-        arms[0].elbow.rotation.x = -0.32 - Math.max(0, s) * 0.25;
-        arms[1].shoulder.rotation.x = s * 0.45;
-        arms[1].elbow.rotation.x = -0.32 - Math.max(0, -s) * 0.25;
-
-        const clamp = 0.08 + Math.sin(time * 5.2) * 0.1;
-        for (const a of arms) {
-          a.pincers[0].rotation.y = clamp;
-          a.pincers[1].rotation.y = -clamp;
+        const stomp = time * (4.6 + moveSpeed * 0.65);
+        for (let i = 0; i < bruteLegs.length; i++) {
+          const leg = bruteLegs[i];
+          const phase = stomp + (leg.isFront ? 0 : Math.PI * 0.85) + (leg.side > 0 ? Math.PI : 0);
+          const s = Math.sin(phase);
+          const lift = Math.max(0, Math.cos(phase));
+          leg.hip.rotation.x = s * 0.36;
+          leg.knee.rotation.x = -lift * 0.28;
         }
+        const heave = Math.sin(stomp * 2);
+        chassisPivot.position.y = 0.72 + Math.abs(heave) * 0.06;
+        chassisPivot.rotation.z = Math.sin(stomp) * 0.055;
+        chassisPivot.rotation.x = Math.min(0.14, 0.04 + moveSpeed * 0.015) + heave * 0.025;
+        prowGroup.rotation.x = Math.sin(time * 3.8) * 0.06;
       });
       break;
     }
 
     // ========================================================================
-    // 3. SPORE SPITTER (酸液喷射者) — Elevated 4-legged bio-artillery walker
+    // 3. SPORE SPITTER (蚀酸喷射虫) — Hunched Bio-Mortar Artillery Walker
     // ========================================================================
     case 'spore_spitter': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#171f1a',
+      const pal = createEnemyPalette('spit', flashables, {
+        obsidianBase: '#16201a',
         obsidianVein: '#84cc16',
-        chitinBase: '#27361a',
+        chitinBase: '#27381a',
         chitinVein: '#a3e635',
+        frameHex: '#1c2420',
         glowHex: '#a3e635',
-        eyeHex: '#d9f99d',
-        glowIntensity: 1.9,
-        eyeIntensity: 2.3,
-        obsidianRoughness: 0.28,
-        metalness: 0.42,
+        eyeHex: '#ecfccb',
+        glowIntensity: 2.1,
+        eyeIntensity: 2.45,
+        obsidianRoughness: 0.34,
+        metalness: 0.44,
       });
 
       const chassis = new THREE.Group();
-      chassis.position.set(0, 0.86, 0);
+      chassis.position.set(0, 0.88, 0);
       bodyRoot.add(chassis);
 
-      // Tall arched biomechanical thorax chassis
-      const thoraxGeo = cachedGeo('spit_thorax', () => {
-        const g = createLatheProfile(
+      // Hunched faceted gunmetal-obsidian thorax chassis + armored collar shield
+      const thoraxGeo = cachedGeo('spit_thorax_faceted', () => {
+        const g = createFacetedPodGeo(
           [
-            [0.08, -0.45],
-            [0.36, -0.25],
-            [0.44, 0.05],
-            [0.36, 0.35],
-            [0.18, 0.56],
+            [0.08, -0.48],
+            [0.38, -0.24],
+            [0.46, 0.08],
+            [0.38, 0.36],
+            [0.2, 0.56],
           ],
-          12,
-          [1.05, 1.0, 0.78]
+          8,
+          [1.06, 1.0, 0.76],
+          true
         );
         g.rotateX(Math.PI / 2 - 0.22);
         return g;
       });
-      const thorax = new THREE.Mesh(thoraxGeo, pal.obsidian);
-      chassis.add(thorax);
+      chassis.add(new THREE.Mesh(thoraxGeo, pal.frame));
 
-      // Pulsing swollen bioluminescent toxic-lime plasma sac (GLSL EnergyCore Shader!)
-      const sacCoreMat = createEnergyCoreMaterial('#bef264', '#16a34a');
-      sacCoreMat.uniforms.uIntensity.value = 1.65;
+      const frontCollarGeo = cachedGeo('spit_front_collar', () =>
+        createChevronArmorPlateGeo(0.92, 0.56, 0.09, 0.22, 0.08, 0.58, 0.88, 0.09, 0.14)
+      );
+      const frontCollar = new THREE.Mesh(frontCollarGeo, pal.obsidian);
+      frontCollar.position.set(0, 0.26, 0.32);
+      frontCollar.rotation.x = 0.35;
+      chassis.add(frontCollar);
+
+      // Translucent Glowing Acid-Green Bulbous Dorsal Sac (EnergyCore inner + translucent outer shell)
+      const sacCoreMat = createEnergyCoreMaterial('#d9f99d', '#15803d');
+      sacCoreMat.uniforms.uIntensity.value = 1.85;
       shaderMaterials.push(sacCoreMat);
 
-      const sacGeo = cachedGeo('spit_plasma_sac', () =>
-        createLatheProfile(
+      const sacOuterMat = cachedMat(
+        'spit_sac_membrane',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#a3e635',
+            emissive: '#65a30d',
+            emissiveIntensity: 0.85,
+            roughness: 0.14,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.42,
+          })
+      );
+
+      const sacCoreGeo = cachedGeo('spit_plasma_sac_core', () =>
+        createFacetedPodGeo(
           [
-            [0.06, -0.48],
-            [0.42, -0.34],
-            [0.62, -0.05],
-            [0.6, 0.28],
-            [0.44, 0.54],
-            [0.18, 0.68],
-            [0.03, 0.72],
+            [0.08, -0.44],
+            [0.42, -0.3],
+            [0.58, -0.02],
+            [0.54, 0.28],
+            [0.36, 0.52],
+            [0.14, 0.64],
+            [0.03, 0.68],
           ],
-          16,
-          [1.0, 1.0, 1.18]
+          10,
+          [0.98, 1.0, 1.16],
+          false
         )
       );
-      const plasmaSac = new THREE.Mesh(sacGeo, sacCoreMat);
-      plasmaSac.position.set(0, 0.46, -0.24);
-      plasmaSac.rotation.x = -0.36;
-      chassis.add(plasmaSac);
+      const sacGroup = new THREE.Group();
+      sacGroup.position.set(0, 0.48, -0.24);
+      sacGroup.rotation.x = -0.36;
+      chassis.add(sacGroup);
 
-      // 5 Dark obsidian exoskeleton ribs caging the pulsing toxic plasma sac
-      const cageRibGeo = cachedGeo('spit_cage_rib', () =>
+      const plasmaSac = new THREE.Mesh(sacCoreGeo, sacCoreMat);
+      sacGroup.add(plasmaSac);
+
+      const outerMembrane = new THREE.Mesh(sacCoreGeo, sacOuterMat);
+      outerMembrane.scale.setScalar(1.09);
+      sacGroup.add(outerMembrane);
+      noShadowMeshes.push(outerMembrane);
+
+      // 5 Heavy Faceted Bone/Chitin Cradle Ribs + Dorsal Spine Barbs clutching the acid sac
+      const cageRibGeo = cachedGeo('spit_cage_rib_faceted', () =>
         createTaperedTubeGeo(
           [
-            [-0.42, -0.15, 0],
-            [-0.64, 0.25, 0.02],
-            [-0.44, 0.72, 0.06],
-            [0, 0.92, 0.08],
-            [0.44, 0.72, 0.06],
-            [0.64, 0.25, 0.02],
-            [0.42, -0.15, 0],
+            [-0.44, -0.14, 0],
+            [-0.68, 0.26, 0.02],
+            [-0.46, 0.74, 0.06],
+            [0, 0.94, 0.08],
+            [0.46, 0.74, 0.06],
+            [0.68, 0.26, 0.02],
+            [0.44, -0.14, 0],
           ],
-          (t) => 0.052 * (0.65 + Math.sin(t * Math.PI) * 0.55),
-          14,
-          6,
-          [0.9, 1.35]
+          (t) => 0.058 * (0.65 + Math.sin(t * Math.PI) * 0.55),
+          12,
+          5,
+          [0.85, 1.4],
+          true
         )
       );
+      const ribBarbGeo = cachedGeo('spit_rib_barb', () =>
+        createJaggedSpikeGeo(0.24, 0.052, -0.08, 0, 4)
+      );
+
       for (let r = 0; r < 5; r++) {
-        const rib = new THREE.Mesh(cageRibGeo, pal.obsidian);
+        const rib = new THREE.Mesh(cageRibGeo, r % 2 === 0 ? pal.obsidian : pal.chitin);
         const f = (r - 2) / 2;
         rib.position.set(0, 0.14 + f * 0.06, -0.26 - f * 0.24);
         rib.rotation.x = -0.38 - f * 0.24;
-        rib.scale.setScalar(1.06 - Math.abs(f) * 0.18);
+        const sc = 1.08 - Math.abs(f) * 0.18;
+        rib.scale.setScalar(sc);
         chassis.add(rib);
+
+        const barb = new THREE.Mesh(ribBarbGeo, pal.obsidian);
+        barb.position.set(0, 0.96 - Math.abs(f) * 0.18, -0.34 - f * 0.26);
+        barb.rotation.x = -0.5 - f * 0.2;
+        chassis.add(barb);
       }
 
-      // Curved bio-mortar proboscis muzzle facing +Z & tilted upward
+      // Twin glowing lateral acid-reservoir vials tucked into flanks
+      const vialGeo = cachedGeo('spit_acid_vial', () =>
+        createFacetedPodGeo(
+          [
+            [0.04, -0.22],
+            [0.12, -0.12],
+            [0.12, 0.12],
+            [0.04, 0.22],
+          ],
+          6,
+          [1, 1, 1],
+          true
+        )
+      );
+      for (const side of [-1, 1]) {
+        const vial = new THREE.Mesh(vialGeo, pal.glow);
+        vial.position.set(side * 0.52, 0.18, 0.08);
+        vial.rotation.x = Math.PI / 2 - 0.35;
+        chassis.add(vial);
+      }
+
+      // Armored Sculpted Snout Bio-Mortar Cannon (+Z, angled upward)
       const muzzleGroup = new THREE.Group();
-      muzzleGroup.position.set(0, 0.18, 0.42);
+      muzzleGroup.position.set(0, 0.2, 0.42);
       chassis.add(muzzleGroup);
 
-      const proboscisGeo = cachedGeo('spit_proboscis', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 0, 0],
-            [0, 0.1, 0.28],
-            [0, 0.34, 0.54],
-            [0, 0.58, 0.7],
-          ],
-          (t) => 0.18 - t * 0.055 + Math.sin(t * Math.PI * 3) * 0.02,
-          12,
-          9
-        )
-      );
-      const proboscis = new THREE.Mesh(proboscisGeo, pal.chitin);
-      muzzleGroup.add(proboscis);
+      const snoutBarrelGeo = cachedGeo('spit_snout_barrel', () => {
+        const g = createBeveledArmorBlockGeo(0.32, 0.42, 0.32, 0.42, 0.78, 0.26, false);
+        g.rotateX(-Math.PI / 2 - 0.58);
+        return g;
+      });
+      const snoutBarrel = new THREE.Mesh(snoutBarrelGeo, pal.chitin);
+      snoutBarrel.position.set(0, 0.58, 0.66);
+      muzzleGroup.add(snoutBarrel);
 
-      // Flared organic bio-mortar lip + glowing inner plasma throat
-      const lipGeo = cachedGeo('spit_muzzle_lip', () =>
-        createLatheProfile(
-          [
-            [0.12, 0.0],
-            [0.2, 0.08],
-            [0.24, 0.17],
-            [0.16, 0.21],
-          ],
-          10
-        )
+      // 3 Beveled Armored Mortar Flange Rings along barrel + 4-prong muzzle crown
+      const flangeGeo = cachedGeo('spit_barrel_flange', () =>
+        new THREE.TorusGeometry(0.22, 0.044, 5, 6)
       );
-      const muzzleLip = new THREE.Mesh(lipGeo, pal.obsidian);
-      muzzleLip.position.set(0, 0.54, 0.68);
-      muzzleLip.rotation.x = 0.68;
-      muzzleGroup.add(muzzleLip);
+      for (let f = 0; f < 3; f++) {
+        const t = f / 2;
+        const flange = new THREE.Mesh(flangeGeo, pal.obsidian);
+        flange.position.set(0, 0.14 + t * 0.42, 0.2 + t * 0.46);
+        flange.rotation.x = -0.64;
+        flange.scale.setScalar(1.06 - t * 0.1);
+        muzzleGroup.add(flange);
+      }
+
+      const muzzleProngGeo = cachedGeo('spit_muzzle_prong', () =>
+        createJaggedSpikeGeo(0.24, 0.055, 0.06, 0, 4)
+      );
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+        const prong = new THREE.Mesh(muzzleProngGeo, pal.obsidian);
+        prong.position.set(Math.cos(a) * 0.16, 0.58 + Math.sin(a) * 0.11, 0.66 + Math.sin(a) * 0.08);
+        prong.rotation.x = 0.85;
+        prong.rotation.z = -Math.cos(a) * 0.35;
+        muzzleGroup.add(prong);
+      }
 
       const muzzleCore = new THREE.Mesh(
-        cachedGeo('spit_muzzle_core', () => new THREE.SphereGeometry(0.13, 8, 8)),
+        cachedGeo('spit_muzzle_core_oct', () => new THREE.OctahedronGeometry(0.14, 1)),
         pal.glow
       );
-      muzzleCore.position.set(0, 0.62, 0.74);
+      muzzleCore.position.set(0, 0.62, 0.72);
       muzzleGroup.add(muzzleCore);
 
-      // 3 Clustered bio-sensor eyes below the proboscis
-      const sEyeGeo = cachedGeo('spit_eye', () => new THREE.SphereGeometry(0.052, 7, 6));
+      // 3 Clustered blazing acid-lime sensor eyes tucked beneath snout
+      const sEyeGeo = cachedGeo('spit_eye_oct', () => new THREE.OctahedronGeometry(0.058, 0));
       const eyeOffsets: Array<[number, number, number]> = [
-        [0, -0.02, 0.22],
-        [-0.14, -0.06, 0.16],
-        [0.14, -0.06, 0.16],
+        [0, -0.02, 0.28],
+        [-0.16, -0.06, 0.2],
+        [0.16, -0.06, 0.2],
       ];
       for (const [ex, ey, ez] of eyeOffsets) {
         const eye = new THREE.Mesh(sEyeGeo, pal.eye);
         eye.position.set(ex, ey, ez);
+        eye.scale.set(1.15, 0.72, 0.9);
         muzzleGroup.add(eye);
       }
 
-      // 4 Tall unsettling arched spider-artillery walker legs touching y = 0
-      const walkerFemurGeo = cachedGeo('spit_femur', () =>
+      // 4 Splayed Articulated Armored Stabilizer Legs touching y = 0
+      const walkerFemurGeo = cachedGeo('spit_femur_faceted', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.24, 0.36, 0],
-            [0.48, 0.44, 0],
+            [0.26, 0.36, 0],
+            [0.52, 0.42, 0],
           ],
-          (t) => 0.072 * (1 - t * 0.25),
-          8,
-          6
+          (t) => 0.08 * (1 - t * 0.22),
+          7,
+          5,
+          [0.85, 1.3],
+          true
         )
       );
-      const walkerTibiaGeo = cachedGeo('spit_tibia', () =>
+      const walkerTibiaGeo = cachedGeo('spit_tibia_faceted', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.18, -0.46, 0],
-            [0.28, -1.26, 0],
+            [0.2, -0.44, 0],
+            [0.32, -1.26, 0],
           ],
-          (t) => 0.065 * (1 - t * 0.76),
-          9,
-          6
+          (t) => 0.072 * (1 - t * 0.78),
+          8,
+          5,
+          [0.8, 1.3],
+          true
         )
       );
 
       const legs: ArticulatedLegRef[] = [];
       const legConfigs: Array<{ side: -1 | 1; z: number; yaw: number }> = [
-        { side: -1, z: 0.28, yaw: -0.58 },
-        { side: 1, z: 0.28, yaw: 0.58 },
-        { side: -1, z: -0.28, yaw: 0.62 },
-        { side: 1, z: -0.28, yaw: -0.62 },
+        { side: -1, z: 0.28, yaw: -0.62 },
+        { side: 1, z: 0.28, yaw: 0.62 },
+        { side: -1, z: -0.28, yaw: 0.66 },
+        { side: 1, z: -0.28, yaw: -0.66 },
       ];
       for (const lc of legConfigs) {
         legs.push(
@@ -1247,11 +1509,11 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
             side: lc.side,
             femurGeo: walkerFemurGeo,
             tibiaGeo: walkerTibiaGeo,
-            kneePos: [0.48, 0.44, 0],
+            kneePos: [0.52, 0.42, 0],
             femurMat: pal.obsidian,
             tibiaMat: pal.chitin,
             jointMat: pal.glow,
-            jointRadius: 0.06,
+            jointRadius: 0.064,
             yawOffset: lc.yaw,
           })
         );
@@ -1262,14 +1524,10 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 1.65;
 
       animators.push((time, _dt, moveSpeed) => {
-        // Swollen plasma sac organic heartbeat inflation
         const pulse = 1 + Math.sin(time * 4.4) * 0.1 + Math.sin(time * 9.2) * 0.03;
-        plasmaSac.scale.set(pulse, 1 / Math.sqrt(pulse), pulse * 1.04);
-
-        // Proboscis breathing tilt
+        sacGroup.scale.set(pulse, 1 / Math.sqrt(pulse), pulse * 1.04);
         muzzleGroup.rotation.x = Math.sin(time * 4.4 - 0.6) * 0.08;
 
-        // Unsettling 4-leg spider-walker diagonal stride
         const w = time * (6.2 + moveSpeed * 0.9);
         for (let i = 0; i < legs.length; i++) {
           const leg = legs[i];
@@ -1280,120 +1538,145 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
           leg.hip.rotation.z = leg.baseHipZ + lift * 0.22 * leg.side;
           leg.knee.rotation.z = leg.baseKneeZ - lift * 0.24 * leg.side;
         }
-        chassis.position.y = 0.86 + Math.sin(w * 2) * 0.04;
+        chassis.position.y = 0.88 + Math.sin(w * 2) * 0.04;
       });
       break;
     }
 
     // ========================================================================
-    // 4. PHASE STALKER (相位潜行者) — Razor-sleek cyber-organic mantis assassin
+    // 4. PHASE STALKER (相位猎杀者) — Lean Predatory Mantis-Wraith Assassin
     // ========================================================================
     case 'phase_stalker': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#161228',
+      const pal = createEnemyPalette('stalk', flashables, {
+        obsidianBase: '#151126',
         obsidianVein: '#c084fc',
-        chitinBase: '#271942',
+        chitinBase: '#271842',
         chitinVein: '#d8b4fe',
+        frameHex: '#1b162d',
         glowHex: '#d946ef',
-        eyeHex: '#f0abfc',
-        glowIntensity: 2.15,
-        eyeIntensity: 2.4,
-        obsidianRoughness: 0.24,
-        metalness: 0.5,
+        eyeHex: '#f5d0fe',
+        glowIntensity: 2.25,
+        eyeIntensity: 2.55,
+        obsidianRoughness: 0.28,
+        metalness: 0.54,
       });
 
       const torsoRoot = new THREE.Group();
       torsoRoot.position.set(0, 1.08, 0);
       bodyRoot.add(torsoRoot);
 
-      // Sleek cyber-mantis inverted-taper torso
-      const thoraxGeo = cachedGeo('stalk_thorax', () =>
-        createLatheProfile(
+      // Lean faceted cyber-mantis inner frame + overlapping beveled chest/collar armor
+      const thoraxGeo = cachedGeo('stalk_thorax_faceted', () =>
+        createFacetedPodGeo(
           [
-            [0.08, -0.42],
+            [0.07, -0.44],
             [0.14, -0.18],
             [0.24, 0.06],
-            [0.39, 0.34],
+            [0.4, 0.34],
             [0.34, 0.52],
             [0.14, 0.62],
           ],
-          10,
-          [1.08, 1.0, 0.82]
+          6,
+          [1.08, 1.0, 0.82],
+          true
         )
       );
-      const thorax = new THREE.Mesh(thoraxGeo, pal.obsidian);
-      torsoRoot.add(thorax);
+      torsoRoot.add(new THREE.Mesh(thoraxGeo, pal.frame));
 
-      // Swept-back twin dorsal spine blades
+      const chestPlateGeo = cachedGeo('stalk_chest_plate', () =>
+        createChevronArmorPlateGeo(0.68, 0.62, 0.07, 0.16, 0.1, 0.52, 0.72, 0.09, 0.18)
+      );
+      const chestPlate = new THREE.Mesh(chestPlateGeo, pal.obsidian);
+      chestPlate.position.set(0, 0.28, 0.24);
+      chestPlate.rotation.x = Math.PI * 0.46;
+      torsoRoot.add(chestPlate);
+
+      // Glowing violet sternum energy core slit
+      const chestSlit = new THREE.Mesh(
+        cachedGeo('stalk_chest_slit', () => new THREE.OctahedronGeometry(0.11, 0)),
+        pal.glow
+      );
+      chestSlit.scale.set(0.42, 1.8, 0.42);
+      chestSlit.position.set(0, 0.3, 0.34);
+      torsoRoot.add(chestSlit);
+
+      // Swept-back twin razor dorsal mantis spine blades
       const finGeo = cachedGeo('stalk_back_fin', () =>
-        createScytheBladeGeo(0.56, 0.22, 0.035, 0.14)
+        createBeveledScytheGeo(0.68, 0.24, 0.036, 0.12, true)
       );
       for (const side of [-1, 1]) {
         const fin = new THREE.Mesh(finGeo, pal.chitin);
-        fin.position.set(side * 0.18, 0.44, -0.16);
-        fin.rotation.set(0.75, Math.PI + side * 0.22, side * 0.18);
+        fin.position.set(side * 0.2, 0.46, -0.14);
+        fin.rotation.set(0.76, Math.PI + side * 0.26, side * 0.2);
         torsoRoot.add(fin);
       }
 
-      // Angular swept-back obsidian crest head + glowing horizontal predator visor
+      // Swept Spiked Crest Head + Recessed Blazing Violet Predator Visor
       const headGroup = new THREE.Group();
-      headGroup.position.set(0, 0.68, 0.1);
+      headGroup.position.set(0, 0.68, 0.12);
       torsoRoot.add(headGroup);
 
-      const crestGeo = cachedGeo('stalk_head_crest', () => {
-        const g = createTaperedTubeGeo(
-          [
-            [0, -0.02, 0.28],
-            [0, 0.08, 0.04],
-            [0, 0.22, -0.26],
-            [0, 0.34, -0.54],
-          ],
-          (t) => 0.19 * Math.sin(Math.min(1, t * 1.1 + 0.15) * Math.PI * 0.85) + 0.025,
-          10,
-          7,
-          [0.72, 1.15]
-        );
-        return g;
-      });
-      const crest = new THREE.Mesh(crestGeo, pal.obsidian);
-      headGroup.add(crest);
+      const helmCrestGeo = cachedGeo('stalk_helm_crest', () =>
+        createChevronArmorPlateGeo(0.42, 0.78, 0.09, 0.16, 0.08, 0.36, 0.58, 0.09, 0.24)
+      );
+      const helmCrest = new THREE.Mesh(helmCrestGeo, pal.obsidian);
+      helmCrest.position.set(0, 0.14, -0.14);
+      helmCrest.rotation.x = 0.46;
+      headGroup.add(helmCrest);
 
-      // Curved glowing neon-violet horizontal predator visor
-      const visorGeo = cachedGeo('stalk_visor', () =>
+      const crestSpikeGeo = cachedGeo('stalk_crest_spike', () =>
+        createJaggedSpikeGeo(0.48, 0.055, -0.24, 0.06, 4)
+      );
+      for (const side of [-1, 1]) {
+        const sp = new THREE.Mesh(crestSpikeGeo, pal.chitin);
+        sp.position.set(side * 0.12, 0.16, -0.16);
+        sp.rotation.x = -0.68;
+        if (side < 0) sp.scale.x = -1;
+        headGroup.add(sp);
+      }
+
+      // Razor V-shaped glowing neon-violet predator visor
+      const visorGeo = cachedGeo('stalk_visor_v', () =>
         createTaperedTubeGeo(
           [
-            [-0.17, 0.01, 0.16],
-            [-0.08, 0.02, 0.28],
-            [0, 0.025, 0.32],
-            [0.08, 0.02, 0.28],
-            [0.17, 0.01, 0.16],
+            [-0.18, 0.04, 0.14],
+            [-0.08, 0.01, 0.28],
+            [0, -0.01, 0.33],
+            [0.08, 0.01, 0.28],
+            [0.18, 0.04, 0.14],
           ],
           (t) => 0.036 * (0.55 + Math.sin(t * Math.PI) * 0.55),
-          9,
-          6
+          8,
+          4,
+          [1, 1],
+          true
         )
       );
-      const visor = new THREE.Mesh(visorGeo, pal.eye);
-      headGroup.add(visor);
+      headGroup.add(new THREE.Mesh(visorGeo, pal.eye));
 
-      // Twin curved neon-violet energy scythe-blades on articulated forearms
+      // Twin Elongated Glowing Violet Phase-Scythes on Articulated Forearms
+      const shoulderGuardGeo = cachedGeo('stalk_sh_guard', () =>
+        createChevronArmorPlateGeo(0.32, 0.38, 0.055, 0.14, 0.08, 0.5, 0.8, 0.05, 0.1)
+      );
       const armUpperGeo = cachedGeo('stalk_upper_arm', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.14, -0.18, -0.04],
-            [0.16, -0.4, 0.06],
+            [0.15, -0.18, -0.04],
+            [0.18, -0.4, 0.06],
           ],
-          (t) => 0.075 * (1 - t * 0.28),
-          7,
-          6
+          (t) => 0.072 * (1 - t * 0.26),
+          6,
+          5,
+          [0.85, 1.2],
+          true
         )
       );
       const bladeSpineGeo = cachedGeo('stalk_blade_spine', () =>
-        createScytheBladeGeo(1.02, 0.18, 0.042, 0.22)
+        createBeveledScytheGeo(1.12, 0.2, 0.046, 0.22, false)
       );
       const bladeEdgeGeo = cachedGeo('stalk_blade_edge', () =>
-        createScytheBladeGeo(1.16, 0.24, 0.022, 0.25)
+        createBeveledScytheGeo(1.32, 0.28, 0.024, 0.26, true)
       );
 
       const scytheArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group }> = [];
@@ -1401,35 +1684,39 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         const shoulder = new THREE.Group();
         shoulder.position.set(side * 0.42, 0.42, 0.06);
 
-        const upper = new THREE.Mesh(armUpperGeo, pal.obsidian);
+        const sGuard = new THREE.Mesh(shoulderGuardGeo, pal.obsidian);
+        sGuard.position.set(side * 0.08, 0.1, -0.02);
+        sGuard.rotation.z = -side * 0.52;
+        shoulder.add(sGuard);
+
+        const upper = new THREE.Mesh(armUpperGeo, pal.frame);
         if (side < 0) upper.scale.x = -1;
         shoulder.add(upper);
 
         const elbow = new THREE.Group();
-        elbow.position.set(side * 0.16, -0.4, 0.06);
+        elbow.position.set(side * 0.18, -0.4, 0.06);
         shoulder.add(elbow);
 
-        // Dark obsidian gauntlet spine + blazing violet energy scythe edge
         const spine = new THREE.Mesh(bladeSpineGeo, pal.obsidian);
         spine.position.set(0, 0.04, 0.02);
         elbow.add(spine);
 
         const edge = new THREE.Mesh(bladeEdgeGeo, pal.glow);
-        edge.position.set(side * 0.01, -0.02, 0.06);
+        edge.position.set(side * 0.01, -0.02, 0.07);
         elbow.add(edge);
 
         torsoRoot.add(shoulder);
         scytheArms.push({ shoulder, elbow });
       }
 
-      // Hovering fractured phase-ring around waist (with HoloShield shader core band!)
+      // Hovering fractured phase-ring around waist + HoloShield band
       const phaseRingGroup = new THREE.Group();
       phaseRingGroup.position.set(0, -0.04, 0);
       phaseRingGroup.rotation.x = 0.24;
       torsoRoot.add(phaseRingGroup);
 
       const arcGeo = cachedGeo('stalk_phase_arc', () =>
-        new THREE.TorusGeometry(0.66, 0.036, 6, 12, Math.PI * 0.34)
+        new THREE.TorusGeometry(0.68, 0.036, 5, 10, Math.PI * 0.34)
       );
       for (let i = 0; i < 4; i++) {
         const a = (i / 4) * Math.PI * 2;
@@ -1439,47 +1726,57 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         phaseRingGroup.add(seg);
 
         const shard = new THREE.Mesh(
-          cachedGeo('stalk_shard', () => new THREE.OctahedronGeometry(0.085, 0)),
+          cachedGeo('stalk_shard', () => new THREE.OctahedronGeometry(0.088, 0)),
           pal.eye
         );
-        shard.position.set(Math.cos(a + 0.52) * 0.74, 0.05 * (i % 2 === 0 ? 1 : -1), Math.sin(a + 0.52) * 0.74);
-        shard.scale.set(0.65, 1.5, 0.65);
+        shard.position.set(
+          Math.cos(a + 0.52) * 0.76,
+          0.05 * (i % 2 === 0 ? 1 : -1),
+          Math.sin(a + 0.52) * 0.76
+        );
+        shard.scale.set(0.62, 1.55, 0.62);
         phaseRingGroup.add(shard);
       }
 
-      const holoBandMat = createHoloShieldMaterial('#c084fc', 0.36);
+      const holoBandMat = createHoloShieldMaterial('#c084fc', 0.34);
       holoBandMat.uniforms.uHexScale.value = 8.0;
       shaderMaterials.push(holoBandMat);
       const holoBand = new THREE.Mesh(
-        cachedGeo('stalk_holo_band', () => new THREE.CylinderGeometry(0.62, 0.62, 0.18, 20, 1, true)),
+        cachedGeo('stalk_holo_band', () =>
+          new THREE.CylinderGeometry(0.62, 0.62, 0.16, 16, 1, true)
+        ),
         holoBandMat
       );
       phaseRingGroup.add(holoBand);
       noShadowMeshes.push(holoBand);
 
-      // Fast digitigrade (reverse-joint) assassin sprint legs touching y = 0
-      const digiThighGeo = cachedGeo('stalk_thigh', () =>
+      // Sleek Digitigrade Bounding Legs touching y = 0
+      const digiThighGeo = cachedGeo('stalk_thigh_faceted', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.06, -0.22, 0.16],
-            [0.08, -0.44, 0.22],
+            [0.06, -0.22, 0.18],
+            [0.08, -0.42, 0.22],
           ],
-          (t) => 0.105 * (1 - t * 0.32),
-          7,
-          6
+          (t) => 0.108 * (1 - t * 0.3),
+          6,
+          5,
+          [0.85, 1.25],
+          true
         )
       );
-      const digiShinGeo = cachedGeo('stalk_shin', () =>
+      const digiShinGeo = cachedGeo('stalk_shin_faceted', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
             [0.02, -0.28, -0.24],
-            [0.0, -0.62, -0.02],
+            [0.0, -0.6, -0.02],
           ],
-          (t) => 0.072 * (1 - t * 0.72),
-          8,
-          6
+          (t) => 0.074 * (1 - t * 0.76),
+          7,
+          5,
+          [0.8, 1.3],
+          true
         )
       );
 
@@ -1492,13 +1789,13 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         hip.add(thigh);
 
         const knee = new THREE.Group();
-        knee.position.set(side * 0.08, -0.44, 0.22);
+        knee.position.set(side * 0.08, -0.42, 0.22);
         const shin = new THREE.Mesh(digiShinGeo, pal.obsidian);
         if (side < 0) shin.scale.x = -1;
         knee.add(shin);
 
         const heelGlow = new THREE.Mesh(
-          cachedGeo('stalk_heel_glow', () => new THREE.SphereGeometry(0.045, 6, 6)),
+          cachedGeo('stalk_heel_glow_oct', () => new THREE.OctahedronGeometry(0.052, 0)),
           pal.glow
         );
         heelGlow.position.set(side * 0.02, -0.28, -0.24);
@@ -1518,144 +1815,154 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         const s = Math.sin(sprint);
         const c = Math.cos(sprint);
 
-        // Digitigrade fast sprint stride
         digiLegs[0].hip.rotation.x = s * 0.65;
         digiLegs[0].knee.rotation.x = Math.max(0, -c) * 0.55;
         digiLegs[1].hip.rotation.x = -s * 0.65;
         digiLegs[1].knee.rotation.x = Math.max(0, c) * 0.55;
 
         torsoRoot.position.y = 1.08 + Math.abs(s) * 0.11;
-        torsoRoot.rotation.x = Math.min(0.34, 0.12 + moveSpeed * 0.028);
+        torsoRoot.rotation.x = Math.min(0.34, 0.14 + moveSpeed * 0.028);
         torsoRoot.rotation.y = s * 0.12;
 
-        // Scythe-arm predatory pump
         scytheArms[0].shoulder.rotation.x = -s * 0.55 - 0.18;
         scytheArms[0].elbow.rotation.x = 0.25 + s * 0.22;
         scytheArms[1].shoulder.rotation.x = s * 0.55 - 0.18;
         scytheArms[1].elbow.rotation.x = 0.25 - s * 0.22;
 
-        // Rapid fractured phase-ring orbit
-        phaseRingGroup.rotation.y = time * 4.6;
+        phaseRingGroup.rotation.y = time * 4.8;
         phaseRingGroup.rotation.z = Math.sin(time * 3.2) * 0.24;
       });
       break;
     }
 
     // ========================================================================
-    // 5. VOID CARRIER (虚空母巢体) — Hovering biomechanical hive-manta/carrier
+    // 5. VOID CARRIER (虚空母巢体) — Floating Ribbed Bio-Hive Carrier
     // ========================================================================
     case 'void_carrier': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#191224',
+      const pal = createEnemyPalette('carrier', flashables, {
+        obsidianBase: '#181124',
         obsidianVein: '#ec4899',
         chitinBase: '#331538',
         chitinVein: '#f472b6',
+        frameHex: '#1b1429',
         glowHex: '#e879f9',
         eyeHex: '#fbcfe8',
-        glowIntensity: 1.95,
-        eyeIntensity: 2.25,
-        obsidianRoughness: 0.26,
-        metalness: 0.48,
+        glowIntensity: 2.1,
+        eyeIntensity: 2.45,
+        obsidianRoughness: 0.3,
+        metalness: 0.5,
       });
 
-      // Sculpted curved ribbed carapace dome (LatheGeometry elongated manta hull)
-      const domeGeo = cachedGeo('carrier_dome', () => {
-        const g = createLatheProfile(
+      // Dark faceted ribbed bio-hive core hull (NOT a smooth saucer!)
+      const coreHullGeo = cachedGeo('carrier_hull_faceted', () =>
+        createFacetedPodGeo(
           [
-            [0.06, -0.34],
-            [0.64, -0.24],
-            [0.92, -0.02],
-            [0.86, 0.22],
-            [0.54, 0.44],
-            [0.16, 0.54],
-            [0.02, 0.56],
+            [0.08, -0.34],
+            [0.62, -0.22],
+            [0.86, 0.0],
+            [0.78, 0.22],
+            [0.44, 0.42],
+            [0.12, 0.48],
           ],
-          16,
-          [1.06, 1.0, 1.42]
-        );
-        return g;
-      });
-      const dome = new THREE.Mesh(domeGeo, pal.obsidian);
-      bodyRoot.add(dome);
-
-      // 3 Sculpted curved dorsal spine-plates + glowing bioluminescent ribs
-      const spinePlateGeo = cachedGeo('carrier_spine_plate', () =>
-        createCurvedCarapacePlateGeo(0.92, 0.62, 0.08, 0.22, 0.08, 0.65, 0.85)
+          8,
+          [1.04, 1.0, 1.44],
+          true
+        )
       );
-      for (let i = 0; i < 3; i++) {
-        const plate = new THREE.Mesh(spinePlateGeo, pal.chitin);
-        plate.position.set(0, 0.48 - i * 0.08, 0.48 - i * 0.56);
-        plate.rotation.x = 0.14 - i * 0.18;
-        plate.scale.set(1.0 - i * 0.12, 1, 1.0 - i * 0.06);
+      bodyRoot.add(new THREE.Mesh(coreHullGeo, pal.frame));
+
+      // 4 Overlapping beveled chevron dorsal carapace hull plates + glowing bio-vent seams
+      const spinePlateGeo = cachedGeo('carrier_spine_plate', () =>
+        createChevronArmorPlateGeo(1.16, 0.66, 0.095, 0.24, 0.08, 0.58, 0.86, 0.11, 0.18)
+      );
+      const hullSeamGeo = cachedGeo('carrier_hull_seam', () =>
+        createBeveledArmorBlockGeo(0.74, 0.84, 0.08, 0.08, 0.075, 0.18, true)
+      );
+      for (let i = 0; i < 4; i++) {
+        const plate = new THREE.Mesh(spinePlateGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+        plate.position.set(0, 0.48 - i * 0.075, 0.68 - i * 0.48);
+        plate.rotation.x = 0.16 - i * 0.15;
+        plate.scale.set(1.04 - i * 0.1, 1, 1.0 - i * 0.05);
         bodyRoot.add(plate);
+
+        if (i < 3) {
+          const seam = new THREE.Mesh(hullSeamGeo, pal.glow);
+          seam.position.set(0, 0.39 - i * 0.07, 0.44 - i * 0.48);
+          seam.scale.set(1.0 - i * 0.12, 1, 1);
+          bodyRoot.add(seam);
+        }
       }
 
-      // Prow forward sensor eyes & sweeping mandible antennae (+Z)
+      // Armored forward sensory prow + twin beveled mandible antennae + 4 glowing eyes
       const prowAntennaGeo = cachedGeo('carrier_antenna', () =>
         createTaperedTubeGeo(
           [
             [0.32, -0.02, 0.96],
-            [0.48, -0.06, 1.38],
-            [0.34, 0.04, 1.72],
+            [0.52, -0.06, 1.4],
+            [0.34, 0.06, 1.78],
           ],
-          (t) => 0.075 * (1 - t * 0.82),
-          9,
-          6
+          (t) => 0.08 * (1 - t * 0.84),
+          8,
+          5,
+          [0.8, 1.25],
+          true
         )
       );
+      const cEyeGeo = cachedGeo('carrier_eye_oct', () => new THREE.OctahedronGeometry(0.08, 0));
       for (const side of [-1, 1]) {
         const ant = new THREE.Mesh(prowAntennaGeo, pal.obsidian);
         if (side < 0) ant.scale.x = -1;
         bodyRoot.add(ant);
 
         for (let k = 0; k < 2; k++) {
-          const eye = new THREE.Mesh(
-            cachedGeo('carrier_eye', () => new THREE.SphereGeometry(0.075, 7, 6)),
-            pal.eye
-          );
-          eye.position.set(side * (0.28 + k * 0.22), 0.08 - k * 0.04, 1.18 - k * 0.16);
+          const eye = new THREE.Mesh(cEyeGeo, pal.eye);
+          eye.position.set(side * (0.28 + k * 0.22), 0.1 - k * 0.04, 1.18 - k * 0.18);
+          eye.scale.set(1.2, 0.65, 1.0);
           bodyRoot.add(eye);
         }
       }
 
-      // 4 Undulating bladed wing-fins (2 primary manta wings + 2 swept rear fins)
-      const mainWingGeo = cachedGeo('carrier_main_wing', () =>
-        createWingFinGeo(1.48, 1.18, 0.085, 0.36, 0.16)
+      // 4 Articulated Swept Beveled Wing-Fins (2 primary + 2 rear) with luminous plasma edge conduits
+      const mainWingGeo = cachedGeo('carrier_main_wing_bev', () =>
+        createBeveledWingBladeGeo(1.58, 1.12, 0.085, 0.36, 0.16)
       );
       const mainVeinGeo = cachedGeo('carrier_main_vein', () =>
         createTaperedTubeGeo(
           [
-            [0.06, 0.04, 0.26],
-            [0.58, 0.15, 0.12],
-            [1.18, 0.08, -0.26],
-            [1.42, 0.02, -0.46],
+            [0.06, 0.04, 0.24],
+            [0.62, 0.15, 0.08],
+            [1.24, 0.08, -0.28],
+            [1.52, 0.0, -0.5],
           ],
-          (t) => 0.048 * (1 - t * 0.72),
-          10,
-          6
+          (t) => 0.046 * (1 - t * 0.72),
+          9,
+          5,
+          [0.7, 1.25],
+          true
         )
       );
-      const rearFinGeo = cachedGeo('carrier_rear_fin', () =>
-        createWingFinGeo(0.92, 0.68, 0.065, 0.52, 0.1)
+      const rearFinGeo = cachedGeo('carrier_rear_fin_bev', () =>
+        createBeveledWingBladeGeo(0.98, 0.64, 0.065, 0.52, 0.1)
       );
       const rearVeinGeo = cachedGeo('carrier_rear_vein', () =>
         createTaperedTubeGeo(
           [
-            [0.05, 0.03, 0.12],
-            [0.44, 0.08, -0.1],
-            [0.84, 0.02, -0.42],
+            [0.05, 0.03, 0.1],
+            [0.48, 0.08, -0.14],
+            [0.9, 0.02, -0.46],
           ],
-          (t) => 0.036 * (1 - t * 0.72),
-          8,
-          5
+          (t) => 0.036 * (1 - t * 0.74),
+          7,
+          5,
+          [0.75, 1.2],
+          true
         )
       );
 
       const wingPivots: Array<{ pivot: THREE.Group; side: -1 | 1; tier: number }> = [];
       for (const side of [-1, 1] as const) {
-        // Primary forward manta wing
         const w1 = new THREE.Group();
-        w1.position.set(side * 0.84, 0.06, 0.18);
+        w1.position.set(side * 0.82, 0.08, 0.22);
         const m1 = new THREE.Mesh(mainWingGeo, pal.obsidian);
         const v1 = new THREE.Mesh(mainVeinGeo, pal.glow);
         if (side < 0) {
@@ -1666,9 +1973,8 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         bodyRoot.add(w1);
         wingPivots.push({ pivot: w1, side, tier: 0 });
 
-        // Secondary rear stabilizer fin
         const w2 = new THREE.Group();
-        w2.position.set(side * 0.66, -0.02, -0.78);
+        w2.position.set(side * 0.64, -0.02, -0.78);
         const m2 = new THREE.Mesh(rearFinGeo, pal.chitin);
         const v2 = new THREE.Mesh(rearVeinGeo, pal.glow);
         if (side < 0) {
@@ -1680,33 +1986,42 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         wingPivots.push({ pivot: w2, side, tier: 1 });
       }
 
-      // 3 Translucent pulsing ventral brood-incubator pods beneath its belly
-      const podShellMat = new THREE.MeshStandardMaterial({
-        color: '#f472b6',
-        emissive: '#db2777',
-        emissiveIntensity: 1.55,
-        roughness: 0.18,
-        metalness: 0.05,
-        transparent: true,
-        opacity: 0.74,
-      });
-      const podGeo = cachedGeo('carrier_brood_pod', () =>
-        createLatheProfile(
+      // 3 Glowing Underbelly Brood-Pods caged in dark faceted obsidian rib-struts
+      const podShellMat = cachedMat(
+        'carrier_pod_shell',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#f472b6',
+            emissive: '#db2777',
+            emissiveIntensity: 1.75,
+            roughness: 0.16,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.74,
+          })
+      );
+      const podGeo = cachedGeo('carrier_brood_pod_faceted', () =>
+        createFacetedPodGeo(
           [
             [0.04, -0.44],
             [0.24, -0.32],
             [0.34, -0.08],
-            [0.31, 0.18],
-            [0.18, 0.34],
+            [0.3, 0.18],
+            [0.16, 0.34],
           ],
-          12
+          8,
+          [1, 1, 1],
+          false
         )
+      );
+      const podRibGeo = cachedGeo('carrier_pod_rib', () =>
+        new THREE.TorusGeometry(0.35, 0.032, 5, 8)
       );
       const embryoGeo = cachedGeo('carrier_embryo', () => new THREE.OctahedronGeometry(0.14, 0));
 
       const broodPods: THREE.Group[] = [];
       const podCoords: Array<[number, number, number, number]> = [
-        [0, -0.46, 0.22, 1.12],
+        [0, -0.46, 0.24, 1.12],
         [-0.48, -0.42, -0.32, 0.92],
         [0.48, -0.42, -0.32, 0.92],
       ];
@@ -1719,9 +2034,13 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         podGroup.add(outerSac);
         noShadowMeshes.push(outerSac);
 
-        // Dark drone silhouette pulsing inside translucent incubator
+        const cageRing = new THREE.Mesh(podRibGeo, pal.obsidian);
+        cageRing.rotation.x = Math.PI / 2;
+        cageRing.position.y = -0.06;
+        podGroup.add(cageRing);
+
         const embryo = new THREE.Mesh(embryoGeo, pal.obsidian);
-        embryo.scale.set(0.85, 1.25, 1.0);
+        embryo.scale.set(0.85, 1.28, 1.0);
         embryo.position.y = -0.08;
         podGroup.add(embryo);
 
@@ -1729,28 +2048,36 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         broodPods.push(podGroup);
       }
 
-      // 4 Trailing sinuous brood-tether tendrils
-      const tendrilGeo = cachedGeo('carrier_tendril', () =>
+      // 6 Swaying energy-tipped trailing brood-tendrils
+      const tendrilGeo = cachedGeo('carrier_tendril_faceted', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.06, -0.34, -0.14],
-            [-0.04, -0.68, -0.32],
-            [0.02, -0.96, -0.5],
+            [0.05, -0.34, -0.14],
+            [-0.04, -0.7, -0.34],
+            [0.02, -1.02, -0.54],
           ],
-          (t) => 0.065 * (1 - t * 0.84),
-          9,
-          6
+          (t) => 0.062 * (1 - t * 0.84),
+          8,
+          5,
+          [1, 1],
+          true
         )
       );
+      const tendrilTipGeo = cachedGeo('carrier_tendril_tip', () =>
+        new THREE.OctahedronGeometry(0.06, 0)
+      );
       const tendrils: THREE.Object3D[] = [];
-      for (let i = 0; i < 4; i++) {
-        const side = i < 2 ? -1 : 1;
-        const row = i % 2;
+      for (let i = 0; i < 6; i++) {
+        const side = i < 3 ? -1 : 1;
+        const row = i % 3;
         const tPivot = new THREE.Group();
-        tPivot.position.set(side * (0.28 + row * 0.24), -0.36, -0.64 - row * 0.28);
-        const tMesh = new THREE.Mesh(tendrilGeo, pal.chitin);
-        tPivot.add(tMesh);
+        tPivot.position.set(side * (0.24 + row * 0.2), -0.36, -0.58 - row * 0.24);
+        tPivot.add(new THREE.Mesh(tendrilGeo, pal.chitin));
+        const tip = new THREE.Mesh(tendrilTipGeo, pal.glow);
+        tip.position.set(0.02, -1.02, -0.54);
+        tip.scale.set(0.7, 1.5, 0.7);
+        tPivot.add(tip);
         bodyRoot.add(tPivot);
         tendrils.push(tPivot);
       }
@@ -1760,8 +2087,12 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 2.35;
 
       animators.push((time) => {
-        bodyRoot.position.y = 2.45 + Math.sin(time * 2.15) * 0.26;
+        const hoverOffset = Math.sin(time * 2.15) * 0.26;
+        bodyRoot.position.y = 2.45 + hoverOffset;
         bodyRoot.rotation.z = Math.sin(time * 1.4) * 0.05;
+
+        const shScale = baseShadowRadius * (1 - hoverOffset * 0.14);
+        shadowDisc.scale.set(shScale, shScale, 1);
 
         for (const w of wingPivots) {
           const wave = Math.sin(time * 3.6 - w.tier * 1.15);
@@ -1773,82 +2104,94 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
           pod.scale.set(baseS * throb, baseS / Math.sqrt(throb), baseS * throb);
         });
         tendrils.forEach((t, idx) => {
-          t.rotation.x = Math.sin(time * 3.1 + idx * 1.3) * 0.2;
-          t.rotation.z = Math.cos(time * 2.6 + idx) * 0.16;
+          t.rotation.x = Math.sin(time * 3.1 + idx * 1.1) * 0.22;
+          t.rotation.z = Math.cos(time * 2.6 + idx) * 0.18;
         });
       });
       break;
     }
 
     // ========================================================================
-    // 6. MINI DRONE (蜂群幼体) — Nimble winged bio-wasp dart
+    // 6. MINI DRONE (蜂群幼体) — Razor-Dart Faceted Winged Bio-Wasp
     // ========================================================================
     case 'mini_drone': {
-      const pal = createEnemyPalette(flashables, {
+      const pal = createEnemyPalette('drone', flashables, {
         obsidianBase: '#1b1228',
         obsidianVein: '#f472b6',
         chitinBase: '#38153d',
         chitinVein: '#f472b6',
+        frameHex: '#1f152e',
         glowHex: '#f472b6',
-        eyeHex: '#e879f9',
-        glowIntensity: 2.05,
-        eyeIntensity: 2.4,
-        obsidianRoughness: 0.25,
-        metalness: 0.45,
+        eyeHex: '#f0abfc',
+        glowIntensity: 2.15,
+        eyeIntensity: 2.5,
+        obsidianRoughness: 0.28,
+        metalness: 0.48,
       });
 
-      // Sleek tapered wasp stinger body (LatheGeometry along Z)
-      const waspBodyGeo = cachedGeo('drone_wasp_body', () => {
-        const g = createLatheProfile(
+      // Faceted angular wasp-dart body (6-sided, razor stinger + pinched waist)
+      const waspBodyGeo = cachedGeo('drone_wasp_faceted', () => {
+        const g = createFacetedPodGeo(
           [
-            [0.02, -0.92], // razor stinger tip
-            [0.07, -0.66],
-            [0.2, -0.35],
-            [0.14, -0.14], // wasp waist pinch
-            [0.34, 0.16],  // thorax
-            [0.31, 0.42],
-            [0.18, 0.62],
-            [0.04, 0.72],
+            [0.015, -0.96],
+            [0.08, -0.66],
+            [0.22, -0.34],
+            [0.12, -0.12],
+            [0.34, 0.18],
+            [0.3, 0.44],
+            [0.16, 0.64],
+            [0.03, 0.74],
           ],
-          12,
-          [0.92, 1.0, 0.85]
+          6,
+          [0.95, 1.0, 0.82],
+          true
         );
         g.rotateX(Math.PI / 2);
         return g;
       });
-      const waspBody = new THREE.Mesh(waspBodyGeo, pal.obsidian);
-      bodyRoot.add(waspBody);
+      bodyRoot.add(new THREE.Mesh(waspBodyGeo, pal.obsidian));
 
-      // Glowing dorsal venom bands on stinger abdomen
+      // Dorsal beveled thorax shield
+      const droneShield = new THREE.Mesh(
+        cachedGeo('drone_dorsal_shield', () =>
+          createChevronArmorPlateGeo(0.56, 0.54, 0.055, 0.14, 0.06, 0.5, 0.78, 0.06, 0.16)
+        ),
+        pal.chitin
+      );
+      droneShield.position.set(0, 0.26, 0.22);
+      droneShield.rotation.x = 0.14;
+      bodyRoot.add(droneShield);
+
+      // Glowing dorsal venom rings on stinger abdomen
+      const bandGeo = cachedGeo('drone_band_hex', () => new THREE.TorusGeometry(0.18, 0.034, 5, 6));
       for (let i = 0; i < 2; i++) {
-        const band = new THREE.Mesh(
-          cachedGeo('drone_band', () => new THREE.TorusGeometry(0.18, 0.032, 6, 12)),
-          pal.glow
-        );
-        band.position.set(0, 0.02, -0.32 - i * 0.18);
-        band.scale.setScalar(1 - i * 0.26);
+        const band = new THREE.Mesh(bandGeo, pal.glow);
+        band.position.set(0, 0.02, -0.32 - i * 0.2);
+        band.scale.setScalar(1 - i * 0.28);
         bodyRoot.add(band);
       }
 
-      // Blazing acid-violet compound eye facing +Z + tiny curved pincers
+      // Faceted blazing predator visor & mini beveled mandibles
       const droneEye = new THREE.Mesh(
-        cachedGeo('drone_eye', () => new THREE.SphereGeometry(0.2, 10, 8)),
+        cachedGeo('drone_eye_oct', () => new THREE.OctahedronGeometry(0.19, 0)),
         pal.eye
       );
-      droneEye.scale.set(1.12, 0.78, 0.92);
-      droneEye.position.set(0, 0.08, 0.56);
+      droneEye.scale.set(1.25, 0.65, 0.85);
+      droneEye.position.set(0, 0.08, 0.58);
       bodyRoot.add(droneEye);
 
-      const miniFangGeo = cachedGeo('drone_fang', () =>
+      const miniFangGeo = cachedGeo('drone_fang_faceted', () =>
         createTaperedTubeGeo(
           [
-            [0.11, -0.06, 0.54],
-            [0.14, -0.1, 0.74],
-            [0.04, -0.08, 0.84],
+            [0.12, -0.06, 0.54],
+            [0.16, -0.1, 0.76],
+            [0.04, -0.08, 0.88],
           ],
-          (t) => 0.04 * (1 - t * 0.8),
-          6,
-          5
+          (t) => 0.042 * (1 - t * 0.82),
+          5,
+          4,
+          [1, 1],
+          true
         )
       );
       for (const side of [-1, 1]) {
@@ -1857,20 +2200,24 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         bodyRoot.add(fang);
       }
 
-      // 4 Translucent buzzing energy bio-wasp wings
-      const energyWingMat = new THREE.MeshBasicMaterial({
-        color: '#f0abfc',
-        transparent: true,
-        opacity: 0.62,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      const foreWingGeo = cachedGeo('drone_fore_wing', () =>
-        createWingFinGeo(0.95, 0.42, 0.015, 0.28, 0.06)
+      // 4 Translucent buzzing swept beveled energy wing-blades (cached material)
+      const energyWingMat = cachedMat(
+        'drone_energy_wing',
+        () =>
+          new THREE.MeshBasicMaterial({
+            color: '#f0abfc',
+            transparent: true,
+            opacity: 0.64,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
       );
-      const hindWingGeo = cachedGeo('drone_hind_wing', () =>
-        createWingFinGeo(0.62, 0.28, 0.012, 0.42, 0.04)
+      const foreWingGeo = cachedGeo('drone_fore_wing_bev', () =>
+        createBeveledWingBladeGeo(1.02, 0.42, 0.015, 0.3, 0.06)
+      );
+      const hindWingGeo = cachedGeo('drone_hind_wing_bev', () =>
+        createBeveledWingBladeGeo(0.66, 0.28, 0.012, 0.44, 0.04)
       );
 
       const wings: Array<{ pivot: THREE.Group; side: -1 | 1; phase: number }> = [];
@@ -1899,8 +2246,11 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 1.1;
 
       animators.push((time) => {
-        bodyRoot.position.y = 1.65 + Math.sin(time * 8.4) * 0.18;
-        bodyRoot.rotation.x = 0.16 + Math.sin(time * 6.0) * 0.08;
+        const hover = Math.sin(time * 8.4) * 0.18;
+        bodyRoot.position.y = 1.65 + hover;
+        bodyRoot.rotation.x = 0.18 + Math.sin(time * 6.0) * 0.08;
+        const shScale = baseShadowRadius * (1 - hover * 0.22);
+        shadowDisc.scale.set(shScale, shScale, 1);
         for (const w of wings) {
           w.pivot.rotation.z = w.side * (0.12 + Math.sin(time * 38.0 + w.phase) * 0.62);
         }
@@ -1910,242 +2260,282 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
 
     // ========================================================================
     // 7. RIFT BEHEMOTH (WAVE 5 BOSS — 裂隙巨兽·泰坦级)
-    //    Monumental dark-obsidian & molten-magma Kaiju Siege Titan!
+    //    HERO SHOWSTOPPER: Volcanic Biomechanical Obsidian-Basalt Kaiju Titan!
+    //    ZERO smooth clay spheres/capsules — 100% faceted beveled armor & magma vents!
     // ========================================================================
     case 'rift_behemoth': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#15121b',
-        obsidianVein: '#ef4444',
-        chitinBase: '#29171a',
+      const pal = createEnemyPalette('behe', flashables, {
+        obsidianBase: '#141219',
+        obsidianVein: '#dc2626',
+        chitinBase: '#2b1819',
         chitinVein: '#f97316',
-        glowHex: '#ff4500',
-        eyeHex: '#fde047',
-        glowIntensity: 2.25,
-        eyeIntensity: 2.45,
-        obsidianRoughness: 0.25,
-        metalness: 0.48,
+        frameHex: '#1c1923',
+        glowHex: '#ff4800',
+        eyeHex: '#fef08a',
+        glowIntensity: 2.35,
+        eyeIntensity: 2.6,
+        obsidianRoughness: 0.34,
+        metalness: 0.54,
       });
 
+      // Subtle pulsing volcanic magma ground-aura beneath planted clawed feet
+      const magmaAuraDisc = new THREE.Mesh(
+        cachedGeo('behe_magma_ground_plane', () => new THREE.PlaneGeometry(2, 2)),
+        cachedMat(
+          'behe_magma_ground_mat',
+          () =>
+            new THREE.MeshBasicMaterial({
+              map: getMagmaAuraTexture(),
+              transparent: true,
+              opacity: 0.32,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+        )
+      );
+      magmaAuraDisc.rotation.x = -Math.PI / 2;
+      magmaAuraDisc.position.y = 0.044;
+      const auraBaseScale = cfg.collisionRadius * 1.18;
+      magmaAuraDisc.scale.set(auraBaseScale, auraBaseScale, 1);
+      magmaAuraDisc.castShadow = false;
+      magmaAuraDisc.receiveShadow = false;
+      group.add(magmaAuraDisc);
+
       const titanUpper = new THREE.Group();
-      titanUpper.position.set(0, 1.38, 0);
+      titanUpper.position.set(0, 1.44, 0);
       bodyRoot.add(titanUpper);
 
-      // Broad, hunched muscular armored Kaiju torso
-      const torsoGeo = cachedGeo('behe_torso', () =>
-        createLatheProfile(
-          [
-            [0.36, -0.58], // armored waist
-            [0.54, -0.22],
-            [0.86, 0.18],
-            [1.08, 0.56],  // massive hunched shoulders
-            [0.92, 0.88],
-            [0.48, 1.04],
-            [0.12, 1.08],
-          ],
-          16,
-          [1.22, 1.0, 0.96]
-        )
+      // 1. Dark Gunmetal-Basalt Faceted Inner Kaiju Torso Armature (hunched forward!)
+      const innerPelvisGeo = cachedGeo('behe_inner_pelvis', () =>
+        createBeveledArmorBlockGeo(0.92, 0.72, 0.76, 0.64, 0.52, 0.28, true)
       );
-      const torso = new THREE.Mesh(torsoGeo, pal.obsidian);
-      torso.rotation.x = 0.24; // hunched aggressive forward siege posture
-      titanUpper.add(torso);
+      const pelvis = new THREE.Mesh(innerPelvisGeo, pal.frame);
+      pelvis.position.set(0, -0.34, -0.06);
+      titanUpper.add(pelvis);
 
-      // Layered volcanic collar carapace over hunched shoulders
-      const napePlateGeo = cachedGeo('behe_nape_plate', () =>
-        createCurvedCarapacePlateGeo(1.78, 0.86, 0.16, 0.38, 0.16, 0.78, 0.88)
+      const innerChestGeo = cachedGeo('behe_inner_chest', () =>
+        createBeveledArmorBlockGeo(1.78, 1.04, 1.24, 0.86, 1.18, 0.3, true)
       );
-      const napePlate = new THREE.Mesh(napePlateGeo, pal.chitin);
-      napePlate.position.set(0, 0.98, 0.08);
-      napePlate.rotation.x = 0.22;
-      titanUpper.add(napePlate);
+      const innerChest = new THREE.Mesh(innerChestGeo, pal.frame);
+      innerChest.position.set(0, 0.44, 0.08);
+      innerChest.rotation.x = 0.28; // hunched aggressive volcanic kaiju posture
+      titanUpper.add(innerChest);
 
-      // 5 Layered jagged volcanic dorsal ridges + glowing magma fissure spine
-      const dorsalRidgeGeo = cachedGeo('behe_dorsal_ridge', () =>
-        createScytheBladeGeo(0.95, 0.42, 0.12, -0.26)
+      // Armored groin/waist tasset plate
+      const waistGuard = new THREE.Mesh(
+        cachedGeo('behe_waist_guard', () =>
+          createChevronArmorPlateGeo(0.84, 0.62, 0.12, 0.16, 0.08, 0.56, 0.84, 0.08, 0.14)
+        ),
+        pal.obsidian
       );
-      const magmaFissureGeo = cachedGeo('behe_spine_fissure', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 0.92, -0.28],
-            [0, 0.58, -0.68],
-            [0, 0.12, -0.84],
-            [0, -0.34, -0.78],
-          ],
-          (t) => 0.13 * (0.45 + Math.sin(t * Math.PI) * 0.7),
-          12,
-          7
-        )
+      waistGuard.position.set(0, -0.32, 0.36);
+      waistGuard.rotation.x = Math.PI * 0.44;
+      titanUpper.add(waistGuard);
+
+      // 2. LAYERED OVERLAPPING BEVELED OBSIDIAN-BASALT DORSAL ARMOR PLATES (6 tiers!)
+      //    with blazing molten-magma vents glowing between EVERY plate seam + crystal spine spikes!
+      const dorsalPlateGeo = cachedGeo('behe_dorsal_armor_plate', () =>
+        createChevronArmorPlateGeo(1.88, 0.78, 0.16, 0.42, 0.14, 0.68, 0.9, 0.16, 0.2)
       );
-      const spineFissure = new THREE.Mesh(magmaFissureGeo, pal.glow);
-      titanUpper.add(spineFissure);
+      const magmaSeamGeo = cachedGeo('behe_magma_seam_bar', () =>
+        createBeveledArmorBlockGeo(1.18, 1.28, 0.12, 0.12, 0.1, 0.2, true)
+      );
+      const spineCrystalGeo = cachedGeo('behe_spine_crystal', () =>
+        createJaggedSpikeGeo(0.92, 0.18, -0.36, 0, 5)
+      );
+      const spineCoreGeo = cachedGeo('behe_spine_crystal_core', () =>
+        createJaggedSpikeGeo(0.72, 0.1, -0.28, 0, 5)
+      );
 
-      for (let i = 0; i < 5; i++) {
-        const t = i / 4;
-        const ridge = new THREE.Mesh(dorsalRidgeGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
-        const archY = 1.05 - t * 1.18 + Math.sin(t * Math.PI) * 0.22;
-        const archZ = -0.18 - Math.sin(t * Math.PI * 0.82) * 0.76;
-        ridge.position.set(0, archY, archZ);
-        ridge.rotation.x = -1.65 - t * 0.55;
-        const s = 1.15 - Math.abs(t - 0.35) * 0.45;
-        ridge.scale.set(1.0, s, s);
-        titanUpper.add(ridge);
+      for (let i = 0; i < 6; i++) {
+        const t = i / 5;
+        const archY = 1.16 - t * 1.38 + Math.sin(t * Math.PI) * 0.16;
+        const archZ = 0.28 - t * 1.18 - Math.sin(t * Math.PI) * 0.18;
+        const plateScale = 1.08 - t * 0.42;
 
-        // Glowing magma shard core wedged inside each dorsal ridge
-        const emberFin = new THREE.Mesh(dorsalRidgeGeo, pal.glow);
-        emberFin.position.set(0, archY - 0.06, archZ - 0.04);
-        emberFin.rotation.x = ridge.rotation.x;
-        emberFin.scale.set(0.45, s * 0.76, s * 0.84);
-        titanUpper.add(emberFin);
-      }
+        const plate = new THREE.Mesh(dorsalPlateGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+        plate.position.set(0, archY, archZ);
+        plate.rotation.x = 0.26 - t * 1.25;
+        plate.scale.set(plateScale, 1.0, 1.0 - t * 0.18);
+        titanUpper.add(plate);
 
-      // Flanking secondary volcanic shoulder ridges
-      for (const side of [-1, 1]) {
-        for (let k = 0; k < 2; k++) {
-          const flankSpike = new THREE.Mesh(dorsalRidgeGeo, pal.obsidian);
-          flankSpike.position.set(side * (0.58 + k * 0.14), 0.88 - k * 0.26, -0.32 - k * 0.28);
-          flankSpike.rotation.set(-1.1 - k * 0.25, side * 0.32, -side * 0.35);
-          flankSpike.scale.setScalar(0.68 - k * 0.12);
-          titanUpper.add(flankSpike);
+        // Blazing molten magma seam glowing cleanly between overlapping dorsal plates!
+        if (i < 5) {
+          const seam = new THREE.Mesh(magmaSeamGeo, pal.glow);
+          seam.position.set(0, archY - 0.14, archZ - 0.14);
+          seam.rotation.x = 0.12 - t * 1.1;
+          seam.scale.set(plateScale * 0.92, 1, 1);
+          titanUpper.add(seam);
+        }
+
+        // Twin flanking volcanic crystal spine spikes erupting from each dorsal tier
+        for (const side of [-1, 1]) {
+          const sp = new THREE.Mesh(spineCrystalGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+          sp.position.set(side * (0.34 - t * 0.14), archY + 0.08, archZ - 0.08);
+          sp.rotation.set(-0.32 - t * 0.52, side * 0.22, -side * 0.32);
+          sp.scale.setScalar(0.92 - Math.abs(t - 0.28) * 0.38);
+          titanUpper.add(sp);
+        }
+
+        // Central magma-lit spine ridge spike
+        if (i < 5) {
+          const coreSpike = new THREE.Mesh(spineCoreGeo, pal.glow);
+          coreSpike.position.set(0, archY + 0.1, archZ - 0.16);
+          coreSpike.rotation.x = -0.36 - t * 0.56;
+          coreSpike.scale.setScalar(0.88 - Math.abs(t - 0.25) * 0.32);
+          titanUpper.add(coreSpike);
         }
       }
 
-      // Counter-balance armored volcanic Kaiju tail
-      const tailPivot = new THREE.Group();
-      tailPivot.position.set(0, -0.34, -0.58);
-      titanUpper.add(tailPivot);
-
-      const tailGeo = cachedGeo('behe_tail', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 0, 0],
-            [0, -0.22, -0.52],
-            [0, -0.28, -1.08],
-            [0, -0.12, -1.56],
-          ],
-          (t) => 0.34 * (1 - t * 0.82),
-          12,
-          8
-        )
-      );
-      tailPivot.add(new THREE.Mesh(tailGeo, pal.obsidian));
-
-      // Exposed Pulsing Magma Heart Reactor (createEnergyCoreMaterial) caged behind sternum ribs!
+      // 3. EXPOSED CAGED MOLTEN MAGMA HEART REACTOR (faceted icosahedron + 6 angular sternum ribs)
       const heartMat = createEnergyCoreMaterial('#fef08a', '#dc2626');
-      heartMat.uniforms.uIntensity.value = 1.9;
+      heartMat.uniforms.uIntensity.value = 1.95;
       shaderMaterials.push(heartMat);
 
       const magmaHeart = new THREE.Mesh(
-        cachedGeo('behe_heart', () => new THREE.IcosahedronGeometry(0.46, 2)),
+        cachedGeo('behe_heart_faceted', () => toFaceted(new THREE.IcosahedronGeometry(0.45, 1))),
         heartMat
       );
-      magmaHeart.scale.set(1.05, 1.15, 0.88);
-      magmaHeart.position.set(0, 0.28, 0.78);
+      magmaHeart.scale.set(1.08, 1.14, 0.85);
+      magmaHeart.position.set(0, 0.34, 0.72);
       titanUpper.add(magmaHeart);
 
-      // 6 Dark armored sternum ribs interlocking over the magma heart reactor
-      const sternumRibGeo = cachedGeo('behe_sternum_rib', () =>
+      const sternumRibGeo = cachedGeo('behe_sternum_rib_faceted', () =>
         createTaperedTubeGeo(
           [
-            [0.64, 0.08, -0.08],
-            [0.48, 0.04, 0.3],
-            [0.18, -0.06, 0.44],
+            [0.72, 0.1, -0.1],
+            [0.54, 0.04, 0.32],
+            [0.18, -0.06, 0.46],
           ],
-          (t) => 0.092 * (1 - t * 0.42),
-          9,
-          6,
-          [0.85, 1.3]
+          (t) => 0.105 * (1 - t * 0.42),
+          7,
+          5,
+          [0.8, 1.4],
+          true
         )
       );
       for (const side of [-1, 1]) {
         for (let r = 0; r < 3; r++) {
           const rib = new THREE.Mesh(sternumRibGeo, pal.obsidian);
-          rib.position.set(0, 0.52 - r * 0.26, 0.66 - r * 0.04);
-          rib.scale.set(side * (1.0 - r * 0.1), 1, 1);
+          rib.position.set(0, 0.58 - r * 0.26, 0.58 - r * 0.04);
+          rib.scale.set(side * (1.02 - r * 0.1), 1, 1);
           titanUpper.add(rib);
         }
       }
 
-      // Sculpted Horned Tyrant Skull (curved crown horns, furnace jaws, 4 blazing crimson eyes)
+      // 4. SCULPTED ANGULAR HORNED SKULL-JAW HEAD (Zero sphere dots or clay lumps!)
       const skullGroup = new THREE.Group();
-      skullGroup.position.set(0, 0.86, 0.88);
+      skullGroup.position.set(0, 0.88, 0.86);
       titanUpper.add(skullGroup);
 
-      const craniumGeo = cachedGeo('behe_cranium', () =>
-        createCurvedCarapacePlateGeo(0.92, 0.94, 0.22, 0.24, 0.14, 0.52, 0.92)
+      // Angular beveled armored skull vault & predatory snout bridge
+      const skullVaultGeo = cachedGeo('behe_skull_vault', () =>
+        createChevronArmorPlateGeo(0.94, 0.98, 0.22, 0.24, 0.12, 0.42, 0.88, 0.14, 0.12)
       );
-      const cranium = new THREE.Mesh(craniumGeo, pal.obsidian);
-      cranium.position.set(0, 0.24, 0.04);
-      cranium.rotation.x = 0.26;
-      skullGroup.add(cranium);
+      const skullVault = new THREE.Mesh(skullVaultGeo, pal.obsidian);
+      skullVault.position.set(0, 0.28, 0.06);
+      skullVault.rotation.x = 0.24;
+      skullGroup.add(skullVault);
 
-      // Recessed glowing furnace maw & articulated lower tyrant jaw
+      // Tapered armored snout ridge + twin jagged cheek-zygomatic armor guards
+      const snoutBridgeGeo = cachedGeo('behe_snout_bridge', () =>
+        createBeveledArmorBlockGeo(0.44, 0.32, 0.52, 0.42, 0.26, 0.3, true)
+      );
+      const snoutBridge = new THREE.Mesh(snoutBridgeGeo, pal.chitin);
+      snoutBridge.position.set(0, 0.12, 0.32);
+      snoutBridge.rotation.x = 0.16;
+      skullGroup.add(snoutBridge);
+
+      const cheekFlangeGeo = cachedGeo('behe_cheek_flange', () =>
+        createBeveledScytheGeo(0.46, 0.22, 0.075, 0.14, false)
+      );
+      for (const side of [-1, 1]) {
+        const cheek = new THREE.Mesh(cheekFlangeGeo, pal.obsidian);
+        cheek.position.set(side * 0.38, 0.06, 0.04);
+        cheek.rotation.set(0.18, side * 0.32, -side * 0.24);
+        skullGroup.add(cheek);
+      }
+
+      // Deep recessed angular burning ember eye slits (slanted menacing predator gaze!)
+      const eyeSlitGeo = cachedGeo('behe_eye_slit_facet', () =>
+        createBeveledArmorBlockGeo(0.18, 0.12, 0.06, 0.06, 0.065, 0.25, true)
+      );
+      for (const side of [-1, 1]) {
+        const primaryEye = new THREE.Mesh(eyeSlitGeo, pal.eye);
+        primaryEye.position.set(side * 0.22, 0.15, 0.44);
+        primaryEye.rotation.set(0.08, side * 0.34, -side * 0.24);
+        skullGroup.add(primaryEye);
+
+        const browEye = new THREE.Mesh(eyeSlitGeo, pal.glow);
+        browEye.position.set(side * 0.34, 0.2, 0.3);
+        browEye.rotation.set(0.1, side * 0.56, -side * 0.2);
+        browEye.scale.set(0.75, 0.72, 0.8);
+        skullGroup.add(browEye);
+      }
+
+      // Open glowing furnace maw cavity + articulated armored lower jaw with jagged obsidian fangs
       const furnaceMaw = new THREE.Mesh(
-        cachedGeo('behe_maw', () => new THREE.SphereGeometry(0.24, 9, 8)),
+        cachedGeo('behe_furnace_maw', () =>
+          createBeveledArmorBlockGeo(0.44, 0.34, 0.36, 0.28, 0.2, 0.3, true)
+        ),
         pal.glow
       );
-      furnaceMaw.scale.set(1.2, 0.62, 1.0);
-      furnaceMaw.position.set(0, -0.02, 0.18);
+      furnaceMaw.position.set(0, -0.04, 0.22);
       skullGroup.add(furnaceMaw);
 
       const jawPivot = new THREE.Group();
-      jawPivot.position.set(0, -0.06, 0.04);
+      jawPivot.position.set(0, -0.08, 0.04);
       skullGroup.add(jawPivot);
 
-      const jawGeo = cachedGeo('behe_jaw', () =>
-        createCurvedCarapacePlateGeo(0.64, 0.56, 0.12, -0.14, 0.06, 0.48, 0.85)
+      const lowerJawGeo = cachedGeo('behe_lower_jaw_plate', () =>
+        createChevronArmorPlateGeo(0.68, 0.64, 0.14, -0.14, 0.06, 0.44, 0.86, -0.06, 0.12)
       );
-      const lowerJaw = new THREE.Mesh(jawGeo, pal.chitin);
-      lowerJaw.position.set(0, -0.12, 0.2);
+      const lowerJaw = new THREE.Mesh(lowerJawGeo, pal.chitin);
+      lowerJaw.position.set(0, -0.14, 0.26);
       jawPivot.add(lowerJaw);
 
-      // Jagged lower jaw fangs
-      const fangGeo = cachedGeo('behe_fang', () => new THREE.ConeGeometry(0.055, 0.22, 5));
+      const fangGeo = cachedGeo('behe_jaw_fang', () => createJaggedSpikeGeo(0.24, 0.058, 0.04, 0, 4));
       for (const side of [-1, 1]) {
-        const f1 = new THREE.Mesh(fangGeo, pal.obsidian);
-        f1.position.set(side * 0.18, -0.02, 0.36);
-        f1.rotation.x = 0.18;
-        jawPivot.add(f1);
+        const outerFang = new THREE.Mesh(fangGeo, pal.obsidian);
+        outerFang.position.set(side * 0.22, -0.08, 0.42);
+        outerFang.rotation.x = 0.22;
+        jawPivot.add(outerFang);
+
+        const innerFang = new THREE.Mesh(fangGeo, pal.obsidian);
+        innerFang.position.set(side * 0.11, -0.1, 0.48);
+        innerFang.scale.setScalar(0.78);
+        innerFang.rotation.x = 0.16;
+        jawPivot.add(innerFang);
       }
 
-      // 4 Blazing crimson-gold tyrant eyes
-      const titanEyeGeo = cachedGeo('behe_eye', () => new THREE.SphereGeometry(0.072, 8, 6));
-      for (const side of [-1, 1]) {
-        const primaryEye = new THREE.Mesh(titanEyeGeo, pal.eye);
-        primaryEye.position.set(side * 0.21, 0.11, 0.36);
-        primaryEye.scale.set(1.35, 0.65, 0.8);
-        skullGroup.add(primaryEye);
-
-        const secondaryEye = new THREE.Mesh(titanEyeGeo, pal.glow);
-        secondaryEye.position.set(side * 0.34, 0.17, 0.24);
-        secondaryEye.scale.set(0.95, 0.55, 0.75);
-        skullGroup.add(secondaryEye);
-      }
-
-      // Curved obsidian crown horns sweeping wide & forward
-      const crownHornGeo = cachedGeo('behe_crown_horn', () =>
+      // Twin colossal swept-back obsidian crown horns + fierce forward temple horns
+      const crownHornGeo = cachedGeo('behe_swept_crown_horn', () =>
         createTaperedTubeGeo(
           [
-            [0.24, 0.22, -0.02],
-            [0.58, 0.38, -0.04],
-            [0.82, 0.72, 0.18],
-            [0.72, 1.08, 0.48],
+            [0.26, 0.28, -0.02],
+            [0.64, 0.52, -0.24],
+            [0.92, 0.88, -0.44],
+            [0.78, 1.24, -0.26],
           ],
-          (t) => 0.145 * (1 - t * 0.86),
-          12,
-          7,
-          [0.85, 1.2]
+          (t) => 0.16 * (1 - t * 0.88),
+          10,
+          5,
+          [0.82, 1.28],
+          true
         )
       );
-      const templeHornGeo = cachedGeo('behe_temple_horn', () =>
+      const templeHornGeo = cachedGeo('behe_temple_horn_facet', () =>
         createTaperedTubeGeo(
           [
-            [0.34, 0.08, 0.02],
-            [0.56, 0.04, 0.26],
-            [0.5, 0.14, 0.52],
+            [0.36, 0.12, 0.04],
+            [0.58, 0.08, 0.3],
+            [0.48, 0.2, 0.58],
           ],
-          (t) => 0.088 * (1 - t * 0.85),
-          8,
-          6
+          (t) => 0.096 * (1 - t * 0.86),
+          7,
+          5,
+          [0.85, 1.2],
+          true
         )
       );
       for (const side of [-1, 1]) {
@@ -2158,109 +2548,132 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         skullGroup.add(cHorn, tHorn);
       }
 
-      // Massive Articulated Multi-Joint Arms (layered pauldrons -> upper arm -> colossal magma-veined siege gauntlets)
-      const pauldronUpperGeo = cachedGeo('behe_pauldron_hi', () =>
-        createCurvedCarapacePlateGeo(0.98, 1.08, 0.16, 0.34, 0.2, 0.75, 0.88)
+      // 5. COLOSSAL HUNCHED SHOULDER PAULDRONS (volcanic crystal-crowned) + SIEGE-CRUSHER GAUNTLETS
+      const pauldronHiGeo = cachedGeo('behe_pauldron_hi_bev', () =>
+        createChevronArmorPlateGeo(1.16, 1.18, 0.18, 0.34, 0.18, 0.62, 0.88, 0.15, 0.16)
       );
-      const pauldronLowerGeo = cachedGeo('behe_pauldron_lo', () =>
-        createCurvedCarapacePlateGeo(0.84, 0.92, 0.13, 0.28, 0.14, 0.75, 0.88)
+      const pauldronLoGeo = cachedGeo('behe_pauldron_lo_bev', () =>
+        createChevronArmorPlateGeo(0.92, 0.96, 0.14, 0.26, 0.12, 0.68, 0.86, 0.1, 0.14)
       );
-      const upperArmGeo = cachedGeo('behe_upper_arm', () =>
-        createLatheProfile(
-          [
-            [0.26, 0.0],
-            [0.36, -0.32],
-            [0.3, -0.74],
-            [0.22, -0.88],
-          ],
-          12
-        )
+      const shoulderCrystalGeo = cachedGeo('behe_sh_crystal', () =>
+        createJaggedSpikeGeo(0.76, 0.15, -0.14, 0.18, 5)
       );
-      const siegeGauntletGeo = cachedGeo('behe_gauntlet', () =>
-        createLatheProfile(
-          [
-            [0.24, 0.0],
-            [0.44, -0.24],
-            [0.54, -0.62],
-            [0.46, -0.94],
-            [0.28, -1.06],
-          ],
-          12,
-          [1.06, 1.0, 1.28]
-        )
+      const upperArmGeo = cachedGeo('behe_upper_arm_block', () =>
+        createBeveledArmorBlockGeo(0.56, 0.44, 0.58, 0.46, 0.84, 0.28, false)
       );
-      const siegeSpurGeo = cachedGeo('behe_gauntlet_spur', () =>
-        createScytheBladeGeo(0.68, 0.28, 0.09, 0.18)
+      const gauntletBlockGeo = cachedGeo('behe_siege_gauntlet_block', () =>
+        createBeveledArmorBlockGeo(0.54, 0.88, 0.62, 1.04, 1.06, 0.26, false)
       );
-      const titanClawGeo = cachedGeo('behe_claw', () =>
+      const gauntletShieldGeo = cachedGeo('behe_gauntlet_shield', () =>
+        createChevronArmorPlateGeo(0.84, 0.96, 0.14, 0.2, 0.08, 0.62, 0.82, 0.12, 0.14)
+      );
+      const knuckleSpikeGeo = cachedGeo('behe_knuckle_spike', () =>
+        createJaggedSpikeGeo(0.28, 0.095, 0.06, 0, 4)
+      );
+      const elbowSpurGeo = cachedGeo('behe_elbow_spur', () =>
+        createBeveledScytheGeo(0.78, 0.32, 0.1, 0.16, true)
+      );
+      const titanClawGeo = cachedGeo('behe_siege_claw', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0, -0.18, 0.14],
-            [0, -0.36, 0.02],
+            [0, -0.2, 0.16],
+            [0, -0.4, 0.02],
           ],
-          (t) => 0.095 * (1 - t * 0.84),
-          7,
-          6
+          (t) => 0.105 * (1 - t * 0.85),
+          6,
+          5,
+          [0.8, 1.3],
+          true
         )
       );
 
       const titanArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group }> = [];
       for (const side of [-1, 1] as const) {
         const shoulder = new THREE.Group();
-        shoulder.position.set(side * 1.32, 0.56, 0.18);
-        shoulder.rotation.z = side * 0.14;
+        shoulder.position.set(side * 1.34, 0.62, 0.16);
+        shoulder.rotation.z = side * 0.12;
 
-        // 2-tier layered volcanic pauldrons + magma seam
-        const pHi = new THREE.Mesh(pauldronUpperGeo, pal.obsidian);
-        pHi.position.set(side * 0.14, 0.32, -0.02);
-        pHi.rotation.z = -side * 0.36;
+        // 2-tier overlapping beveled basalt pauldrons
+        const pHi = new THREE.Mesh(pauldronHiGeo, pal.obsidian);
+        pHi.position.set(side * 0.16, 0.36, -0.02);
+        pHi.rotation.z = -side * 0.34;
         shoulder.add(pHi);
 
-        const pLo = new THREE.Mesh(pauldronLowerGeo, pal.chitin);
-        pLo.position.set(side * 0.28, 0.04, 0.02);
-        pLo.rotation.z = -side * 0.58;
+        const pLo = new THREE.Mesh(pauldronLoGeo, pal.chitin);
+        pLo.position.set(side * 0.34, 0.04, 0.02);
+        pLo.rotation.z = -side * 0.6;
         shoulder.add(pLo);
 
-        const pMagma = new THREE.Mesh(
-          cachedGeo('behe_pauldron_magma', () => new THREE.TorusGeometry(0.32, 0.048, 6, 14, Math.PI)),
+        // Glowing molten shoulder furnace vent recessed between pauldron tiers
+        const pVent = new THREE.Mesh(
+          cachedGeo('behe_sh_vent_bar', () =>
+            createBeveledArmorBlockGeo(0.26, 0.26, 0.56, 0.48, 0.14, 0.2, true)
+          ),
           pal.glow
         );
-        pMagma.position.set(side * 0.22, 0.16, 0.18);
-        pMagma.rotation.y = side * 0.5;
-        shoulder.add(pMagma);
+        pVent.position.set(side * 0.24, 0.2, 0.04);
+        pVent.rotation.z = -side * 0.46;
+        shoulder.add(pVent);
 
-        shoulder.add(new THREE.Mesh(upperArmGeo, pal.chitin));
+        // Cluster of 3 jagged volcanic crystal spikes crowning each shoulder pauldron!
+        for (let k = 0; k < 3; k++) {
+          const crys = new THREE.Mesh(
+            shoulderCrystalGeo,
+            k === 1 ? pal.glow : pal.obsidian
+          );
+          crys.position.set(side * (0.14 + k * 0.18), 0.5 - k * 0.08, 0.14 - k * 0.22);
+          crys.rotation.set(-0.22 - k * 0.12, 0, -side * (0.28 + k * 0.18));
+          crys.scale.setScalar(k === 0 ? 1.15 : k === 1 ? 0.78 : 0.92);
+          if (side < 0) crys.scale.x *= -1;
+          shoulder.add(crys);
+        }
 
-        // Articulated elbow -> colossal jagged magma-veined siege gauntlet
+        // Faceted armored upper arm
+        shoulder.add(new THREE.Mesh(upperArmGeo, pal.frame));
+
+        // Articulated elbow -> OVERSIZED FACETED SIEGE-CRUSHER GAUNTLET
         const elbow = new THREE.Group();
-        elbow.position.set(side * 0.06, -0.82, 0.06);
+        elbow.position.set(side * 0.06, -0.82, 0.08);
         elbow.rotation.x = -0.34;
         shoulder.add(elbow);
 
-        elbow.add(new THREE.Mesh(siegeGauntletGeo, pal.obsidian));
+        elbow.add(new THREE.Mesh(gauntletBlockGeo, pal.obsidian));
 
-        // Jagged elbow/forearm obsidian siege spur
-        const spur = new THREE.Mesh(siegeSpurGeo, pal.chitin);
-        spur.position.set(side * 0.26, -0.18, -0.22);
-        spur.rotation.set(-0.6, Math.PI + side * 0.25, -side * 0.22);
+        // Outer beveled forearm armor shield plate
+        const forearmShield = new THREE.Mesh(gauntletShieldGeo, pal.chitin);
+        forearmShield.position.set(side * 0.42, -0.52, 0.06);
+        forearmShield.rotation.set(0.08, 0, -side * Math.PI * 0.48);
+        elbow.add(forearmShield);
+
+        // Jagged obsidian elbow-ram spur
+        const spur = new THREE.Mesh(elbowSpurGeo, pal.obsidian);
+        spur.position.set(side * 0.26, -0.14, -0.28);
+        spur.rotation.set(-0.65, Math.PI + side * 0.22, -side * 0.2);
         elbow.add(spur);
 
-        // Blazing molten magma veins & knuckle ridge on gauntlet
-        for (let v = -1; v <= 1; v++) {
-          const vein = new THREE.Mesh(
-            cachedGeo('behe_gauntlet_vein', () => new THREE.CapsuleGeometry(0.055, 0.42, 4, 8)),
-            pal.glow
-          );
-          vein.position.set(v * 0.18, -0.58, 0.48 - Math.abs(v) * 0.08);
-          vein.rotation.x = 0.22;
-          elbow.add(vein);
+        // 4 Blazing Molten Magma Knuckle-Spikes across the siege gauntlet front + wrist vent grate!
+        for (let k = 0; k < 4; k++) {
+          const kx = (k - 1.5) * 0.2;
+          const knuckle = new THREE.Mesh(knuckleSpikeGeo, pal.glow);
+          knuckle.position.set(kx, -0.84, 0.48);
+          knuckle.rotation.x = Math.PI * 0.48;
+          elbow.add(knuckle);
         }
 
-        // 3 Crushing siege claws
+        const wristVent = new THREE.Mesh(
+          cachedGeo('behe_wrist_vent', () =>
+            createBeveledArmorBlockGeo(0.56, 0.62, 0.12, 0.12, 0.16, 0.18, true)
+          ),
+          pal.glow
+        );
+        wristVent.position.set(0, -0.44, 0.44);
+        elbow.add(wristVent);
+
+        // 3 Massive beveled siege claws
         for (let c = -1; c <= 1; c++) {
           const claw = new THREE.Mesh(titanClawGeo, pal.chitin);
-          claw.position.set(c * 0.19, -0.92, 0.26 - Math.abs(c) * 0.08);
+          claw.position.set(c * 0.22, -0.98, 0.28 - Math.abs(c) * 0.08);
           claw.rotation.y = c * 0.22;
           elbow.add(claw);
         }
@@ -2269,81 +2682,114 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         titanArms.push({ shoulder, elbow });
       }
 
-      // Thick articulated bipedal titan legs planted at y = 0
-      const titanThighGeo = cachedGeo('behe_thigh', () =>
-        createLatheProfile(
-          [
-            [0.32, 0.0],
-            [0.42, -0.28],
-            [0.34, -0.66],
-            [0.26, -0.76],
-          ],
-          12
-        )
+      // 6. ARMORED SEGMENTED VOLCANIC KAIJU TAIL (4 overlapping beveled plates + jagged tail-club)
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, -0.34, -0.54);
+      titanUpper.add(tailPivot);
+
+      const tailSegGeo = cachedGeo('behe_tail_seg', () =>
+        createBeveledArmorBlockGeo(0.58, 0.44, 0.56, 0.48, 0.46, 0.28, true)
       );
-      const titanShinGeo = cachedGeo('behe_shin', () =>
-        createLatheProfile(
-          [
-            [0.28, 0.0],
-            [0.34, -0.34],
-            [0.44, -0.68],
-            [0.4, -0.76],
-          ],
-          12,
-          [1.06, 1.0, 1.24]
-        )
+      const tailClubGeo = cachedGeo('behe_tail_club', () =>
+        createJaggedSpikeGeo(0.68, 0.2, 0, 0, 5)
       );
-      const footTalonGeo = cachedGeo('behe_foot_talon', () =>
+      for (let s = 0; s < 4; s++) {
+        const sc = 1.0 - s * 0.18;
+        const seg = new THREE.Mesh(tailSegGeo, s % 2 === 0 ? pal.obsidian : pal.chitin);
+        seg.position.set(0, -0.08 - s * 0.05, -0.22 - s * 0.36);
+        seg.rotation.x = Math.PI / 2 - 0.16 + s * 0.08;
+        seg.scale.setScalar(sc);
+        tailPivot.add(seg);
+
+        if (s < 3) {
+          const tGlow = new THREE.Mesh(
+            cachedGeo('behe_tail_glow_node', () => new THREE.OctahedronGeometry(0.11, 0)),
+            pal.glow
+          );
+          tGlow.position.set(0, 0.12 - s * 0.06, -0.38 - s * 0.36);
+          tGlow.scale.setScalar(sc);
+          tailPivot.add(tGlow);
+        }
+      }
+      const tailClub = new THREE.Mesh(tailClubGeo, pal.obsidian);
+      tailClub.position.set(0, -0.22, -1.52);
+      tailClub.rotation.x = -Math.PI * 0.44;
+      tailPivot.add(tailClub);
+
+      // 7. DIGITIGRADE ARMORED KAIJU LEGS + MASSIVE CLAWED FEET planted cleanly on y = 0
+      const titanThighGeo = cachedGeo('behe_digi_thigh', () =>
+        createBeveledArmorBlockGeo(0.64, 0.52, 0.72, 0.58, 0.68, 0.28, false)
+      );
+      const titanShinGeo = cachedGeo('behe_digi_shin', () =>
+        createBeveledArmorBlockGeo(0.46, 0.62, 0.52, 0.72, 0.88, 0.26, false)
+      );
+      const shinGreaveGeo = cachedGeo('behe_shin_greave', () =>
+        createChevronArmorPlateGeo(0.56, 0.72, 0.12, 0.18, 0.08, 0.52, 0.84, 0.1, 0.12)
+      );
+      const footTalonGeo = cachedGeo('behe_foot_talon_facet', () =>
         createTaperedTubeGeo(
           [
-            [0, 0.1, 0.16],
-            [0, 0.06, 0.44],
-            [0, 0.02, 0.64],
+            [0, 0.14, 0.18],
+            [0, 0.08, 0.52],
+            [0, 0.02, 0.76],
           ],
-          (t) => 0.125 * (1 - t * 0.8),
-          7,
-          6
+          (t) => 0.145 * (1 - t * 0.84),
+          6,
+          5,
+          [0.82, 1.25],
+          true
         )
       );
 
       const titanLegs: Array<{ hip: THREE.Group; knee: THREE.Group }> = [];
       for (const side of [-1, 1]) {
         const hip = new THREE.Group();
-        hip.position.set(side * 0.68, 1.38, -0.06);
+        hip.position.set(side * 0.72, 1.42, -0.04);
 
+        // Forward-angled digitigrade armored thigh
         const thigh = new THREE.Mesh(titanThighGeo, pal.chitin);
-        thigh.rotation.x = -0.22;
+        thigh.rotation.x = -0.34;
         hip.add(thigh);
 
+        // Digitigrade knee joint & reverse-swept armored shin greave
         const knee = new THREE.Group();
-        knee.position.set(0, -0.64, 0.14);
-        knee.add(new THREE.Mesh(titanShinGeo, pal.obsidian));
+        knee.position.set(0, -0.58, 0.22);
 
-        // Armored knee plate + magma slit
-        const kneePlate = new THREE.Mesh(
-          cachedGeo('behe_knee_plate', () =>
-            createCurvedCarapacePlateGeo(0.46, 0.42, 0.09, 0.14, 0.08, 0.65, 0.8)
-          ),
-          pal.chitin
-        );
-        kneePlate.position.set(0, 0.04, 0.28);
-        kneePlate.rotation.x = Math.PI * 0.44;
-        knee.add(kneePlate);
+        const shin = new THREE.Mesh(titanShinGeo, pal.obsidian);
+        shin.rotation.x = 0.14;
+        knee.add(shin);
+
+        const greave = new THREE.Mesh(shinGreaveGeo, pal.chitin);
+        greave.position.set(0, -0.26, 0.34);
+        greave.rotation.x = Math.PI * 0.46;
+        knee.add(greave);
+
+        // Razor knee-ram crystal spike + molten knee tendon vent
+        const kneeSpur = new THREE.Mesh(knuckleSpikeGeo, pal.obsidian);
+        kneeSpur.position.set(0, 0.04, 0.36);
+        kneeSpur.rotation.x = Math.PI * 0.38;
+        kneeSpur.scale.setScalar(1.35);
+        knee.add(kneeSpur);
 
         const kneeGlow = new THREE.Mesh(
-          cachedGeo('behe_knee_glow', () => new THREE.SphereGeometry(0.085, 7, 6)),
+          cachedGeo('behe_knee_glow_oct', () => new THREE.OctahedronGeometry(0.1, 0)),
           pal.glow
         );
-        kneeGlow.position.set(0, -0.14, 0.3);
+        kneeGlow.position.set(0, -0.14, 0.32);
         knee.add(kneeGlow);
 
-        // 3 Splayed volcanic foot talons touching y = 0
-        for (const tAng of [-0.42, 0, 0.42]) {
+        // 3 Massive splayed volcanic clawed talons + rear heel spur planted at y = 0
+        for (const tAng of [-0.46, 0, 0.46]) {
           const talon = new THREE.Mesh(footTalonGeo, pal.obsidian);
-          talon.position.set(0, -0.74, 0);
+          talon.position.set(0, -0.84, -0.06);
           talon.rotation.y = tAng;
           knee.add(talon);
         }
+        const heelSpur = new THREE.Mesh(knuckleSpikeGeo, pal.frame);
+        heelSpur.position.set(0, -0.74, -0.34);
+        heelSpur.rotation.x = -Math.PI * 0.42;
+        heelSpur.scale.setScalar(1.1);
+        knee.add(heelSpur);
 
         hip.add(knee);
         bodyRoot.add(hip);
@@ -2360,292 +2806,360 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         const s = Math.sin(stride);
         const c = Math.cos(stride);
 
-        // Weighty bipedal Kaiju march
-        titanLegs[0].hip.rotation.x = s * 0.44;
-        titanLegs[0].knee.rotation.x = Math.max(0, -c) * 0.42;
-        titanLegs[1].hip.rotation.x = -s * 0.44;
-        titanLegs[1].knee.rotation.x = Math.max(0, c) * 0.42;
+        // Weighty digitigrade Kaiju march
+        titanLegs[0].hip.rotation.x = s * 0.42;
+        titanLegs[0].knee.rotation.x = Math.max(0, -c) * 0.38;
+        titanLegs[1].hip.rotation.x = -s * 0.42;
+        titanLegs[1].knee.rotation.x = Math.max(0, c) * 0.38;
 
-        // Heavy torso weight shift & slam momentum
-        titanUpper.position.y = 1.38 + Math.abs(s) * 0.09;
-        titanUpper.rotation.z = s * 0.07;
+        // Heavy torso weight shift & hunched momentum
+        titanUpper.position.y = 1.44 + Math.abs(s) * 0.1;
+        titanUpper.rotation.z = s * 0.068;
         titanUpper.rotation.y = -s * 0.08;
 
-        // Colossal siege gauntlets swing with heavy inertia
-        titanArms[0].shoulder.rotation.x = -s * 0.48;
-        titanArms[0].elbow.rotation.x = -0.34 - Math.max(0, s) * 0.32;
-        titanArms[1].shoulder.rotation.x = s * 0.48;
-        titanArms[1].elbow.rotation.x = -0.34 - Math.max(0, -s) * 0.32;
+        // Colossal siege-crusher gauntlets pounding/swinging stride
+        titanArms[0].shoulder.rotation.x = -s * 0.5;
+        titanArms[0].elbow.rotation.x = -0.34 - Math.max(0, s) * 0.34;
+        titanArms[1].shoulder.rotation.x = s * 0.5;
+        titanArms[1].elbow.rotation.x = -0.34 - Math.max(0, -s) * 0.34;
 
-        // Tail counterbalance & tyrant jaw furnace breathing
+        // Tail counterbalance & articulated tyrant jaw furnace breathing
         tailPivot.rotation.y = Math.sin(stride + 0.6) * 0.24;
-        jawPivot.rotation.x = 0.08 + Math.max(0, Math.sin(time * 2.6)) * 0.2;
+        jawPivot.rotation.x = 0.08 + Math.max(0, Math.sin(time * 2.6)) * 0.22;
 
-        // Pulsing magma heart reactor beat
+        // Pulsing magma heart & ground ember aura
         const beat = 1 + Math.sin(time * 5.2) * 0.1 + Math.sin(time * 10.4) * 0.04;
-        magmaHeart.scale.set(1.05 * beat, 1.15 * beat, 0.88 * beat);
+        magmaHeart.scale.set(1.08 * beat, 1.14 * beat, 0.85 * beat);
+        const auraPulse = auraBaseScale * (0.95 + Math.sin(time * 3.2) * 0.07);
+        magmaAuraDisc.scale.set(auraPulse, auraPulse, 1);
       });
       break;
     }
 
     // ========================================================================
-    // 8. OVERLORD LEVIATHAN (WAVE 10 FINAL BOSS — 虚空主宰·利维坦)
-    //    Awe-inspiring Cosmic Biomechanical Hive Sovereign!
+    // 8. OVERLORD LEVIATHAN (WAVE 10 BOSS — 虚空主宰·利维坦)
+    //    HERO SHOWSTOPPER: Sculpted Airborne Eldritch Dreadnought!
+    //    Segmented hull + flared ribcage singularity heart + 8 wing-blades (4/side)!
     // ========================================================================
     case 'overlord_leviathan': {
-      const pal = createEnemyPalette(flashables, {
-        obsidianBase: '#120f1c',
+      const pal = createEnemyPalette('levi', flashables, {
+        obsidianBase: '#120d1d',
         obsidianVein: '#be123c',
-        chitinBase: '#271124',
+        chitinBase: '#2a1228',
         chitinVein: '#f43f5e',
+        frameHex: '#191226',
         glowHex: '#f43f5e',
         eyeHex: '#fda4af',
-        glowIntensity: 2.15,
-        eyeIntensity: 2.45,
-        obsidianRoughness: 0.24,
-        metalness: 0.52,
+        glowIntensity: 2.25,
+        eyeIntensity: 2.55,
+        obsidianRoughness: 0.28,
+        metalness: 0.54,
       });
 
-      // 1. Sculpted Curved Dark-Obsidian Sovereign Mantle (LatheGeometry + Layered Collar + Gothic Crown)
-      const mantleGeo = cachedGeo('levi_mantle', () =>
-        createLatheProfile(
-          [
-            [0.14, -1.28], // tapered lower cowl
-            [0.36, -0.92],
-            [0.58, -0.45],
-            [0.86, 0.08],
-            [1.04, 0.56],  // broad sovereign shoulders
-            [0.92, 0.96],
-            [0.56, 1.24],
-            [0.18, 1.38],
-          ],
-          18,
-          [1.16, 1.0, 0.86]
-        )
+      const violetAccentMat = cachedMat(
+        'levi_violet_conduit',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#e879f9',
+            emissive: '#a855f7',
+            emissiveIntensity: 2.15,
+            roughness: 0.18,
+            metalness: 0.12,
+          })
       );
-      const mantle = new THREE.Mesh(mantleGeo, pal.obsidian);
-      bodyRoot.add(mantle);
 
-      // Layered curved armor collar framing the Sovereign's upper mantle
-      const collarBackGeo = cachedGeo('levi_collar_back', () =>
-        createCurvedCarapacePlateGeo(2.05, 1.08, 0.14, 0.44, 0.22, 0.72, 0.88)
-      );
-      const collarOuter = new THREE.Mesh(collarBackGeo, pal.obsidian);
-      collarOuter.position.set(0, 1.04, -0.34);
-      collarOuter.rotation.x = -0.82;
-      bodyRoot.add(collarOuter);
-
-      const collarInner = new THREE.Mesh(collarBackGeo, pal.chitin);
-      collarInner.position.set(0, 0.82, -0.18);
-      collarInner.rotation.x = -0.68;
-      collarInner.scale.set(0.82, 1, 0.78);
-      bodyRoot.add(collarInner);
-
-      // Crimson-violet glowing mantle sternum ribs flanking the Void Eye
-      const mantleRibGeo = cachedGeo('levi_mantle_rib', () =>
-        createTaperedTubeGeo(
+      // 1. ELONGATED SEGMENTED OBSIDIAN-VIOLET ARMORED CARAPACE HULL (Dreadnought silhouette!)
+      const spineCoreGeo = cachedGeo('levi_dread_spine', () => {
+        const g = createFacetedPodGeo(
           [
-            [0.96, 0.58, 0.12],
-            [0.72, 0.08, 0.62],
-            [0.38, -0.56, 0.56],
-            [0.14, -1.04, 0.28],
+            [0.08, -1.62],
+            [0.34, -1.16],
+            [0.58, -0.58],
+            [0.74, 0.08],
+            [0.64, 0.68],
+            [0.36, 1.18],
+            [0.08, 1.44],
           ],
-          (t) => 0.075 * (1 - t * 0.58),
-          12,
-          6,
-          [0.85, 1.35]
-        )
-      );
-      for (const side of [-1, 1]) {
-        const rib = new THREE.Mesh(mantleRibGeo, pal.chitin);
-        if (side < 0) rib.scale.x = -1;
-        bodyRoot.add(rib);
+          8,
+          [1.04, 1.0, 0.88],
+          true
+        );
+        g.rotateX(Math.PI / 2 - 0.36);
+        return g;
+      });
+      const spineCore = new THREE.Mesh(spineCoreGeo, pal.frame);
+      spineCore.position.set(0, 0.18, -0.08);
+      bodyRoot.add(spineCore);
 
-        const glowTrim = new THREE.Mesh(mantleRibGeo, pal.glow);
-        glowTrim.scale.set(side * 0.94, 0.96, 1.04);
-        glowTrim.position.set(-side * 0.04, -0.02, 0.03);
-        bodyRoot.add(glowTrim);
-      }
+      // 5 Overlapping beveled dorsal carapace hull plates sweeping from crowned prow to serrated tail-crest
+      const hullPlateGeo = cachedGeo('levi_hull_plate', () =>
+        createChevronArmorPlateGeo(1.74, 0.78, 0.14, 0.42, 0.14, 0.56, 0.88, 0.16, 0.22)
+      );
+      const hullConduitGeo = cachedGeo('levi_hull_conduit', () =>
+        createBeveledArmorBlockGeo(0.92, 1.04, 0.09, 0.09, 0.08, 0.18, true)
+      );
+      const dorsalSpireGeo = cachedGeo('levi_dorsal_spire', () =>
+        createJaggedSpikeGeo(0.76, 0.12, -0.34, 0, 5)
+      );
 
-      // Jagged Gothic-Alien Crown Crest (5 sweeping curved obsidian spires)
-      const crownCenterSpireGeo = cachedGeo('levi_crown_center', () =>
-        createTaperedTubeGeo(
-          [
-            [0, 1.18, 0.08],
-            [0, 1.62, -0.04],
-            [0, 2.15, 0.14],
-          ],
-          (t) => 0.13 * (1 - t * 0.88),
-          10,
-          7,
-          [0.75, 1.25]
-        )
-      );
-      const crownMidSpireGeo = cachedGeo('levi_crown_mid', () =>
-        createTaperedTubeGeo(
-          [
-            [0.36, 1.1, 0.04],
-            [0.64, 1.54, -0.02],
-            [0.54, 1.98, 0.18],
-          ],
-          (t) => 0.115 * (1 - t * 0.88),
-          10,
-          6
-        )
-      );
-      const crownOuterSpireGeo = cachedGeo('levi_crown_outer', () =>
-        createTaperedTubeGeo(
-          [
-            [0.72, 0.94, -0.06],
-            [1.14, 1.3, -0.08],
-            [1.06, 1.72, 0.14],
-          ],
-          (t) => 0.105 * (1 - t * 0.88),
-          10,
-          6
-        )
-      );
-      bodyRoot.add(new THREE.Mesh(crownCenterSpireGeo, pal.obsidian));
-      for (const side of [-1, 1]) {
-        const mSpire = new THREE.Mesh(crownMidSpireGeo, pal.obsidian);
-        const oSpire = new THREE.Mesh(crownOuterSpireGeo, pal.chitin);
-        if (side < 0) {
-          mSpire.scale.x = -1;
-          oSpire.scale.x = -1;
+      for (let i = 0; i < 5; i++) {
+        const t = i / 4;
+        const py = 1.02 - t * 0.78 + Math.sin(t * Math.PI) * 0.18;
+        const pz = 0.76 - t * 2.15;
+        const sc = 1.05 - Math.abs(t - 0.28) * 0.48;
+
+        const plate = new THREE.Mesh(hullPlateGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+        plate.position.set(0, py, pz);
+        plate.rotation.x = 0.24 - t * 0.42;
+        plate.scale.set(sc, 1.0, 1.0 - t * 0.08);
+        bodyRoot.add(plate);
+
+        if (i < 4) {
+          const conduit = new THREE.Mesh(
+            hullConduitGeo,
+            i % 2 === 0 ? pal.glow : violetAccentMat
+          );
+          conduit.position.set(0, py - 0.12, pz - 0.26);
+          conduit.scale.set(sc * 0.88, 1, 1);
+          bodyRoot.add(conduit);
         }
-        bodyRoot.add(mSpire, oSpire);
+
+        const spire = new THREE.Mesh(dorsalSpireGeo, pal.obsidian);
+        spire.position.set(0, py + 0.12, pz - 0.1);
+        spire.rotation.x = -0.32 - t * 0.28;
+        spire.scale.setScalar(sc * 0.96);
+        bodyRoot.add(spire);
       }
 
-      // Levitating Sovereign Crown Sigil above apex
-      const crownSigil = new THREE.Mesh(
-        cachedGeo('levi_crown_sigil', () => new THREE.OctahedronGeometry(0.18, 0)),
-        pal.eye
+      // 2. FLARED BONE-CHITIN RIBCAGE CRADLING ROTATING MULTI-RING SINGULARITY HEART
+      const heartAssembly = new THREE.Group();
+      heartAssembly.position.set(0, -0.06, 0.34);
+      bodyRoot.add(heartAssembly);
+
+      const boneRibGeo = cachedGeo('levi_flared_rib', () =>
+        createTaperedTubeGeo(
+          [
+            [0.34, 0.56, -0.26],
+            [0.98, 0.24, 0.04],
+            [0.88, -0.34, 0.38],
+            [0.34, -0.68, 0.24],
+          ],
+          (t) => 0.095 * (0.65 + Math.sin(t * Math.PI) * 0.52),
+          10,
+          5,
+          [0.78, 1.4],
+          true
+        )
       );
-      crownSigil.scale.set(0.75, 1.55, 0.75);
-      crownSigil.position.set(0, 1.78, 0.24);
-      bodyRoot.add(crownSigil);
+      for (let r = 0; r < 4; r++) {
+        const rz = 0.28 - r * 0.34;
+        const rScale = 1.08 - r * 0.14;
+        for (const side of [-1, 1]) {
+          const rib = new THREE.Mesh(boneRibGeo, r % 2 === 0 ? pal.chitin : pal.obsidian);
+          rib.position.set(0, -r * 0.06, rz);
+          rib.scale.set(side * rScale, rScale, rScale);
+          heartAssembly.add(rib);
+        }
+      }
 
-      // 2. Iconic MULTI-RING COSMIC VOID EYE (facing +Z, zero oversized pink washout!)
-      const eyeAssembly = new THREE.Group();
-      eyeAssembly.position.set(0, 0.34, 0.86);
-      bodyRoot.add(eyeAssembly);
+      // Exposed Crimson-Violet Singularity Core (GLSL EnergyCore) + 2 Counter-Rotating Containment Rings
+      const singularityMat = createEnergyCoreMaterial('#fda4af', '#7e22ce');
+      singularityMat.uniforms.uIntensity.value = 1.95;
+      shaderMaterials.push(singularityMat);
 
-      // Deep recessed armored obsidian ocular housing ring
-      const outerHousing = new THREE.Mesh(
-        cachedGeo('levi_eye_housing', () => new THREE.TorusGeometry(0.58, 0.11, 10, 24)),
+      const singularityHeart = new THREE.Mesh(
+        cachedGeo('levi_singularity_core', () => new THREE.IcosahedronGeometry(0.46, 2)),
+        singularityMat
+      );
+      heartAssembly.add(singularityHeart);
+
+      const gyroRing1 = new THREE.Group();
+      const g1Mesh = new THREE.Mesh(
+        cachedGeo('levi_gyro_r1', () => new THREE.TorusGeometry(0.66, 0.068, 6, 20)),
         pal.obsidian
       );
-      eyeAssembly.add(outerHousing);
-
-      // Armored brow & lower ocular guard arcs
-      const eyeLidGeo = cachedGeo('levi_eye_lid', () =>
-        new THREE.TorusGeometry(0.64, 0.065, 8, 16, Math.PI * 0.72)
-      );
-      const upperLid = new THREE.Mesh(eyeLidGeo, pal.chitin);
-      upperLid.rotation.z = Math.PI * 0.14;
-      upperLid.position.z = 0.06;
-      eyeAssembly.add(upperLid);
-
-      const lowerLid = new THREE.Mesh(eyeLidGeo, pal.chitin);
-      lowerLid.rotation.z = Math.PI + Math.PI * 0.14;
-      lowerLid.position.z = 0.06;
-      eyeAssembly.add(lowerLid);
-
-      // Glowing inner crimson-violet containment iris ring
-      const innerIrisRing = new THREE.Mesh(
-        cachedGeo('levi_iris_ring', () => new THREE.TorusGeometry(0.45, 0.04, 8, 24)),
+      const g1Glow = new THREE.Mesh(
+        cachedGeo('levi_gyro_r1_glow', () => new THREE.TorusGeometry(0.6, 0.026, 5, 20)),
         pal.glow
       );
-      innerIrisRing.position.z = 0.05;
-      eyeAssembly.add(innerIrisRing);
+      gyroRing1.add(g1Mesh, g1Glow);
+      heartAssembly.add(gyroRing1);
 
-      // Rotating dark obsidian aperture blades (6 radial iris shutters!)
+      const gyroRing2 = new THREE.Group();
+      gyroRing2.rotation.x = Math.PI / 2;
+      const g2Mesh = new THREE.Mesh(
+        cachedGeo('levi_gyro_r2', () => new THREE.TorusGeometry(0.82, 0.056, 6, 24)),
+        pal.chitin
+      );
+      const g2Glow = new THREE.Mesh(
+        cachedGeo('levi_gyro_r2_glow', () => new THREE.TorusGeometry(0.76, 0.024, 5, 24)),
+        violetAccentMat
+      );
+      gyroRing2.add(g2Mesh, g2Glow);
+      heartAssembly.add(gyroRing2);
+
+      // 6 Rotating Obsidian Aperture Blades framing the singularity face
       const aperturePivot = new THREE.Group();
-      aperturePivot.position.z = 0.09;
-      eyeAssembly.add(aperturePivot);
-
-      const apertureBladeGeo = cachedGeo('levi_aperture_blade', () =>
-        createScytheBladeGeo(0.28, 0.13, 0.03, 0.14)
+      aperturePivot.position.z = 0.24;
+      heartAssembly.add(aperturePivot);
+      const apBladeGeo = cachedGeo('levi_ap_blade', () =>
+        createBeveledScytheGeo(0.32, 0.14, 0.032, 0.14, false)
       );
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         const bWrap = new THREE.Group();
         bWrap.rotation.z = a;
-        const blade = new THREE.Mesh(apertureBladeGeo, pal.obsidian);
-        blade.position.set(0.46, 0, 0);
-        blade.rotation.set(0, Math.PI / 2, 0.42);
+        const blade = new THREE.Mesh(apBladeGeo, pal.obsidian);
+        blade.position.set(0.52, 0, 0);
+        blade.rotation.set(0, Math.PI / 2, 0.44);
         bWrap.add(blade);
         aperturePivot.add(bWrap);
       }
 
-      // Blazing HDR crimson-violet plasma core (createEnergyCoreMaterial)
-      const voidEyeCoreMat = createEnergyCoreMaterial('#fda4af', '#991b1b');
-      voidEyeCoreMat.uniforms.uIntensity.value = 1.95;
-      shaderMaterials.push(voidEyeCoreMat);
-
-      const voidEyeCore = new THREE.Mesh(
-        cachedGeo('levi_eye_core', () => new THREE.SphereGeometry(0.42, 18, 14)),
-        voidEyeCoreMat
+      // Tight focused crimson-violet aura sprite (clean, zero screen washout)
+      const heartHalo = new THREE.Sprite(
+        cachedMat(
+          'levi_heart_halo_sprite',
+          () =>
+            new THREE.SpriteMaterial({
+              map: getGlowSpriteTexture(),
+              color: '#e11d48',
+              transparent: true,
+              opacity: 0.3,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+        )
       );
-      voidEyeCore.scale.set(1.0, 1.0, 0.62);
-      voidEyeCore.position.z = -0.02;
-      eyeAssembly.add(voidEyeCore);
+      heartHalo.scale.set(1.25, 1.25, 1);
+      heartHalo.position.z = 0.36;
+      heartAssembly.add(heartHalo);
+      noShadowMeshes.push(heartHalo);
 
-      // Razor vertical dark void-pupil slit for unmistakable menacing gaze
-      const pupilSlit = new THREE.Mesh(
-        cachedGeo('levi_pupil', () => new THREE.CapsuleGeometry(0.032, 0.28, 4, 8)),
-        pal.obsidian
+      // 3. CROWNED PREDATORY PROW HEAD (+Z) — Horned Crown + Triple Void Eyes + Twin Curved Energy Mandibles
+      const prowHead = new THREE.Group();
+      prowHead.position.set(0, 0.68, 1.06);
+      bodyRoot.add(prowHead);
+
+      const prowArmorGeo = cachedGeo('levi_prow_armor', () =>
+        createChevronArmorPlateGeo(1.24, 1.18, 0.18, 0.32, 0.14, 0.38, 0.88, 0.18, 0.16)
       );
-      pupilSlit.scale.set(1.0, 1.0, 0.35);
-      pupilSlit.position.z = 0.24;
-      eyeAssembly.add(pupilSlit);
+      const prowArmor = new THREE.Mesh(prowArmorGeo, pal.obsidian);
+      prowArmor.position.set(0, 0.24, 0.08);
+      prowArmor.rotation.x = 0.34;
+      prowHead.add(prowArmor);
 
-      // Subtle, focused crimson ocular halo (tight & clean — NO washout!)
-      const eyeHalo = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: getGlowSpriteTexture(),
-          color: '#e11d48',
-          transparent: true,
-          opacity: 0.34,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
+      // 5 Sweeping jagged gothic-alien obsidian crown spires
+      const crownSpireGeo = cachedGeo('levi_crown_spire_jagged', () =>
+        createJaggedSpikeGeo(1.08, 0.13, -0.34, 0, 5)
       );
-      eyeHalo.scale.set(1.05, 1.05, 1);
-      eyeHalo.position.z = 0.32;
-      eyeAssembly.add(eyeHalo);
-      noShadowMeshes.push(eyeHalo);
+      const crownAngs = [-0.88, -0.44, 0, 0.44, 0.88];
+      const crownScales = [0.76, 0.94, 1.2, 0.94, 0.76];
+      for (let i = 0; i < 5; i++) {
+        const ang = crownAngs[i];
+        const sp = new THREE.Mesh(crownSpireGeo, i % 2 === 0 ? pal.obsidian : pal.chitin);
+        sp.position.set(Math.sin(ang) * 0.58, 0.42 - Math.abs(ang) * 0.12, -0.14 - Math.abs(ang) * 0.12);
+        sp.rotation.set(-0.28, 0, -ang * 0.62);
+        sp.scale.setScalar(crownScales[i]);
+        prowHead.add(sp);
+      }
 
-      // 3. SIX Articulated Biomechanical Scythe-Wings (3 graceful pairs!)
-      const wingBoneGeo = cachedGeo('levi_wing_bone', () =>
+      const crownSigil = new THREE.Mesh(
+        cachedGeo('levi_crown_sigil_oct', () => new THREE.OctahedronGeometry(0.18, 0)),
+        pal.eye
+      );
+      crownSigil.scale.set(0.68, 1.65, 0.68);
+      crownSigil.position.set(0, 1.16, 0.14);
+      prowHead.add(crownSigil);
+
+      // TRIPLE GLOWING VOID EYES (1 central vertical slit + 2 angular slanted predatory side eyes!)
+      const centerVoidEye = new THREE.Mesh(
+        cachedGeo('levi_center_eye', () => new THREE.OctahedronGeometry(0.14, 0)),
+        pal.eye
+      );
+      centerVoidEye.scale.set(0.62, 1.55, 0.65);
+      centerVoidEye.position.set(0, 0.14, 0.56);
+      prowHead.add(centerVoidEye);
+
+      const sideEyeGeo = cachedGeo('levi_side_eye', () =>
+        createBeveledArmorBlockGeo(0.24, 0.14, 0.08, 0.08, 0.08, 0.25, true)
+      );
+      for (const side of [-1, 1]) {
+        const sEye = new THREE.Mesh(sideEyeGeo, pal.glow);
+        sEye.position.set(side * 0.3, 0.06, 0.44);
+        sEye.rotation.set(0.12, side * 0.48, -side * 0.26);
+        prowHead.add(sEye);
+      }
+
+      // TWIN COLOSSAL CURVED ENERGY MANDIBLES (armored outer fang + blazing inner plasma blade)
+      const mandiOuterGeo = cachedGeo('levi_mandible_outer', () =>
+        createTaperedTubeGeo(
+          [
+            [0.34, -0.12, 0.14],
+            [0.74, -0.22, 0.58],
+            [0.64, -0.26, 1.08],
+            [0.24, -0.18, 1.38],
+          ],
+          (t) => 0.135 * (1 - t * 0.84),
+          10,
+          5,
+          [0.75, 1.35],
+          true
+        )
+      );
+      const mandiPlasmaGeo = cachedGeo('levi_mandible_plasma', () =>
+        createBeveledScytheGeo(1.06, 0.2, 0.036, 0.18, true)
+      );
+
+      const leviMandibles: THREE.Group[] = [];
+      for (const side of [-1, 1] as const) {
+        const mPivot = new THREE.Group();
+        mPivot.position.set(0, 0, 0);
+        const outer = new THREE.Mesh(mandiOuterGeo, pal.obsidian);
+        if (side < 0) outer.scale.x = -1;
+        mPivot.add(outer);
+
+        const plasma = new THREE.Mesh(mandiPlasmaGeo, pal.glow);
+        plasma.position.set(side * 0.42, -0.18, 0.34);
+        plasma.rotation.set(0.16, -side * 0.18, side * (Math.PI / 2 - 0.12));
+        mPivot.add(plasma);
+
+        prowHead.add(mPivot);
+        leviMandibles.push(mPivot);
+      }
+
+      // 4. SWEEPING MULTI-BLADE ARTICULATED BIOMECHANICAL WINGS (4 BEVELED WING-BLADES PER SIDE!)
+      const wingBoneGeo = cachedGeo('levi_wing_bone_facet', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0.72, 0.22, -0.14],
-            [1.56, 0.34, -0.34],
-            [2.28, 0.04, -0.62],
+            [0.78, 0.24, -0.14],
+            [1.64, 0.34, -0.38],
+            [2.42, 0.02, -0.7],
           ],
-          (t) => 0.115 * (1 - t * 0.72),
-          12,
-          7,
-          [0.85, 1.25]
+          (t) => 0.115 * (1 - t * 0.74),
+          10,
+          5,
+          [0.8, 1.3],
+          true
         )
       );
-      const wingPlateGeo = cachedGeo('levi_wing_plate', () =>
-        createWingFinGeo(2.15, 0.52, 0.055, 0.26, 0.18)
+      const wingBladeGeo = cachedGeo('levi_wing_blade_bev', () =>
+        createBeveledWingBladeGeo(2.32, 0.54, 0.06, 0.28, 0.18)
       );
-      const wingPlasmaEdgeGeo = cachedGeo('levi_wing_plasma', () =>
+      const wingConduitGeo = cachedGeo('levi_wing_conduit_facet', () =>
         createTaperedTubeGeo(
           [
             [0.24, -0.04, 0.12],
-            [0.98, 0.08, -0.02],
-            [1.76, 0.14, -0.26],
-            [2.42, -0.06, -0.64],
+            [1.04, 0.08, -0.04],
+            [1.86, 0.14, -0.3],
+            [2.54, -0.06, -0.72],
           ],
-          (t) => 0.045 * (0.55 + Math.sin(t * Math.PI) * 0.65),
-          12,
-          6,
-          [0.5, 1.4]
+          (t) => 0.046 * (0.55 + Math.sin(t * Math.PI) * 0.65),
+          10,
+          4,
+          [0.6, 1.4],
+          true
         )
       );
 
@@ -2658,31 +3172,35 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       }
       const leviWings: LeviWingRef[] = [];
       const tierConfig = [
-        { y: 0.92, z: -0.24, scale: 1.08, rotZ: 0.42, rotY: -0.24 },  // Upper majestic crown-wings
-        { y: 0.32, z: -0.3, scale: 1.0, rotZ: 0.04, rotY: -0.16 },    // Mid wide arch-wings
-        { y: -0.28, z: -0.24, scale: 0.84, rotZ: -0.36, rotY: -0.1 }, // Lower swept dagger-wings
+        { y: 1.04, z: 0.28, scale: 1.12, rotZ: 0.5, rotY: -0.22 },   // Blade 1: Upper soaring crown-blade
+        { y: 0.56, z: -0.06, scale: 1.18, rotZ: 0.16, rotY: -0.16 }, // Blade 2: Primary dreadnought-span blade
+        { y: 0.06, z: -0.44, scale: 0.98, rotZ: -0.16, rotY: -0.1 }, // Blade 3: Mid scythe-blade
+        { y: -0.4, z: -0.78, scale: 0.78, rotZ: -0.44, rotY: -0.04 },// Blade 4: Lower swept dagger-blade
       ];
 
       for (const side of [-1, 1] as const) {
         tierConfig.forEach((tc, tier) => {
           const wPivot = new THREE.Group();
-          wPivot.position.set(side * 0.92, tc.y, tc.z);
+          wPivot.position.set(side * 0.86, tc.y, tc.z);
           wPivot.rotation.z = side * tc.rotZ;
           wPivot.rotation.y = side * tc.rotY;
           wPivot.scale.setScalar(tc.scale);
 
           const bone = new THREE.Mesh(wingBoneGeo, pal.obsidian);
-          const plate = new THREE.Mesh(wingPlateGeo, pal.chitin);
+          const plate = new THREE.Mesh(wingBladeGeo, tier % 2 === 0 ? pal.chitin : pal.obsidian);
           plate.position.set(0.08, 0.02, -0.04);
-          const plasmaEdge = new THREE.Mesh(wingPlasmaEdgeGeo, pal.glow);
+          const conduit = new THREE.Mesh(
+            wingConduitGeo,
+            tier % 2 === 0 ? pal.glow : violetAccentMat
+          );
 
           if (side < 0) {
             bone.scale.x = -1;
             plate.scale.x = -1;
-            plasmaEdge.scale.x = -1;
+            conduit.scale.x = -1;
           }
 
-          wPivot.add(bone, plate, plasmaEdge);
+          wPivot.add(bone, plate, conduit);
           bodyRoot.add(wPivot);
 
           leviWings.push({
@@ -2695,109 +3213,116 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
         });
       }
 
-      // 4. Orbiting Sovereign Void Halo (rune-etched obsidian ring + 6 hovering crimson energy shards)
+      // 5. Orbiting Rune-Etched Void Halo behind dorsal hull + 6 Crimson-Violet Shards
       const haloPivot = new THREE.Group();
-      haloPivot.position.set(0, 0.42, -0.28);
-      haloPivot.rotation.x = 0.28;
+      haloPivot.position.set(0, 0.56, -0.58);
+      haloPivot.rotation.x = 0.34;
       bodyRoot.add(haloPivot);
 
-      // Dark obsidian sovereign ring
       const haloRing = new THREE.Mesh(
-        cachedGeo('levi_halo_ring', () => new THREE.TorusGeometry(2.05, 0.075, 8, 40)),
+        cachedGeo('levi_halo_ring_hex', () => new THREE.TorusGeometry(2.15, 0.075, 6, 32)),
         pal.obsidian
       );
       haloRing.rotation.x = Math.PI / 2;
       haloPivot.add(haloRing);
 
-      // Glowing crimson inlaid rune dashes etched around the halo ring
-      const runeDashGeo = cachedGeo('levi_rune_dash', () =>
-        new THREE.TorusGeometry(2.05, 0.042, 6, 8, Math.PI / 16)
+      const runeDashGeo = cachedGeo('levi_rune_dash_bev', () =>
+        new THREE.TorusGeometry(2.15, 0.042, 5, 8, Math.PI / 16)
       );
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        const rune = new THREE.Mesh(runeDashGeo, pal.glow);
+        const rune = new THREE.Mesh(runeDashGeo, i % 2 === 0 ? pal.glow : violetAccentMat);
         rune.rotation.x = Math.PI / 2;
         rune.rotation.z = a;
-        rune.position.y = 0.045;
+        rune.position.y = 0.05;
         haloPivot.add(rune);
       }
 
-      // 6 Hovering glowing crimson energy shards orbiting the halo
       const haloShards: THREE.Mesh[] = [];
-      const shardGeo = cachedGeo('levi_halo_shard', () => new THREE.OctahedronGeometry(0.22, 0));
+      const shardGeo = cachedGeo('levi_halo_shard_oct', () => new THREE.OctahedronGeometry(0.24, 0));
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         const shard = new THREE.Mesh(shardGeo, i % 2 === 0 ? pal.eye : pal.glow);
-        shard.scale.set(0.62, 1.75, 0.62);
-        shard.position.set(Math.cos(a) * 2.28, 0, Math.sin(a) * 2.28);
+        shard.scale.set(0.58, 1.85, 0.58);
+        shard.position.set(Math.cos(a) * 2.42, 0, Math.sin(a) * 2.42);
         haloPivot.add(shard);
         haloShards.push(shard);
       }
 
-      // 5. SIX Sinuous Multi-Segment Trailing Tentacles (3-segment articulated chains!)
-      const tentSeg1Geo = cachedGeo('levi_tent_s1', () =>
+      // 6. SIX Sinuous 3-Segment Trailing Energy-Tipped Tentacles underneath
+      const tentSeg1Geo = cachedGeo('levi_tent_s1_f', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0, -0.34, -0.04],
-            [0, -0.68, -0.02],
+            [0, -0.36, -0.06],
+            [0, -0.72, -0.04],
           ],
-          (t) => 0.135 * (1 - t * 0.28),
-          7,
-          6
+          (t) => 0.13 * (1 - t * 0.28),
+          6,
+          5,
+          [1, 1],
+          true
         )
       );
-      const tentSeg2Geo = cachedGeo('levi_tent_s2', () =>
+      const tentSeg2Geo = cachedGeo('levi_tent_s2_f', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0, -0.32, 0.04],
-            [0, -0.64, 0.02],
+            [0, -0.34, 0.04],
+            [0, -0.68, 0.02],
           ],
-          (t) => 0.098 * (1 - t * 0.34),
-          7,
-          6
+          (t) => 0.095 * (1 - t * 0.34),
+          6,
+          5,
+          [1, 1],
+          true
         )
       );
-      const tentSeg3Geo = cachedGeo('levi_tent_s3', () =>
+      const tentSeg3Geo = cachedGeo('levi_tent_s3_f', () =>
         createTaperedTubeGeo(
           [
             [0, 0, 0],
-            [0, -0.34, -0.04],
-            [0, -0.68, 0],
+            [0, -0.36, -0.05],
+            [0, -0.74, 0],
           ],
-          (t) => 0.065 * (1 - t * 0.85),
-          7,
-          6
+          (t) => 0.064 * (1 - t * 0.86),
+          6,
+          5,
+          [1, 1],
+          true
         )
       );
-      const nodeBeadGeo = cachedGeo('levi_tent_bead', () => new THREE.SphereGeometry(0.055, 6, 6));
+      const nodeGemGeo = cachedGeo('levi_tent_gem', () => new THREE.OctahedronGeometry(0.072, 0));
 
       const tentacleChains: Array<[THREE.Group, THREE.Group, THREE.Group]> = [];
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-        const rx = Math.cos(a) * 0.56;
-        const rz = Math.sin(a) * 0.44 - 0.06;
+        const rx = Math.cos(a) * 0.62;
+        const rz = Math.sin(a) * 0.68 - 0.36;
 
         const seg1 = new THREE.Group();
-        seg1.position.set(rx, -1.04, rz);
+        seg1.position.set(rx, -0.68, rz);
         seg1.add(new THREE.Mesh(tentSeg1Geo, pal.obsidian));
-        const bead1 = new THREE.Mesh(nodeBeadGeo, pal.glow);
-        bead1.position.set(0, -0.64, 0.05);
+        const bead1 = new THREE.Mesh(nodeGemGeo, pal.glow);
+        bead1.position.set(0, -0.68, 0.05);
         seg1.add(bead1);
 
         const seg2 = new THREE.Group();
-        seg2.position.set(0, -0.66, -0.02);
+        seg2.position.set(0, -0.7, -0.04);
         seg2.add(new THREE.Mesh(tentSeg2Geo, pal.chitin));
-        const bead2 = new THREE.Mesh(nodeBeadGeo, pal.glow);
-        bead2.scale.setScalar(0.8);
-        bead2.position.set(0, -0.6, 0.04);
+        const bead2 = new THREE.Mesh(nodeGemGeo, violetAccentMat);
+        bead2.scale.setScalar(0.84);
+        bead2.position.set(0, -0.64, 0.04);
         seg2.add(bead2);
         seg1.add(seg2);
 
         const seg3 = new THREE.Group();
-        seg3.position.set(0, -0.62, 0.02);
+        seg3.position.set(0, -0.66, 0.02);
         seg3.add(new THREE.Mesh(tentSeg3Geo, pal.obsidian));
+        const tipGlow = new THREE.Mesh(nodeGemGeo, pal.glow);
+        tipGlow.scale.set(0.65, 1.5, 0.65);
+        tipGlow.position.set(0, -0.72, 0);
+        seg3.add(tipGlow);
         seg2.add(seg3);
 
         bodyRoot.add(seg1);
@@ -2810,41 +3335,52 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarHeight = 0.36;
 
       animators.push((time) => {
-        // Regal hovering levitation
-        bodyRoot.position.y = 4.35 + Math.sin(time * 1.75) * 0.4;
-        bodyRoot.rotation.z = Math.sin(time * 0.95) * 0.035;
+        const hover = Math.sin(time * 1.75) * 0.4;
+        bodyRoot.position.y = 4.4 + hover;
+        bodyRoot.rotation.z = Math.sin(time * 0.95) * 0.038;
+        const shScale = baseShadowRadius * (1 - hover * 0.08);
+        shadowDisc.scale.set(shScale, shScale, 1);
 
-        // Rotating dark aperture blades + pulsing focused ocular gaze
-        aperturePivot.rotation.z = time * 0.72;
+        // Rotating singularity containment rings & aperture shutters
+        gyroRing1.rotation.z = time * 1.15;
+        gyroRing1.rotation.y = Math.sin(time * 0.8) * 0.35;
+        gyroRing2.rotation.y = -time * 0.92;
+        gyroRing2.rotation.z = Math.cos(time * 0.7) * 0.3;
+        aperturePivot.rotation.z = -time * 0.8;
         const irisPulse = 1 + Math.sin(time * 3.4) * 0.07;
         aperturePivot.scale.setScalar(irisPulse);
-        pupilSlit.scale.x = 0.85 + Math.sin(time * 2.8) * 0.28;
-        crownSigil.rotation.y = time * 2.2;
-        crownSigil.position.y = 1.78 + Math.sin(time * 3.0) * 0.08;
+        singularityHeart.scale.setScalar(1 + Math.sin(time * 4.2) * 0.08);
 
-        // Majestic 3-tier 6-wing biomechanical undulation
+        // Crown sigil & snapping predatory mandibles
+        crownSigil.rotation.y = time * 2.4;
+        crownSigil.position.y = 1.16 + Math.sin(time * 3.0) * 0.08;
+        const jawTwitch = Math.sin(time * 3.2) * 0.1;
+        leviMandibles[0].rotation.y = jawTwitch;
+        leviMandibles[1].rotation.y = -jawTwitch;
+
+        // Dramatic 4-tier 8-blade biomechanical wing wave undulation
         for (const w of leviWings) {
-          const wave = Math.sin(time * 2.4 - w.tier * 0.75);
-          w.pivot.rotation.y = w.baseRotY + w.side * wave * 0.24;
-          w.pivot.rotation.z = w.baseRotZ + w.side * Math.cos(time * 2.4 - w.tier * 0.75) * 0.14;
+          const wave = Math.sin(time * 2.55 - w.tier * 0.62);
+          w.pivot.rotation.y = w.baseRotY + w.side * wave * 0.28;
+          w.pivot.rotation.z = w.baseRotZ + w.side * Math.cos(time * 2.55 - w.tier * 0.62) * 0.18;
         }
 
-        // Orbiting Sovereign Void Halo & bobbing crimson shards
-        haloPivot.rotation.y = time * 1.15;
-        haloPivot.rotation.z = Math.sin(time * 0.9) * 0.2;
+        // Orbiting halo & crimson shards
+        haloPivot.rotation.y = time * 1.1;
+        haloPivot.rotation.z = Math.sin(time * 0.85) * 0.18;
         haloShards.forEach((sh, idx) => {
           sh.position.y = Math.sin(time * 3.2 + idx * 1.05) * 0.24;
           sh.rotation.y = time * 2.8 + idx;
         });
 
-        // 6 Sinuous 3-segment trailing tentacle chains (traveling wave down each chain!)
+        // 6 Sinuous 3-segment trailing tentacles
         tentacleChains.forEach(([s1, s2, s3], idx) => {
-          const phase = time * 2.6 + idx * 1.047;
-          s1.rotation.x = Math.sin(phase) * 0.16;
+          const phase = time * 2.65 + idx * 1.047;
+          s1.rotation.x = Math.sin(phase) * 0.18;
           s1.rotation.z = Math.cos(phase * 0.85) * 0.14;
-          s2.rotation.x = Math.sin(phase - 0.85) * 0.26;
+          s2.rotation.x = Math.sin(phase - 0.85) * 0.28;
           s2.rotation.z = Math.cos(phase * 0.85 - 0.85) * 0.22;
-          s3.rotation.x = Math.sin(phase - 1.7) * 0.34;
+          s3.rotation.x = Math.sin(phase - 1.7) * 0.36;
           s3.rotation.z = Math.cos(phase * 0.85 - 1.7) * 0.28;
         });
       });
@@ -2853,427 +3389,580 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
 
     // ========================================================================
     // 9. VOID SOVEREIGN (V6 3RD BOSS — 虚空君主·星蚀级)
-    //    Towering Floating Obsidian-and-Gold Celestial Void Deity!
+    //    HERO SHOWSTOPPER: Towering Celestial-Void War-Titan!
+    //    Beveled obsidian & crimson-gold war-armor + solar-eclipse core +
+    //    horned void-mask helm + fractured eclipse halos + twin eclipse war-scythes
+    //    + floating segmented armored waist tassets!
     // ========================================================================
     case 'void_sovereign': {
       const obsPbr = getChitinPBR('#110d1c', '#581c87');
 
-      // Flashable structural materials: strictly emissive: 0x000000 so hitFlash/chill never washes out!
+      // Flashable war-armor materials (emissive: 0x000000 for crisp hit/status tinting)
       const obsidianMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
           color: '#ffffff',
           map: obsPbr.map,
           bumpMap: obsPbr.bumpMap,
-          bumpScale: 0.08,
+          bumpScale: 0.085,
           roughnessMap: obsPbr.roughnessMap,
           emissive: 0x000000,
-          roughness: 0.24,
+          roughness: 0.28,
           metalness: 0.58,
         })
       );
 
-      const darkMonolithMat = registerFlashable(
+      const darkFrameMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#151024',
+          color: '#171226',
           emissive: 0x000000,
-          roughness: 0.28,
-          metalness: 0.74,
+          roughness: 0.36,
+          metalness: 0.72,
         })
       );
 
-      const sovereignGoldMat = registerFlashable(
+      const crimsonGoldMat = registerFlashable(
         flashables,
         new THREE.MeshStandardMaterial({
-          color: '#eab308',
+          color: '#e5a918',
           emissive: 0x000000,
-          roughness: 0.22,
-          metalness: 0.9,
+          roughness: 0.24,
+          metalness: 0.88,
         })
       );
 
-      // Non-flashable selective HDR emissive accents (bounded <= 1.25 for crisp UnrealBloom!)
-      const goldEmissiveMat = new THREE.MeshStandardMaterial({
-        color: '#fef08a',
-        emissive: '#f59e0b',
-        emissiveIntensity: 1.2,
-        roughness: 0.16,
-        metalness: 0.35,
-      });
-
-      const violetEmissiveMat = new THREE.MeshStandardMaterial({
-        color: '#e9d5ff',
-        emissive: '#a855f7',
-        emissiveIntensity: 1.22,
-        roughness: 0.14,
-        metalness: 0.2,
-      });
-
-      const crimsonEmissiveMat = new THREE.MeshStandardMaterial({
-        color: '#fecdd3',
-        emissive: '#e11d48',
-        emissiveIntensity: 1.25,
-        roughness: 0.12,
-        metalness: 0.15,
-      });
-
-      // 1. Central Dark Obsidian Geometric Monolith Torso + Golden Filigree Ribs
-      const lowerMonolithGeo = cachedGeo('vsovereign_lower_monolith', () =>
-        createLatheProfile(
-          [
-            [0.02, -0.62],
-            [0.16, -0.44],
-            [0.32, -0.14],
-            [0.44, 0.16],
-            [0.36, 0.28],
-          ],
-          6,
-          [1.06, 1.0, 0.86]
-        )
+      const burnishedCrimsonMat = registerFlashable(
+        flashables,
+        new THREE.MeshStandardMaterial({
+          color: '#7f1d2f',
+          emissive: 0x000000,
+          roughness: 0.3,
+          metalness: 0.68,
+        })
       );
-      const lowerMonolith = new THREE.Mesh(lowerMonolithGeo, obsidianMat);
-      bodyRoot.add(lowerMonolith);
 
-      const upperMonolithGeo = cachedGeo('vsovereign_upper_monolith', () =>
-        createLatheProfile(
-          [
-            [0.34, 0.14],
-            [0.54, 0.44],
-            [0.64, 0.72],
-            [0.46, 0.92],
-            [0.2, 1.0],
-          ],
-          6,
-          [1.14, 1.0, 0.82]
-        )
+      // Cached non-flashable HDR emissive accents (high-contrast celestial eclipse palette)
+      const goldEmissiveMat = cachedMat(
+        'vsov_gold_em',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#fef08a',
+            emissive: '#f59e0b',
+            emissiveIntensity: 2.0,
+            roughness: 0.14,
+            metalness: 0.35,
+          })
       );
-      const upperMonolith = new THREE.Mesh(upperMonolithGeo, darkMonolithMat);
-      upperMonolith.position.set(0, 0.0, -0.06);
-      bodyRoot.add(upperMonolith);
-
-      // Sculpted obsidian geometric shoulder monolith fins flanking upper torso
-      const shoulderMonolithGeo = cachedGeo('vsovereign_shoulder_fin', () =>
-        createCurvedCarapacePlateGeo(0.56, 0.84, 0.1, 0.18, 0.14, 0.52, 0.78)
+      const violetEmissiveMat = cachedMat(
+        'vsov_violet_em',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#e9d5ff',
+            emissive: '#a855f7',
+            emissiveIntensity: 2.05,
+            roughness: 0.14,
+            metalness: 0.2,
+          })
       );
-      for (const side of [-1, 1]) {
-        const shoulderPlate = new THREE.Mesh(shoulderMonolithGeo, obsidianMat);
-        shoulderPlate.position.set(side * 0.56, 0.68, -0.06);
-        shoulderPlate.rotation.set(-0.34, side * 0.28, -side * 0.62);
-        bodyRoot.add(shoulderPlate);
+      const crimsonEmissiveMat = cachedMat(
+        'vsov_crimson_em',
+        () =>
+          new THREE.MeshStandardMaterial({
+            color: '#fecdd3',
+            emissive: '#e11d48',
+            emissiveIntensity: 2.25,
+            roughness: 0.12,
+            metalness: 0.15,
+          })
+      );
 
-        const goldEdgeBar = new THREE.Mesh(
-          cachedGeo('vsovereign_shoulder_gold_bar', () => new THREE.BoxGeometry(0.055, 0.56, 0.075)),
-          sovereignGoldMat
-        );
-        goldEdgeBar.position.set(side * 0.68, 0.72, 0.02);
-        goldEdgeBar.rotation.z = -side * 0.34;
-        bodyRoot.add(goldEdgeBar);
-      }
+      // 1. REGAL DARK-OBSIDIAN & BURNISHED CRIMSON-GOLD BEVELED WAR-ARMOR TORSO
+      const innerTorsoGeo = cachedGeo('vsov_inner_torso', () =>
+        createBeveledArmorBlockGeo(0.96, 0.44, 0.66, 0.42, 1.04, 0.3, true)
+      );
+      const innerTorso = new THREE.Mesh(innerTorsoGeo, darkFrameMat);
+      innerTorso.position.set(0, 0.38, -0.04);
+      bodyRoot.add(innerTorso);
 
-      // 3 Tiered Pairs of Golden Filigree Ribs arching around monolith & cradling core
-      const filigreeRibGeo = cachedGeo('vsovereign_gold_rib', () =>
+      // Layered beveled chest cuirass plates & gothic high collar gorget
+      const cuirassUpperGeo = cachedGeo('vsov_cuirass_upper', () =>
+        createChevronArmorPlateGeo(1.18, 0.64, 0.12, 0.22, 0.08, 0.66, 0.82, 0.1, 0.24)
+      );
+      const cuirassUpper = new THREE.Mesh(cuirassUpperGeo, obsidianMat);
+      cuirassUpper.position.set(0, 0.64, 0.22);
+      cuirassUpper.rotation.x = Math.PI * 0.46;
+      bodyRoot.add(cuirassUpper);
+
+      const collarGorgetGeo = cachedGeo('vsov_gorget', () =>
+        createChevronArmorPlateGeo(1.12, 0.68, 0.1, 0.36, 0.14, 0.62, 0.88, 0.1, 0.14)
+      );
+      const collarGorget = new THREE.Mesh(collarGorgetGeo, burnishedCrimsonMat);
+      collarGorget.position.set(0, 0.94, -0.24);
+      collarGorget.rotation.x = -0.82;
+      bodyRoot.add(collarGorget);
+
+      // 3 Tiered pairs of burnished crimson-gold filigree ribs cradling the eclipse core
+      const filigreeRibGeo = cachedGeo('vsov_gold_rib_f', () =>
         createTaperedTubeGeo(
           [
-            [0.54, 0.22, -0.08],
-            [0.5, 0.08, 0.24],
-            [0.32, -0.06, 0.38],
-            [0.12, -0.14, 0.32],
+            [0.62, 0.22, -0.08],
+            [0.56, 0.08, 0.28],
+            [0.36, -0.06, 0.4],
+            [0.14, -0.14, 0.34],
           ],
-          (t) => 0.038 * (1 - t * 0.52),
-          10,
-          6,
-          [0.85, 1.25]
+          (t) => 0.044 * (1 - t * 0.5),
+          8,
+          5,
+          [0.85, 1.3],
+          true
         )
       );
-      const ribOffsetsY = [0.56, 0.32, 0.08];
-      const ribScales = [1.06, 0.96, 0.8];
+      const ribY = [0.64, 0.38, 0.12];
+      const ribSc = [1.08, 0.96, 0.78];
       for (let r = 0; r < 3; r++) {
         for (const side of [-1, 1]) {
-          const rib = new THREE.Mesh(filigreeRibGeo, sovereignGoldMat);
-          rib.position.set(0, ribOffsetsY[r], 0);
-          rib.scale.set(side * ribScales[r], ribScales[r], ribScales[r]);
+          const rib = new THREE.Mesh(filigreeRibGeo, crimsonGoldMat);
+          rib.position.set(0, ribY[r], 0);
+          rib.scale.set(side * ribSc[r], ribSc[r], ribSc[r]);
           bodyRoot.add(rib);
         }
       }
 
-      // Golden vertical spine & lower obsidian obelisk filigree trim bands
-      for (const gy of [-0.36, -0.12, 0.86]) {
-        const trimBand = new THREE.Mesh(
-          cachedGeo(`vsovereign_band_${gy}`, () =>
-            new THREE.TorusGeometry(gy > 0 ? 0.36 : gy > -0.2 ? 0.33 : 0.2, 0.026, 6, 6)
-          ),
-          sovereignGoldMat
-        );
-        trimBand.rotation.x = Math.PI / 2;
-        trimBand.position.y = gy;
-        bodyRoot.add(trimBand);
-      }
-
-      // 2. Glowing Crimson-Violet Singularity Core Sphere (GLSL Energy Core)
+      // 2. EXPOSED RADIANT SOLAR-ECLIPSE CHEST CORE
       const coreGroup = new THREE.Group();
-      coreGroup.position.set(0, 0.34, 0.28);
+      coreGroup.position.set(0, 0.42, 0.32);
       bodyRoot.add(coreGroup);
 
-      const singularityCoreMat = createEnergyCoreMaterial('#c084fc', '#9f1239');
-      singularityCoreMat.uniforms.uIntensity.value = 1.2;
-      shaderMaterials.push(singularityCoreMat);
+      const eclipseCoreMat = createEnergyCoreMaterial('#fef08a', '#be123c');
+      eclipseCoreMat.uniforms.uIntensity.value = 1.65;
+      shaderMaterials.push(eclipseCoreMat);
 
-      const singularitySphere = new THREE.Mesh(
-        cachedGeo('vsovereign_singularity_sphere', () => new THREE.SphereGeometry(0.28, 18, 14)),
-        singularityCoreMat
+      const solarSphere = new THREE.Mesh(
+        cachedGeo('vsov_solar_sphere', () => new THREE.IcosahedronGeometry(0.29, 2)),
+        eclipseCoreMat
       );
-      coreGroup.add(singularitySphere);
+      coreGroup.add(solarSphere);
 
-      // Brushed-gold + crimson-violet eclipse containment bezel framing the singularity
+      // Dark obsidian event-horizon eclipse disc suspended directly over solar heart!
+      const eclipseDisc = new THREE.Mesh(
+        cachedGeo('vsov_eclipse_disc', () => new THREE.CylinderGeometry(0.18, 0.18, 0.04, 12)),
+        darkFrameMat
+      );
+      eclipseDisc.rotation.x = Math.PI / 2;
+      eclipseDisc.position.z = 0.25;
+      coreGroup.add(eclipseDisc);
+
       const coreGoldBezel = new THREE.Mesh(
-        cachedGeo('vsovereign_core_bezel', () => new THREE.TorusGeometry(0.34, 0.032, 8, 24)),
-        sovereignGoldMat
+        cachedGeo('vsov_core_bezel', () => new THREE.TorusGeometry(0.35, 0.036, 6, 18)),
+        crimsonGoldMat
       );
       coreGroup.add(coreGoldBezel);
 
-      const coreGlowBand = new THREE.Mesh(
-        cachedGeo('vsovereign_core_glow_band', () => new THREE.TorusGeometry(0.305, 0.016, 6, 24)),
-        crimsonEmissiveMat
+      const coreCoronaRing = new THREE.Mesh(
+        cachedGeo('vsov_corona_ring', () => new THREE.TorusGeometry(0.24, 0.018, 5, 18)),
+        goldEmissiveMat
       );
-      coreGlowBand.position.z = 0.025;
-      coreGroup.add(coreGlowBand);
+      coreCoronaRing.position.z = 0.25;
+      coreGroup.add(coreCoronaRing);
 
-      // Tight focused crimson-violet aura sprite (subtle & clean — no bloom washout!)
       const coreSprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({
-          map: getGlowSpriteTexture(),
-          color: '#c084fc',
-          transparent: true,
-          opacity: 0.26,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
+        cachedMat(
+          'vsov_core_sprite',
+          () =>
+            new THREE.SpriteMaterial({
+              map: getGlowSpriteTexture(),
+              color: '#f59e0b',
+              transparent: true,
+              opacity: 0.26,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            })
+        )
       );
-      coreSprite.scale.set(0.92, 0.92, 1);
-      coreSprite.position.z = 0.14;
+      coreSprite.scale.set(0.95, 0.95, 1);
+      coreSprite.position.z = 0.28;
       coreGroup.add(coreSprite);
       noShadowMeshes.push(coreSprite);
 
-      // 3. THREE Counter-Rotating Tilted Void Eclipse Rings (TorusGeometry)
-      const ringsCenter = new THREE.Group();
-      ringsCenter.position.set(0, 0.34, 0);
-      bodyRoot.add(ringsCenter);
-
-      // Ring 1 (Inner): Obsidian & golden-amber emissive eclipse ring
-      const eclipseRing1 = new THREE.Group();
-      eclipseRing1.rotation.set(0.46, 0, 0.22);
-      ringsCenter.add(eclipseRing1);
-
-      const r1Main = new THREE.Mesh(
-        cachedGeo('vsovereign_ring1_main', () => new THREE.TorusGeometry(0.76, 0.036, 8, 36)),
-        darkMonolithMat
-      );
-      r1Main.rotation.x = Math.PI / 2;
-      eclipseRing1.add(r1Main);
-
-      const r1Accent = new THREE.Mesh(
-        cachedGeo('vsovereign_ring1_glow', () => new THREE.TorusGeometry(0.72, 0.015, 6, 36)),
-        goldEmissiveMat
-      );
-      r1Accent.rotation.x = Math.PI / 2;
-      eclipseRing1.add(r1Accent);
-
-      const rNodeGeo = cachedGeo('vsovereign_ring_node', () => new THREE.OctahedronGeometry(0.075, 0));
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2;
-        const node = new THREE.Mesh(rNodeGeo, i % 2 === 0 ? goldEmissiveMat : violetEmissiveMat);
-        node.position.set(Math.cos(a) * 0.76, 0, Math.sin(a) * 0.76);
-        eclipseRing1.add(node);
-      }
-
-      // Ring 2 (Middle): Brushed gold & violet-accented counter-rotating eclipse ring
-      const eclipseRing2 = new THREE.Group();
-      eclipseRing2.rotation.set(-0.52, 0, 0.34);
-      ringsCenter.add(eclipseRing2);
-
-      const r2Main = new THREE.Mesh(
-        cachedGeo('vsovereign_ring2_main', () => new THREE.TorusGeometry(1.04, 0.04, 8, 40)),
-        sovereignGoldMat
-      );
-      r2Main.rotation.x = Math.PI / 2;
-      eclipseRing2.add(r2Main);
-
-      const r2Accent = new THREE.Mesh(
-        cachedGeo('vsovereign_ring2_glow', () => new THREE.TorusGeometry(0.99, 0.017, 6, 40)),
-        violetEmissiveMat
-      );
-      r2Accent.rotation.x = Math.PI / 2;
-      eclipseRing2.add(r2Accent);
-
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        const shard = new THREE.Mesh(rNodeGeo, i % 2 === 0 ? violetEmissiveMat : sovereignGoldMat);
-        shard.scale.set(0.7, 1.45, 0.7);
-        shard.position.set(Math.cos(a) * 1.07, 0, Math.sin(a) * 1.07);
-        eclipseRing2.add(shard);
-      }
-
-      // Ring 3 (Outer): Grand obsidian & brushed-gold celestial Void Eclipse Ring
-      const eclipseRing3 = new THREE.Group();
-      eclipseRing3.rotation.set(0.32, 0, -0.44);
-      ringsCenter.add(eclipseRing3);
-
-      const r3Main = new THREE.Mesh(
-        cachedGeo('vsovereign_ring3_main', () => new THREE.TorusGeometry(1.32, 0.042, 8, 48)),
-        obsidianMat
-      );
-      r3Main.rotation.x = Math.PI / 2;
-      eclipseRing3.add(r3Main);
-
-      const r3GoldTrim = new THREE.Mesh(
-        cachedGeo('vsovereign_ring3_gold', () => new THREE.TorusGeometry(1.36, 0.018, 6, 48)),
-        sovereignGoldMat
-      );
-      r3GoldTrim.rotation.x = Math.PI / 2;
-      eclipseRing3.add(r3GoldTrim);
-
-      const r3DashGeo = cachedGeo('vsovereign_ring3_dash', () =>
-        new THREE.TorusGeometry(1.28, 0.016, 6, 8, Math.PI / 14)
-      );
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const dash = new THREE.Mesh(
-          r3DashGeo,
-          i % 2 === 0 ? goldEmissiveMat : violetEmissiveMat
-        );
-        dash.rotation.x = Math.PI / 2;
-        dash.rotation.z = a;
-        eclipseRing3.add(dash);
-      }
-
-      // 4. Celestial Monolith Helm + Levitating Spiked Crown Spires Above Head
+      // 3. SCULPTED CROWNED HORNED VOID-MASK HELM + RAZOR GOLD-CRIMSON EYE VISOR
       const helmGroup = new THREE.Group();
-      helmGroup.position.set(0, 1.08, 0.06);
+      helmGroup.position.set(0, 1.14, 0.06);
       bodyRoot.add(helmGroup);
 
-      const helmCore = new THREE.Mesh(
-        cachedGeo('vsovereign_helm', () => new THREE.CylinderGeometry(0.18, 0.24, 0.36, 6)),
-        darkMonolithMat
+      const helmSkullGeo = cachedGeo('vsov_helm_skull', () =>
+        createBeveledArmorBlockGeo(0.42, 0.32, 0.48, 0.4, 0.44, 0.3, true)
       );
-      helmGroup.add(helmCore);
+      helmGroup.add(new THREE.Mesh(helmSkullGeo, darkFrameMat));
 
-      const helmFaceMask = new THREE.Mesh(
-        cachedGeo('vsovereign_face_mask', () => new THREE.ConeGeometry(0.18, 0.34, 4)),
-        sovereignGoldMat
+      // Angular beveled sovereign void-mask faceplate + sculpted jawline
+      const faceMaskGeo = cachedGeo('vsov_face_mask_bev', () =>
+        createChevronArmorPlateGeo(0.42, 0.48, 0.08, 0.16, 0.08, 0.44, 0.72, 0.07, 0.06)
       );
-      helmFaceMask.rotation.x = Math.PI;
-      helmFaceMask.position.set(0, -0.02, 0.12);
-      helmFaceMask.scale.set(0.85, 1.0, 0.55);
-      helmGroup.add(helmFaceMask);
+      const faceMask = new THREE.Mesh(faceMaskGeo, crimsonGoldMat);
+      faceMask.position.set(0, -0.02, 0.2);
+      faceMask.rotation.x = Math.PI * 0.48;
+      helmGroup.add(faceMask);
 
-      const helmEyeSlit = new THREE.Mesh(
-        cachedGeo('vsovereign_helm_eye', () => new THREE.OctahedronGeometry(0.062, 0)),
-        crimsonEmissiveMat
-      );
-      helmEyeSlit.scale.set(0.45, 1.65, 0.5);
-      helmEyeSlit.position.set(0, 0.03, 0.21);
-      helmGroup.add(helmEyeSlit);
-
-      // Levitating Spiked Crown Spires hovering cleanly above the head
-      const crownPivot = new THREE.Group();
-      crownPivot.position.set(0, 1.38, 0.04);
-      bodyRoot.add(crownPivot);
-
-      const crownSpireGeo = cachedGeo('vsovereign_crown_spire', () =>
+      // Razor-sharp blazing gold-crimson angular eye visor slit across void-mask
+      const visorSlitGeo = cachedGeo('vsov_visor_slit', () =>
         createTaperedTubeGeo(
           [
-            [0, 0, 0],
-            [0.04, 0.24, -0.02],
-            [0.01, 0.52, 0.06],
+            [-0.17, 0.08, 0.16],
+            [-0.08, 0.03, 0.27],
+            [0, 0.01, 0.3],
+            [0.08, 0.03, 0.27],
+            [0.17, 0.08, 0.16],
           ],
-          (t) => 0.058 * (1 - t * 0.88),
+          (t) => 0.03 * (0.5 + Math.sin(t * Math.PI) * 0.65),
           8,
-          5
+          4,
+          [0.9, 1.25],
+          true
         )
       );
-      const spireAngles = [-0.85, -0.42, 0, 0.42, 0.85];
-      const spireScales = [0.76, 0.94, 1.22, 0.94, 0.76];
-      for (let i = 0; i < spireAngles.length; i++) {
+      helmGroup.add(new THREE.Mesh(visorSlitGeo, crimsonEmissiveMat));
+
+      const thirdEyeGem = new THREE.Mesh(
+        cachedGeo('vsov_third_eye', () => new THREE.OctahedronGeometry(0.052, 0)),
+        goldEmissiveMat
+      );
+      thirdEyeGem.scale.set(0.55, 1.65, 0.55);
+      thirdEyeGem.position.set(0, 0.14, 0.27);
+      helmGroup.add(thirdEyeGem);
+
+      // Twin sweeping obsidian-gold sovereign helm horns
+      const sovHornGeo = cachedGeo('vsov_helm_horn', () =>
+        createTaperedTubeGeo(
+          [
+            [0.18, 0.14, 0.02],
+            [0.42, 0.34, -0.08],
+            [0.52, 0.68, -0.18],
+            [0.36, 0.94, 0.04],
+          ],
+          (t) => 0.082 * (1 - t * 0.86),
+          9,
+          5,
+          [0.78, 1.25],
+          true
+        )
+      );
+      for (const side of [-1, 1]) {
+        const horn = new THREE.Mesh(sovHornGeo, obsidianMat);
+        const hornTrim = new THREE.Mesh(sovHornGeo, crimsonGoldMat);
+        hornTrim.scale.set(side * 0.86, 0.88, 0.86);
+        hornTrim.position.set(0, -0.04, 0.03);
+        if (side < 0) horn.scale.x = -1;
+        helmGroup.add(horn, hornTrim);
+      }
+
+      // Levitating 5-spire spiked eclipse crown hovering above helm
+      const crownPivot = new THREE.Group();
+      crownPivot.position.set(0, 1.48, 0.02);
+      bodyRoot.add(crownPivot);
+
+      const crownSpireGeo = cachedGeo('vsov_crown_spire_j', () =>
+        createJaggedSpikeGeo(0.52, 0.062, 0.06, 0, 4)
+      );
+      const spireAngles = [-0.88, -0.44, 0, 0.44, 0.88];
+      const spireScales = [0.76, 0.96, 1.26, 0.96, 0.76];
+      for (let i = 0; i < 5; i++) {
         const ang = spireAngles[i];
         const spireWrap = new THREE.Group();
-        spireWrap.position.set(Math.sin(ang) * 0.32, 0, -Math.cos(ang) * 0.14 + 0.06);
-        spireWrap.rotation.z = -ang * 0.35;
+        spireWrap.position.set(Math.sin(ang) * 0.36, 0, -Math.cos(ang) * 0.16 + 0.06);
+        spireWrap.rotation.z = -ang * 0.36;
         spireWrap.scale.setScalar(spireScales[i]);
 
-        const spireObs = new THREE.Mesh(crownSpireGeo, obsidianMat);
-        spireWrap.add(spireObs);
-
-        const spireGoldBase = new THREE.Mesh(
-          cachedGeo('vsovereign_crown_collar', () => new THREE.OctahedronGeometry(0.055, 0)),
-          i === 2 ? goldEmissiveMat : sovereignGoldMat
-        );
-        spireGoldBase.scale.set(1.0, 1.5, 0.75);
-        spireGoldBase.position.y = 0.04;
-        spireWrap.add(spireGoldBase);
-
+        spireWrap.add(new THREE.Mesh(crownSpireGeo, i % 2 === 0 ? obsidianMat : crimsonGoldMat));
         crownPivot.add(spireWrap);
       }
 
-      // Floating Eclipse Apex Diamond hovering inside the crown spires
       const crownApexCrystal = new THREE.Mesh(
-        cachedGeo('vsovereign_crown_apex', () => new THREE.OctahedronGeometry(0.11, 0)),
+        cachedGeo('vsov_crown_apex', () => new THREE.OctahedronGeometry(0.12, 0)),
         violetEmissiveMat
       );
-      crownApexCrystal.scale.set(0.72, 1.65, 0.72);
+      crownApexCrystal.scale.set(0.68, 1.75, 0.68);
       crownApexCrystal.position.set(0, 0.34, 0.12);
       crownPivot.add(crownApexCrystal);
 
-      // 5. Twin Flanking Hovering Void Obelisk Shields orbiting gently
+      // 4. COUNTER-ROTATING FRACTURED ECLIPSE HALO RINGS + ORBITING VOID SHARDS (behind shoulders!)
+      const ringsCenter = new THREE.Group();
+      ringsCenter.position.set(0, 0.68, -0.34);
+      bodyRoot.add(ringsCenter);
+
+      const rShardGeo = cachedGeo('vsov_orbit_shard', () =>
+        createJaggedSpikeGeo(0.32, 0.085, 0, 0, 4)
+      );
+      const rNodeGeo = cachedGeo('vsov_ring_node', () => new THREE.OctahedronGeometry(0.085, 0));
+
+      // Ring 1 (Inner Fractured Arcs — 4 beveled obsidian & gold segments)
+      const eclipseRing1 = new THREE.Group();
+      eclipseRing1.rotation.set(0.18, 0, 0.16);
+      ringsCenter.add(eclipseRing1);
+
+      const r1ArcGeo = cachedGeo('vsov_r1_arc', () =>
+        new THREE.TorusGeometry(0.86, 0.044, 5, 10, Math.PI * 0.36)
+      );
+      const r1GlowArcGeo = cachedGeo('vsov_r1_glow_arc', () =>
+        new THREE.TorusGeometry(0.8, 0.02, 5, 10, Math.PI * 0.32)
+      );
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        const arc = new THREE.Mesh(r1ArcGeo, i % 2 === 0 ? obsidianMat : crimsonGoldMat);
+        arc.rotation.z = a;
+        eclipseRing1.add(arc);
+
+        const gArc = new THREE.Mesh(r1GlowArcGeo, i % 2 === 0 ? goldEmissiveMat : crimsonEmissiveMat);
+        gArc.rotation.z = a + 0.04;
+        eclipseRing1.add(gArc);
+      }
+
+      // Ring 2 (Middle Counter-Rotating Gold-Violet Ring + 6 Orbiting Void Shards)
+      const eclipseRing2 = new THREE.Group();
+      eclipseRing2.rotation.set(-0.24, 0, -0.22);
+      ringsCenter.add(eclipseRing2);
+
+      const r2ArcGeo = cachedGeo('vsov_r2_arc', () =>
+        new THREE.TorusGeometry(1.18, 0.046, 5, 12, Math.PI * 0.24)
+      );
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const arc = new THREE.Mesh(r2ArcGeo, i % 2 === 0 ? crimsonGoldMat : darkFrameMat);
+        arc.rotation.z = a;
+        eclipseRing2.add(arc);
+
+        const sh = new THREE.Mesh(rShardGeo, i % 2 === 0 ? violetEmissiveMat : obsidianMat);
+        sh.position.set(Math.cos(a + 0.45) * 1.24, Math.sin(a + 0.45) * 1.24, 0);
+        sh.rotation.z = a + 0.45 - Math.PI / 2;
+        eclipseRing2.add(sh);
+      }
+
+      // Ring 3 (Outer Grand Fractured Celestial Eclipse Throne Ring + 8 Orbiting Shards)
+      const eclipseRing3 = new THREE.Group();
+      eclipseRing3.rotation.set(0.14, 0, 0.08);
+      ringsCenter.add(eclipseRing3);
+
+      const r3ArcGeo = cachedGeo('vsov_r3_arc', () =>
+        new THREE.TorusGeometry(1.52, 0.054, 6, 12, Math.PI * 0.17)
+      );
+      const r3GlowGeo = cachedGeo('vsov_r3_glow', () =>
+        new THREE.TorusGeometry(1.45, 0.022, 5, 10, Math.PI * 0.14)
+      );
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const arc = new THREE.Mesh(r3ArcGeo, i % 2 === 0 ? obsidianMat : burnishedCrimsonMat);
+        arc.rotation.z = a;
+        eclipseRing3.add(arc);
+
+        const gArc = new THREE.Mesh(r3GlowGeo, i % 2 === 0 ? goldEmissiveMat : violetEmissiveMat);
+        gArc.rotation.z = a + 0.03;
+        eclipseRing3.add(gArc);
+
+        const gem = new THREE.Mesh(rNodeGeo, i % 2 === 0 ? goldEmissiveMat : crimsonEmissiveMat);
+        gem.scale.set(0.65, 1.55, 0.65);
+        gem.position.set(Math.cos(a + 0.38) * 1.62, Math.sin(a + 0.38) * 1.62, 0);
+        gem.rotation.z = a + 0.38 - Math.PI / 2;
+        eclipseRing3.add(gem);
+      }
+
+      // 5. ARTICULATED ARMORED WAR-TITAN ARMS + TWIN COLOSSAL FLOATING ECLIPSE WAR-SCYTHES / GLAIVES!
+      const sovPauldronGeo = cachedGeo('vsov_pauldron_bev', () =>
+        createChevronArmorPlateGeo(0.76, 0.94, 0.12, 0.28, 0.16, 0.52, 0.82, 0.12, 0.18)
+      );
+      const sovUpperArmGeo = cachedGeo('vsov_upper_arm', () =>
+        createBeveledArmorBlockGeo(0.28, 0.22, 0.3, 0.24, 0.52, 0.28, false)
+      );
+      const sovGauntletGeo = cachedGeo('vsov_gauntlet', () =>
+        createBeveledArmorBlockGeo(0.24, 0.32, 0.28, 0.36, 0.54, 0.26, false)
+      );
+      const glaiveShaftGeo = cachedGeo('vsov_glaive_shaft', () =>
+        new THREE.CylinderGeometry(0.042, 0.048, 2.25, 6)
+      );
+      const scytheOuterGeo = cachedGeo('vsov_eclipse_scythe_outer', () =>
+        createBeveledScytheGeo(1.18, 0.36, 0.055, 0.38, false)
+      );
+      const scytheEdgeGeo = cachedGeo('vsov_eclipse_scythe_edge', () =>
+        createBeveledScytheGeo(1.32, 0.44, 0.028, 0.42, true)
+      );
+      const pommelBladeGeo = cachedGeo('vsov_pommel_blade', () =>
+        createBeveledScytheGeo(0.54, 0.18, 0.036, 0.08, false)
+      );
+
+      const warArms: Array<{ shoulder: THREE.Group; elbow: THREE.Group; weapon: THREE.Group; side: -1 | 1 }> = [];
+      for (const side of [-1, 1] as const) {
+        const shoulder = new THREE.Group();
+        shoulder.position.set(side * 0.78, 0.76, 0.02);
+        shoulder.rotation.z = side * 0.18;
+
+        // Ornate 2-layer obsidian & burnished gold sovereign pauldron
+        const pauld = new THREE.Mesh(sovPauldronGeo, obsidianMat);
+        pauld.position.set(side * 0.12, 0.16, -0.02);
+        pauld.rotation.set(-0.18, side * 0.2, -side * 0.52);
+        shoulder.add(pauld);
+
+        const pauldTrim = new THREE.Mesh(sovPauldronGeo, crimsonGoldMat);
+        pauldTrim.position.set(side * 0.16, 0.22, 0.01);
+        pauldTrim.rotation.copy(pauld.rotation);
+        pauldTrim.scale.set(0.72, 0.72, 0.72);
+        shoulder.add(pauldTrim);
+
+        shoulder.add(new THREE.Mesh(sovUpperArmGeo, darkFrameMat));
+
+        const elbow = new THREE.Group();
+        elbow.position.set(side * 0.06, -0.48, 0.08);
+        elbow.rotation.x = -0.58;
+        shoulder.add(elbow);
+
+        elbow.add(new THREE.Mesh(sovGauntletGeo, obsidianMat));
+
+        const gauntletConduit = new THREE.Mesh(
+          cachedGeo('vsov_gauntlet_conduit', () => new THREE.OctahedronGeometry(0.075, 0)),
+          side < 0 ? violetEmissiveMat : goldEmissiveMat
+        );
+        gauntletConduit.scale.set(0.65, 2.2, 0.65);
+        gauntletConduit.position.set(side * 0.14, -0.26, 0.08);
+        elbow.add(gauntletConduit);
+
+        // Colossal Floating Eclipse War-Scythe / Energy Glaive anchored by gauntlet
+        const weapon = new THREE.Group();
+        weapon.position.set(side * 0.18, -0.5, 0.28);
+        weapon.rotation.set(0.55, side * 0.22, -side * 0.18);
+
+        weapon.add(new THREE.Mesh(glaiveShaftGeo, darkFrameMat));
+
+        // Golden rune collars along glaive shaft
+        for (const ry of [-0.62, 0.12, 0.78]) {
+          const collar = new THREE.Mesh(
+            cachedGeo('vsov_glaive_collar', () => new THREE.TorusGeometry(0.075, 0.026, 5, 6)),
+            crimsonGoldMat
+          );
+          collar.rotation.x = Math.PI / 2;
+          collar.position.y = ry;
+          weapon.add(collar);
+        }
+
+        // Top sweeping curved Obsidian + Blazing Crimson-Gold-Violet Eclipse Scythe Blade!
+        const bladeAnchor = new THREE.Group();
+        bladeAnchor.position.set(0, 0.98, 0);
+        bladeAnchor.rotation.set(-0.22, 0, 0);
+        weapon.add(bladeAnchor);
+
+        const bOuter = new THREE.Mesh(scytheOuterGeo, obsidianMat);
+        bOuter.rotation.z = side * 0.08;
+        bladeAnchor.add(bOuter);
+
+        const bEdge = new THREE.Mesh(
+          scytheEdgeGeo,
+          side < 0 ? crimsonEmissiveMat : goldEmissiveMat
+        );
+        bEdge.position.set(0, -0.04, 0.05);
+        bladeAnchor.add(bEdge);
+
+        const bCoreGem = new THREE.Mesh(rNodeGeo, violetEmissiveMat);
+        bCoreGem.scale.set(0.8, 1.3, 0.8);
+        bCoreGem.position.set(0, 0.04, 0.14);
+        bladeAnchor.add(bCoreGem);
+
+        // Bottom counter-glaive pommel blade
+        const pommel = new THREE.Mesh(pommelBladeGeo, crimsonGoldMat);
+        pommel.position.set(0, -1.08, 0);
+        pommel.rotation.x = Math.PI * 0.5;
+        weapon.add(pommel);
+
+        elbow.add(weapon);
+        bodyRoot.add(shoulder);
+        warArms.push({ shoulder, elbow, weapon, side });
+      }
+
+      // 6. FLOATING SEGMENTED ARMORED WAIST TASSETS (6 hovering beveled skirt plates!)
+      const tassetsGroup = new THREE.Group();
+      tassetsGroup.position.set(0, -0.18, 0);
+      bodyRoot.add(tassetsGroup);
+
+      // Glowing violet-gold void conduit core descending beneath waist
+      const waistConduit = new THREE.Mesh(
+        cachedGeo('vsov_waist_conduit', () =>
+          createFacetedPodGeo(
+            [
+              [0.02, -0.78],
+              [0.14, -0.44],
+              [0.24, -0.06],
+              [0.18, 0.14],
+            ],
+            6,
+            [1, 1, 1],
+            true
+          )
+        ),
+        violetEmissiveMat
+      );
+      tassetsGroup.add(waistConduit);
+
+      const tassetPlateGeo = cachedGeo('vsov_tasset_plate', () =>
+        createChevronArmorPlateGeo(0.42, 0.78, 0.075, 0.14, 0.08, 0.42, 0.86, 0.06, 0.14)
+      );
+      const tassetPlates: Array<{ wrap: THREE.Group; baseAngle: number }> = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const wrap = new THREE.Group();
+        wrap.rotation.y = a;
+
+        const plate = new THREE.Mesh(
+          tassetPlateGeo,
+          i % 2 === 0 ? obsidianMat : burnishedCrimsonMat
+        );
+        plate.position.set(0, -0.34, 0.38);
+        plate.rotation.x = -Math.PI * 0.44;
+        wrap.add(plate);
+
+        const goldTrim = new THREE.Mesh(
+          cachedGeo('vsov_tasset_trim', () =>
+            createBeveledArmorBlockGeo(0.28, 0.2, 0.04, 0.04, 0.06, 0.2, true)
+          ),
+          crimsonGoldMat
+        );
+        goldTrim.position.set(0, -0.1, 0.44);
+        wrap.add(goldTrim);
+
+        tassetsGroup.add(wrap);
+        tassetPlates.push({ wrap, baseAngle: a });
+      }
+
+      // Twin flanking orbiting Void Obelisk monoliths
       const obeliskOrbitGroup = new THREE.Group();
-      obeliskOrbitGroup.position.set(0, 0.28, 0);
+      obeliskOrbitGroup.position.set(0, 0.34, 0);
       bodyRoot.add(obeliskOrbitGroup);
 
-      const obeliskBodyGeo = cachedGeo('vsovereign_obelisk_body', () =>
-        createLatheProfile(
+      const obeliskBodyGeo = cachedGeo('vsov_obelisk_body_f', () =>
+        createFacetedPodGeo(
           [
-            [0.015, -0.56],
-            [0.14, -0.34],
-            [0.2, 0.0],
+            [0.015, -0.58],
+            [0.15, -0.34],
+            [0.22, 0.0],
             [0.18, 0.36],
-            [0.015, 0.62],
+            [0.015, 0.64],
           ],
           4,
-          [0.85, 1.0, 0.45]
+          [0.85, 1.0, 0.46],
+          true
         )
       );
-      const obeliskSlitGeo = cachedGeo('vsovereign_obelisk_slit', () =>
-        new THREE.BoxGeometry(0.055, 0.66, 0.2)
+      const obeliskSlitGeo = cachedGeo('vsov_obelisk_slit_f', () =>
+        createBeveledArmorBlockGeo(0.06, 0.06, 0.22, 0.22, 0.68, 0.2, true)
       );
-      const obeliskCollarGeo = cachedGeo('vsovereign_obelisk_collar', () =>
-        new THREE.BoxGeometry(0.32, 0.055, 0.16)
-      );
-
       const obeliskShields: THREE.Group[] = [];
       for (const side of [-1, 1] as const) {
         const shield = new THREE.Group();
-        shield.position.set(side * 1.46, 0, 0.12);
-        shield.rotation.y = -side * 0.24;
-
+        shield.position.set(side * 1.66, 0, 0.14);
+        shield.rotation.y = -side * 0.26;
         shield.add(new THREE.Mesh(obeliskBodyGeo, obsidianMat));
-
-        const coreSlit = new THREE.Mesh(
-          obeliskSlitGeo,
-          side < 0 ? violetEmissiveMat : goldEmissiveMat
+        shield.add(
+          new THREE.Mesh(obeliskSlitGeo, side < 0 ? violetEmissiveMat : goldEmissiveMat)
         );
-        shield.add(coreSlit);
-
-        for (const cy of [-0.22, 0.22]) {
-          const band = new THREE.Mesh(obeliskCollarGeo, sovereignGoldMat);
-          band.position.y = cy;
-          shield.add(band);
-        }
-
         const topCap = new THREE.Mesh(rNodeGeo, goldEmissiveMat);
-        topCap.scale.set(0.65, 1.35, 0.65);
-        topCap.position.y = 0.68;
+        topCap.scale.set(0.68, 1.4, 0.68);
+        topCap.position.y = 0.7;
         shield.add(topCap);
-
         obeliskOrbitGroup.add(shield);
         obeliskShields.push(shield);
       }
@@ -3284,43 +3973,57 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarHeight = 0.38;
 
       animators.push((time, _dt, moveSpeed) => {
-        // Towering majestic celestial levitation (~2.8m hover height)
-        bodyRoot.position.y = 2.8 + Math.sin(time * 1.65) * 0.26;
+        const hover = Math.sin(time * 1.65) * 0.28;
+        bodyRoot.position.y = 3.0 + hover;
         bodyRoot.rotation.z = Math.sin(time * 0.85) * 0.03;
-        bodyRoot.rotation.x = Math.min(0.08, moveSpeed * 0.015);
+        bodyRoot.rotation.x = Math.min(0.09, moveSpeed * 0.015);
+        const shScale = baseShadowRadius * (1 - hover * 0.09);
+        shadowDisc.scale.set(shScale, shScale, 1);
 
-        // Pulsing crimson-violet singularity core
-        const corePulse = 1 + Math.sin(time * 3.8) * 0.075;
-        singularitySphere.scale.setScalar(corePulse);
-        coreGoldBezel.rotation.z = time * 0.8;
+        // Solar-eclipse chest core pulse & counter-rotating corona
+        const corePulse = 1 + Math.sin(time * 3.8) * 0.08;
+        solarSphere.scale.setScalar(corePulse);
+        coreGoldBezel.rotation.z = time * 0.85;
+        coreCoronaRing.rotation.z = -time * 1.3;
 
-        // 3 counter-rotating tilted Void Eclipse Rings
-        eclipseRing1.rotation.y = time * 1.55;
-        eclipseRing1.rotation.z = 0.22 + Math.sin(time * 1.1) * 0.12;
+        // 3 Counter-rotating fractured eclipse halo rings behind shoulders
+        eclipseRing1.rotation.z = time * 1.35;
+        eclipseRing2.rotation.z = -time * 0.95;
+        eclipseRing2.rotation.y = Math.sin(time * 0.75) * 0.2;
+        eclipseRing3.rotation.z = time * 0.56;
+        eclipseRing3.rotation.x = 0.14 + Math.cos(time * 0.65) * 0.12;
 
-        eclipseRing2.rotation.y = -time * 1.1;
-        eclipseRing2.rotation.x = -0.52 + Math.cos(time * 0.9) * 0.14;
+        // Articulated war-titan arms & colossal eclipse war-scythes menacing sweep
+        for (const a of warArms) {
+          const ph = time * 1.85 + (a.side > 0 ? 0 : Math.PI * 0.6);
+          a.shoulder.rotation.x = Math.sin(ph) * 0.18;
+          a.shoulder.rotation.z = a.side * (0.18 + Math.cos(ph) * 0.07);
+          a.elbow.rotation.x = -0.58 + Math.sin(ph - 0.5) * 0.16;
+          a.weapon.rotation.x = 0.55 + Math.cos(ph) * 0.14;
+        }
 
-        eclipseRing3.rotation.y = time * 0.68;
-        eclipseRing3.rotation.z = -0.44 + Math.sin(time * 0.72) * 0.1;
+        // Floating segmented waist tassets breathing radially
+        tassetsGroup.rotation.y = Math.sin(time * 0.7) * 0.12;
+        const flare = 1 + Math.sin(time * 2.4) * 0.06;
+        for (const tp of tassetPlates) {
+          tp.wrap.scale.set(flare, 1, flare);
+        }
 
         // Levitating spiked crown & apex diamond
-        crownPivot.position.y = 1.38 + Math.sin(time * 2.4) * 0.06;
+        crownPivot.position.y = 1.48 + Math.sin(time * 2.4) * 0.06;
         crownApexCrystal.rotation.y = time * 2.5;
         crownApexCrystal.position.y = 0.34 + Math.sin(time * 3.2) * 0.05;
 
-        // Twin flanking Void Obelisk shields gently orbiting & hovering
-        obeliskOrbitGroup.rotation.y = Math.sin(time * 0.65) * 0.55;
-        obeliskShields[0].position.y = Math.sin(time * 2.2) * 0.14;
-        obeliskShields[0].rotation.z = 0.06 + Math.sin(time * 1.6) * 0.05;
-        obeliskShields[1].position.y = Math.sin(time * 2.2 + Math.PI) * 0.14;
-        obeliskShields[1].rotation.z = -0.06 - Math.sin(time * 1.6) * 0.05;
+        // Flanking Void Obelisk shields gently orbiting
+        obeliskOrbitGroup.rotation.y = Math.sin(time * 0.65) * 0.5;
+        obeliskShields[0].position.y = Math.sin(time * 2.2) * 0.15;
+        obeliskShields[1].position.y = Math.sin(time * 2.2 + Math.PI) * 0.15;
       });
       break;
     }
   }
 
-  // Enable real shadows on sculpted anatomy, then exclude additive FX / holo bands
+  // Enable real shadows on sculpted anatomy, excluding additive FX / translucent shells
   enableShadows(bodyRoot, true, true);
   for (const fx of noShadowMeshes) {
     fx.castShadow = false;
@@ -3364,7 +4067,6 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       }
       if (hitFlash > 0.01) {
         if (cfg.isBoss) {
-          // Punchy ember rim flash preserving glossy obsidian armor & magma vents
           entry.mat.emissive.lerp(BURN_COLOR, hitFlash * 0.44);
           emInt += hitFlash * 0.34;
         } else {
@@ -3403,7 +4105,6 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
     for (const anim of animators) {
       anim(time, dt, moveSpeed);
     }
-    // Keep floating HP bar cleanly facing camera regardless of enemy yaw
     hpBar.hpBarGroup.rotation.y = -group.rotation.y;
     if (isBurning || hitFlash > 0.01) {
       applyMaterialVisualState(time);

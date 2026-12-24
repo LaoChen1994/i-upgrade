@@ -54,6 +54,7 @@ import {
   WEAPON_SHORT_LABELS,
   escapeHtml,
   formatNum,
+  renderCommsPortraitSvg,
 } from './icons';
 import {
   type ArmoryFilter,
@@ -68,9 +69,9 @@ import {
 type ModalsModule = typeof import('./modals');
 
 const PLAIN_DIFFICULTY_DESCRIPTIONS: Record<DifficultyId, string> = {
-  normal: '标准模式：正常难度，轻松体验完整 10 波',
-  veteran: '老兵模式：怪血多 35%、准备少 5 秒，但多赚 40% 碎片',
-  endless_rush: '爽快狂潮：开局白送一次三选一，节奏更爽，多赚 60% 碎片',
+  normal: '标准节奏 · 体验完整 10 波',
+  veteran: '怪血 +35% · 准备 -5s · 碎片 ×1.4',
+  endless_rush: '开局送三选一 · 爽快节奏 · 碎片 ×1.6',
 };
 
 type TitleDrawer = 'armory' | 'trials' | 'hangar' | 'codex' | 'settings' | null;
@@ -106,6 +107,7 @@ export class UIController {
   // Smart diffing keys to prevent DOM thrashing
   private lastScreen: GameScreen | null = null;
   private lastTitleDrawerKey = '';
+  private lastTitleMechBriefId = '';
   private lastInRunArmoryKey = '';
   private lastTelemetryKey = '';
   private lastHudMechKey = '';
@@ -136,6 +138,8 @@ export class UIController {
 
   // Cached DOM references
   private screenTitle!: HTMLElement;
+  private titleShellEl!: HTMLElement;
+  private titleVignetteEl!: HTMLElement;
   private screenHud!: HTMLElement;
   private titleDrawerBackdrop!: HTMLElement;
   private titleDrawerPanel!: HTMLElement;
@@ -156,11 +160,13 @@ export class UIController {
   private titleRecordVal!: HTMLElement;
   private titlePreviewCallsignEl!: HTMLElement;
   private titlePreviewNameEl!: HTMLElement;
+  private titleMechBriefEl!: HTMLElement;
   private titleMechButtons = new Map<MechId, HTMLButtonElement>();
   private armoryEvoButtons = new Map<0 | 1 | 2 | 3, HTMLButtonElement>();
   private difficultyButtons = new Map<DifficultyId, HTMLButtonElement>();
 
   // HUD Top-Left refs
+  private hudMechIconEl!: HTMLElement;
   private hudMechCallsignEl!: HTMLElement;
   private hudMechNameEl!: HTMLElement;
   private hudEvoBadgeEl!: HTMLElement;
@@ -444,14 +450,17 @@ export class UIController {
 
         <div class="title-shell">
           <header class="title-hero">
-            <div class="title-kicker mono">OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</div>
+            <div class="title-kicker mono">
+              <span class="title-kicker-dot" aria-hidden="true"></span>
+              <span>OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</span>
+            </div>
             <h1 class="title-logo">最后信标：地球余烬</h1>
-            <div class="title-subtitle mono">LAST BEACON: ASHES OF TERRA</div>
-            <p class="title-tagline">白天跑图捡资源、造炮塔；晚上扛住怪潮守住基地——爽快割草塔防！</p>
+            <div class="title-subtitle mono">LAST BEACON // ASHES OF TERRA</div>
+            <p class="title-tagline">白天探索采矿筑防线 · 夜晚迎战怪潮守信标</p>
           </header>
 
           <div class="title-mech-section" data-testid="title-mech-strip">
-            <div class="section-micro-label mono">选择出战机甲 // MECH UNIT</div>
+            <div class="section-micro-label mono">出战机甲 // MECH UNIT</div>
             <div class="mech-strip-grid" id="title-mech-grid">
               ${MECH_LIST.map((m) => `
                 <button
@@ -461,39 +470,30 @@ export class UIController {
                   data-action="select-mech"
                   data-mech-id="${m.id}"
                   data-testid="mech-card-${m.id}"
+                  title="${escapeHtml(m.name)} — Q: ${escapeHtml(m.qSkillName)} / E: ${escapeHtml(m.eSkillName)}"
                 >
                   <div class="mech-card-head">
                     <span class="mech-card-icon">${MECH_ICONS[m.id]}</span>
                     <div class="mech-card-id">
-                      <div class="mech-card-title-row">
-                        <span class="mech-card-name">${escapeHtml(MECH_SHORT_NAMES[m.id])}</span>
-                        <span class="mech-role-tag">${escapeHtml(MECH_ROLE_LABELS[m.id])}</span>
-                      </div>
-                      <span class="mech-card-callsign mono">${escapeHtml(m.callsign)}</span>
+                      <span class="mech-card-name">${escapeHtml(MECH_SHORT_NAMES[m.id])}</span>
+                      <span class="mech-role-tag">${escapeHtml(MECH_ROLE_LABELS[m.id])}</span>
                     </div>
-                  </div>
-                  <div class="mech-card-skills">
-                    <span class="mech-skill-pill" title="Q: ${escapeHtml(m.qSkillName)}"><kbd>Q</kbd><span>${escapeHtml(m.qSkillName)}</span></span>
-                    <span class="mech-skill-pill" title="E: ${escapeHtml(m.eSkillName)}"><kbd>E</kbd><span>${escapeHtml(m.eSkillName)}</span></span>
                   </div>
                 </button>
               `).join('')}
             </div>
+            <div class="title-mech-brief" id="title-mech-brief"></div>
           </div>
 
           <div class="title-difficulty-section">
-            <div class="section-micro-label mono">选择难度 // DIFFICULTY</div>
+            <div class="section-micro-label mono">作战难度 // DIFFICULTY PROTOCOL</div>
             <div class="difficulty-grid" id="difficulty-grid">
               ${DIFFICULTY_LIST.map((d) => {
                 const modChips = [
                   `怪血 ${Math.round(d.enemyHpMult * 100)}%`,
-                  d.prepTimeOffsetSec !== 0
-                    ? `准备 ${d.prepTimeOffsetSec}秒`
-                    : '标准准备',
-                  d.freeStartingDraft ? '开局送三选一' : null,
+                  d.freeStartingDraft ? '开局三选一' : d.prepTimeOffsetSec !== 0 ? `准备 ${d.prepTimeOffsetSec}s` : '标准准备',
                   `碎片 ×${d.chronoShardMult.toFixed(1)}`,
                 ]
-                  .filter(Boolean)
                   .map((txt) => `<span class="diff-mod mono">${txt}</span>`)
                   .join('');
 
@@ -505,6 +505,7 @@ export class UIController {
                     data-action="select-difficulty"
                     data-difficulty="${d.id}"
                     data-testid="difficulty-${d.id}"
+                    title="${escapeHtml(d.description)}"
                   >
                     <div class="diff-card-head">
                       <span class="diff-name">${escapeHtml(d.name)}</span>
@@ -520,8 +521,9 @@ export class UIController {
 
           <div class="title-actions">
             <button type="button" class="btn btn-deploy interactive" data-action="deploy" data-testid="btn-deploy">
+              <span class="btn-deploy-sheen" aria-hidden="true"></span>
               <span class="btn-deploy-main">部署至曙光前哨</span>
-              <span class="btn-deploy-sub mono">DEPLOY TO OUTPOST DAWN</span>
+              <span class="btn-deploy-sub mono">DEPLOY // OUTPOST DAWN</span>
             </button>
 
             <div class="title-secondary-row title-action-row">
@@ -531,11 +533,7 @@ export class UIController {
                 <span class="btn-badge btn-badge-cyan mono" id="title-armory-count">0/4</span>
               </button>
               <button type="button" class="btn btn-panel btn-trials-cta interactive" id="btn-title-trials" data-action="open-drawer" data-drawer="trials" data-testid="btn-trials">
-                <span class="inline-icon text-amber">
-                  <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="10,2 12.6,7.2 18.2,8 14.1,12 15.1,17.6 10,14.9 4.9,17.6 5.9,12 1.8,8 7.4,7.2"/>
-                  </svg>
-                </span>
+                <span class="inline-icon text-amber">${UI_ICONS.trials}</span>
                 <span>星穹试炼</span>
                 <span class="btn-badge btn-badge-trials hidden mono" id="title-trials-mult">×1.00</span>
               </button>
@@ -553,7 +551,7 @@ export class UIController {
                 <span>系统设置</span>
               </button>
               <button type="button" class="btn btn-panel btn-guide-cta interactive" data-action="open-guide" data-testid="btn-title-guide">
-                <span class="inline-icon text-cyan">?</span>
+                <span class="inline-icon text-cyan">${UI_ICONS.guide}</span>
                 <span>玩法指南</span>
                 <span class="btn-badge btn-badge-cyan mono" id="title-guide-badge">必看</span>
               </button>
@@ -562,7 +560,7 @@ export class UIController {
 
           <footer class="title-footer mono">
             <span id="title-record-val">最高纪录：WAVE 0 · 0 胜</span>
-            <span>WASD 移动 · 左键开火/造塔 · Z/C/V 切枪 · 1-8 造塔 · Q/E 技能 · I 装备库</span>
+            <span class="title-controls-hint">WASD 移动 · 1-8 造塔 · Q/E/R 技能 · I 装备库</span>
           </footer>
         </div>
       </section>
@@ -577,6 +575,7 @@ export class UIController {
           <div class="tac-panel survivor-panel interactive">
             <div class="survivor-head">
               <div class="survivor-id">
+                <span class="survivor-icon" id="hud-mech-icon" aria-hidden="true">${MECH_ICONS.echo7}</span>
                 <span class="survivor-callsign mono" id="hud-mech-callsign">ECHO-7</span>
                 <span class="survivor-name" id="hud-mech-name">回声七号</span>
               </div>
@@ -636,7 +635,7 @@ export class UIController {
 
           <!-- A.R.I.A. Comms Toast (Flow-stacked below synergies so it never overlaps) -->
           <aside class="comms-toast hidden interactive" id="comms-toast" data-action="dismiss-transmission" data-testid="btn-dismiss-transmission" aria-live="polite">
-            <div class="comms-avatar mono" id="comms-avatar">A.R.I.A.</div>
+            <div class="comms-avatar" id="comms-avatar" aria-hidden="true">${renderCommsPortraitSvg('A.R.I.A.')}</div>
             <div class="comms-body">
               <div class="comms-head">
                 <span class="comms-speaker" id="comms-speaker">A.R.I.A.</span>
@@ -693,7 +692,7 @@ export class UIController {
           <div class="tac-panel boss-panel hidden" id="hud-boss-wrap">
             <div class="boss-head">
               <div class="boss-id">
-                <span class="boss-tag mono">BOSS THREAT</span>
+                <span class="boss-tag mono"><span class="boss-skull-icon">${UI_ICONS.skull}</span><span>BOSS THREAT</span></span>
                 <span class="boss-name" id="hud-boss-name">裂隙巨兽</span>
                 <span class="boss-callsign mono" id="hud-boss-callsign">RIFT BEHEMOTH</span>
               </div>
@@ -1097,10 +1096,12 @@ export class UIController {
 
         <!-- V9.0 BOSS ARRIVAL CINEMATIC CUTSCENE OVERLAY (Camera Pans to Boss) -->
         <div class="boss-intro-overlay hidden" id="boss-intro-overlay" data-testid="boss-intro-overlay" aria-live="assertive">
-          <div class="boss-letterbox boss-letterbox-top"></div>
+          <div class="boss-letterbox boss-letterbox-top">
+            <span class="boss-letterbox-tag mono">PRIORITY ALERT // OMEGA HOSTILE DETECTED</span>
+          </div>
           <div class="boss-intro-card interactive" data-action="skip-boss-intro" data-testid="boss-intro-card" title="点击或按 Space 跳过过场">
             <div class="boss-intro-meta-row">
-              <span class="boss-intro-badge mono">⚠ 领主降临</span>
+              <span class="boss-intro-badge mono"><span class="boss-skull-icon">${UI_ICONS.skull}</span><span>领主降临 // BOSS</span></span>
               <span class="boss-intro-dir mono" id="boss-intro-dir">📍 东南方向 · 62m</span>
             </div>
             <div class="boss-intro-title-row">
@@ -1297,6 +1298,8 @@ export class UIController {
     };
 
     this.screenTitle = q('#screen-title');
+    this.titleShellEl = q('#screen-title .title-shell');
+    this.titleVignetteEl = q('#screen-title .title-vignette');
     this.screenHud = q('#screen-hud');
     this.titleDrawerBackdrop = q('#modal-title-drawer');
     this.titleDrawerPanel = q('#title-drawer-panel');
@@ -1316,6 +1319,7 @@ export class UIController {
     this.titleRecordVal = q('#title-record-val');
     this.titlePreviewCallsignEl = q('#title-preview-callsign');
     this.titlePreviewNameEl = q('#title-preview-name');
+    this.titleMechBriefEl = q('#title-mech-brief');
     for (const m of MECH_LIST) {
       this.titleMechButtons.set(m.id, q(`[data-testid="mech-card-${m.id}"]`));
     }
@@ -1327,6 +1331,7 @@ export class UIController {
     }
 
     // Top-Left
+    this.hudMechIconEl = q('#hud-mech-icon');
     this.hudMechCallsignEl = q('#hud-mech-callsign');
     this.hudMechNameEl = q('#hud-mech-name');
     this.hudEvoBadgeEl = q('#hud-evo-badge');
@@ -2225,7 +2230,7 @@ export class UIController {
         this.syncTitleDrawer();
       } else if (!isTitle) {
         this.setArmoryPreviewState(false);
-        this.screenTitle.classList.remove('armory-preview-active');
+        this.applyTitleArmoryVisibility(false);
       }
       if (snapshot.screen !== 'playing' && this.inRunArmoryOpen) {
         this.inRunArmoryOpen = false;
@@ -2306,6 +2311,17 @@ export class UIController {
     this.titlePreviewCallsignEl.style.color = activeMech.accentColor;
     this.titlePreviewNameEl.textContent = activeMech.name;
 
+    if (this.lastTitleMechBriefId !== activeMechId) {
+      this.lastTitleMechBriefId = activeMechId;
+      this.titleMechBriefEl.style.setProperty('--mech-accent', activeMech.accentColor);
+      this.titleMechBriefEl.innerHTML = `
+        <span class="mech-brief-id mono">${escapeHtml(activeMech.callsign)}</span>
+        <span class="mech-brief-skill"><kbd>Q</kbd><span>${escapeHtml(activeMech.qSkillName)}</span></span>
+        <span class="mech-brief-skill"><kbd>E</kbd><span>${escapeHtml(activeMech.eSkillName)}</span></span>
+        <span class="mech-brief-passive">${escapeHtml(activeMech.passiveName)}</span>
+      `;
+    }
+
     for (const [id, btn] of this.titleMechButtons.entries()) {
       const active = id === activeMechId;
       btn.classList.toggle('selected', active);
@@ -2335,13 +2351,35 @@ export class UIController {
     this.controller.setArmoryPreview(active);
   }
 
+  private applyTitleArmoryVisibility(active: boolean): void {
+    this.screenTitle.classList.toggle('armory-preview-active', active);
+    if (active) {
+      // Instant frame-0 hide so the left Title Command Column never ghosts behind the 3D Armory showcase
+      this.titleShellEl.style.transition = 'none';
+      this.titleShellEl.style.opacity = '0';
+      this.titleShellEl.style.visibility = 'hidden';
+      this.titleShellEl.style.pointerEvents = 'none';
+      this.titleShellEl.setAttribute('aria-hidden', 'true');
+      this.titleVignetteEl.style.transition = 'none';
+      this.titleVignetteEl.style.opacity = '0.08';
+    } else {
+      this.titleShellEl.style.transition = '';
+      this.titleShellEl.style.opacity = '';
+      this.titleShellEl.style.visibility = '';
+      this.titleShellEl.style.pointerEvents = '';
+      this.titleShellEl.setAttribute('aria-hidden', 'false');
+      this.titleVignetteEl.style.transition = '';
+      this.titleVignetteEl.style.opacity = '';
+    }
+  }
+
   private syncTitleDrawer(): void {
     const snap = this.lastSnapshot;
     const isVisible = snap?.screen === 'title' && this.titleDrawer !== null;
     const isTitleArmory = isVisible && this.titleDrawer === 'armory';
 
+    this.applyTitleArmoryVisibility(isTitleArmory);
     this.setArmoryPreviewState(isTitleArmory);
-    this.screenTitle.classList.toggle('armory-preview-active', isTitleArmory);
     this.titleDrawerBackdrop.classList.toggle('hidden', !isVisible);
     this.titleDrawerBackdrop.classList.toggle('armory-side-mode', isTitleArmory);
     this.titleDrawerPanel.classList.toggle('armory-side-shell', isTitleArmory);
@@ -2492,6 +2530,8 @@ export class UIController {
     const hudMechKey = `${activeMechId}|${snapshot.evolutionTier}`;
     if (hudMechKey !== this.lastHudMechKey) {
       this.lastHudMechKey = hudMechKey;
+      this.hudMechIconEl.innerHTML = MECH_ICONS[activeMechId];
+      this.hudMechIconEl.style.color = activeMech.accentColor;
       this.hudMechCallsignEl.textContent = activeMech.callsign;
       this.hudMechCallsignEl.className = `survivor-callsign mono mech-${activeMechId}`;
       this.hudMechCallsignEl.style.color = activeMech.accentColor;
@@ -3120,8 +3160,18 @@ export class UIController {
       }
     } else if (tx.id !== this.lastTransmissionId) {
       this.lastTransmissionId = tx.id;
-      this.commsAvatarEl.textContent = tx.speaker === 'ORBITAL-CMD' ? 'ARK-CMD' : tx.speaker;
-      this.commsSpeakerEl.textContent = tx.speaker;
+      this.commsAvatarEl.innerHTML = renderCommsPortraitSvg(tx.speaker);
+      const displaySpeaker =
+        tx.speaker === 'ECHO-7'
+          ? tx.speakerTitle.includes('泰坦十号')
+            ? 'TITAN-X'
+            : tx.speakerTitle.includes('女武神九号')
+              ? 'VALKYRIE-9'
+              : tx.speakerTitle.includes('曜阳零号')
+                ? 'SOLARIS-0'
+                : 'ECHO-7'
+          : tx.speaker;
+      this.commsSpeakerEl.textContent = displaySpeaker;
       this.commsSubEl.textContent = tx.speakerTitle;
       this.commsTextEl.textContent = tx.text;
       this.commsToastEl.classList.toggle('is-urgent', tx.priority === 'urgent');
@@ -3234,18 +3284,34 @@ export class UIController {
       activeIds.add(ft.id);
 
       let node = this.floatingNodes.get(ft.id);
+      const isCritPop = ft.scale >= 1.2 && ft.text.endsWith('!');
       if (!node) {
         node = document.createElement('div');
         node.className = 'float-text mono';
         node.textContent = ft.text;
         node.style.color = ft.color;
+        if (isCritPop) {
+          node.style.textShadow =
+            '0 0 10px rgba(250, 204, 21, 0.72), 0 2px 6px rgba(0, 0, 0, 0.94)';
+          node.style.fontWeight = '900';
+        }
         this.floatingLayerEl.appendChild(node);
         this.floatingNodes.set(ft.id, node);
       }
 
       const progress = ft.duration > 0 ? Math.min(1, ft.age / ft.duration) : 0;
       const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
-      const scale = ft.scale * (progress < 0.15 ? 0.85 + (progress / 0.15) * 0.25 : 1);
+      let popMult = 1;
+      if (isCritPop) {
+        if (progress < 0.13) {
+          popMult = 0.62 + (progress / 0.13) * 0.66;
+        } else if (progress < 0.28) {
+          popMult = 1.28 - ((progress - 0.13) / 0.15) * 0.28;
+        }
+      } else if (progress < 0.15) {
+        popMult = 0.85 + (progress / 0.15) * 0.22;
+      }
+      const scale = ft.scale * popMult;
 
       node.style.transform = `translate3d(${ft.screenX.toFixed(1)}px, ${ft.screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
       node.style.opacity = opacity.toFixed(2);
