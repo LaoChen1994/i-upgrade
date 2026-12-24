@@ -91,6 +91,7 @@ import type {
   BossLocatorSnapshot,
   ComputedStats,
   DraftState,
+  FeverStateSnapshot,
   FloatingTextEvent,
   GameScreen,
   GameStateSnapshot,
@@ -101,6 +102,8 @@ import type {
   SelectedTowerSnapshot,
   TelemetrySnapshot,
   TopTowerRecord,
+  WaveClearGrade,
+  WaveGradeBannerSnapshot,
   WavePhase,
 } from './types';
 import type {
@@ -452,9 +455,18 @@ export class GameEngine implements IGameController {
   private bannerAccent = '#38bdf8';
   private bannerTimer = 0;
 
-  // Combat Combo, Adrenaline & Micro-Hitstop (V3)
+  // Combat Combo, Adrenaline & Micro-Hitstop (V3 / V12.0 Fever Overdrive & Wave Grading)
   private comboCount = 0;
   private comboTimer = 0;
+  private feverTimer = 0;
+  private feverDuration = 8.0;
+  private feverBonusAdded = 0;
+  private feverSurgeCount = 0;
+  private feverCooldownLock = 0;
+  private lastComboMilestone = 0;
+  private waveBeaconDamageTaken = 0;
+  private activeWaveGrade: WaveGradeBannerSnapshot | null = null;
+  private waveGradeTimer = 0;
   private hitStopTimer = 0;
   private hitStopCooldown = 0;
   private dashCameraImpulseX = 0;
@@ -1038,6 +1050,15 @@ export class GameEngine implements IGameController {
     this.chronoAlreadyCommitted = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.feverTimer = 0;
+    this.feverDuration = 8.0;
+    this.feverBonusAdded = 0;
+    this.feverSurgeCount = 0;
+    this.feverCooldownLock = 0;
+    this.lastComboMilestone = 0;
+    this.waveBeaconDamageTaken = 0;
+    this.activeWaveGrade = null;
+    this.waveGradeTimer = 0;
     this.hitStopTimer = 0;
     this.hitStopCooldown = 0;
     this.dashCameraImpulseX = 0;
@@ -1202,6 +1223,15 @@ export class GameEngine implements IGameController {
     this.bannerSubtext = null;
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.feverTimer = 0;
+    this.feverDuration = 8.0;
+    this.feverBonusAdded = 0;
+    this.feverSurgeCount = 0;
+    this.feverCooldownLock = 0;
+    this.lastComboMilestone = 0;
+    this.waveBeaconDamageTaken = 0;
+    this.activeWaveGrade = null;
+    this.waveGradeTimer = 0;
     this.hitStopTimer = 0;
     this.hitStopCooldown = 0;
     this.dashCameraImpulseX = 0;
@@ -1998,9 +2028,14 @@ export class GameEngine implements IGameController {
     const liveFireRate =
       stats.playerFireRate *
       this.getComboFireRateMultiplier() *
-      (this.valkyrieOverdriveTimer > 0 ? 1.35 : 1.0);
+      (this.valkyrieOverdriveTimer > 0 ? 1.35 : 1.0) *
+      (this.feverTimer > 0 ? 1.25 : 1.0);
     const liveMoveSpeed =
       stats.playerMoveSpeed * (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0);
+    const liveCritChance =
+      this.feverTimer > 0
+        ? Math.min(0.98, stats.playerCritChance + 0.25)
+        : clamp(stats.playerCritChance, 0, 1);
 
     return {
       playerDps,
@@ -2011,7 +2046,7 @@ export class GameEngine implements IGameController {
         stats.playerDamage * (this.hasMutator('mut_glass_cannon') ? 1.45 : 1.0)
       ),
       playerFireRate: Number(liveFireRate.toFixed(2)),
-      playerCritChance: Number(clamp(stats.playerCritChance, 0, 1).toFixed(3)),
+      playerCritChance: Number(liveCritChance.toFixed(3)),
       playerMoveSpeed: Number(liveMoveSpeed.toFixed(1)),
       elitesKilled: this.elitesKilledThisRun,
     };
@@ -2961,11 +2996,27 @@ export class GameEngine implements IGameController {
     this.updateAchievementToasts(dt);
     this.updateGearDropToast(dt);
 
-    // Combo decay timer
+    // Combo decay timer, Fever Overdrive timer & Wave Grade banner timer
     if (this.comboTimer > 0) {
       this.comboTimer = Math.max(0, this.comboTimer - dt);
       if (this.comboTimer <= 0) {
         this.comboCount = 0;
+        this.lastComboMilestone = 0;
+      }
+    }
+    if (this.feverTimer > 0) {
+      this.feverTimer = Math.max(0, this.feverTimer - dt);
+      if (this.feverTimer <= 0) {
+        this.feverCooldownLock = 2.0;
+      }
+    } else if (this.feverCooldownLock > 0) {
+      this.feverCooldownLock = Math.max(0, this.feverCooldownLock - dt);
+    }
+    if (this.waveGradeTimer > 0) {
+      this.waveGradeTimer -= dt;
+      if (this.waveGradeTimer <= 0) {
+        this.waveGradeTimer = 0;
+        this.activeWaveGrade = null;
       }
     }
 
@@ -3384,6 +3435,7 @@ export class GameEngine implements IGameController {
     this.phase = 'night';
     this.prepTimeRemaining = 0;
     this.waveSpawnElapsed = 0;
+    this.waveBeaconDamageTaken = 0;
 
     const cfg = this.currentWaveConfig;
     this.enemiesTotalInWave = this.countWaveGroupEnemies(cfg);
@@ -3511,12 +3563,55 @@ export class GameEngine implements IGameController {
 
     const totalScrap = waveScrap + solarScrap + relayScrap;
     const totalCrystal = waveCrystal + solarCrystal + relayCrystal;
-    this.scrap += totalScrap;
+
+    // V12.0 Wave Clear S / A / B Grading + Flawless Bonus + Full-Arena Loot Vacuum
+    let grade: WaveClearGrade;
+    let gradeTitle: string;
+    let bonusScrap: number;
+    let bonusChrono: number;
+    if (this.waveBeaconDamageTaken === 0) {
+      grade = 'S';
+      gradeTitle = '★ 完美零伤守波！';
+      bonusScrap = Math.round(totalScrap * 0.35);
+      bonusChrono = 8;
+    } else if (this.waveBeaconDamageTaken <= Math.max(1, this.beaconMaxHp * 0.15)) {
+      grade = 'A';
+      gradeTitle = '稳健防线 · 优秀守波！';
+      bonusScrap = Math.round(totalScrap * 0.15);
+      bonusChrono = 4;
+    } else {
+      grade = 'B';
+      gradeTitle = '守住防线 · 继续加固！';
+      bonusScrap = 0;
+      bonusChrono = 0;
+    }
+
+    this.scrap += totalScrap + bonusScrap;
     this.crystal += totalCrystal;
-    this.runStats.scrapHarvested += totalScrap;
+    this.runStats.scrapHarvested += totalScrap + bonusScrap;
     this.runStats.crystalHarvested += totalCrystal;
-    this.runStats.chronoShardsEarned += waveChrono;
+    this.runStats.chronoShardsEarned += waveChrono + bonusChrono;
     this.runStats.score += Math.round((450 * this.waveNumber + Math.round(this.beaconHp * 0.5)) * mutMult);
+
+    let vacuumedPickups = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const p = this.pickups[i];
+      if (!p.magnetized) {
+        vacuumedPickups += 1;
+      }
+      p.magnetized = true;
+    }
+
+    this.activeWaveGrade = {
+      waveNumber: this.waveNumber,
+      grade,
+      title: gradeTitle,
+      bonusScrap,
+      bonusChrono,
+      beaconDamageTaken: Math.round(this.waveBeaconDamageTaken),
+      vacuumedPickups,
+    };
+    this.waveGradeTimer = 3.4;
 
     // Beacon wave-clear regeneration & Wall shield restore
     const beaconHeal = Math.round(this.beaconMaxHp * stats.beaconRegenPerSec);
@@ -3535,6 +3630,7 @@ export class GameEngine implements IGameController {
     }
 
     audioEngine.playWaveClear();
+    audioEngine.playWaveGrade(grade);
     // Celebratory 3-rocket Orbital Supply Salvo from the Ark Beacon on every Wave Clear!
     this.orbitalRocketSystem.launchFrom(0, 5.4, 0, '#38bdf8');
     audioEngine.playRocketLaunch();
@@ -4116,7 +4212,8 @@ export class GameEngine implements IGameController {
 
     if (this.playerFireCooldown > 0) return;
 
-    const tickInterval = 0.1;
+    const feverActive = this.feverTimer > 0;
+    const tickInterval = feverActive ? 0.1 / 1.25 : 0.1;
     this.playerFireCooldown = tickInterval;
     this.playerRecoil = 0.25;
     this.playerShotCounter += 1;
@@ -4149,7 +4246,10 @@ export class GameEngine implements IGameController {
       adrenalineMult *
       overdriveFireMult;
     const multishotScale = 1 + (Math.max(1, stats.playerMultishot) - 1) * 0.35;
-    const isCrit = Math.random() < stats.playerCritChance;
+    const effectiveCritChance = feverActive
+      ? Math.min(0.98, stats.playerCritChance + 0.25)
+      : stats.playerCritChance;
+    const isCrit = Math.random() < effectiveCritChance;
     const tickDamage =
       stats.playerDamage *
       wCfg.damageMult *
@@ -4195,12 +4295,14 @@ export class GameEngine implements IGameController {
 
     const adrenalineMult = this.getComboFireRateMultiplier();
     const overdriveFireMult = this.valkyrieOverdriveTimer > 0 ? 1.55 : 1.0;
-    this.playerFireCooldown =
+    const feverActive = this.feverTimer > 0;
+    const baseFireCooldown =
       1 /
       Math.max(
         0.4,
         stats.playerFireRate * wCfg.fireRateMult * adrenalineMult * overdriveFireMult
       );
+    this.playerFireCooldown = feverActive ? baseFireCooldown / 1.25 : baseFireCooldown;
     this.playerRecoil = this.weaponMode === 'shotgun' ? 1.35 : 1.0;
     this.playerShotCounter += 1;
 
@@ -4228,11 +4330,15 @@ export class GameEngine implements IGameController {
     const projRange = wCfg.range;
     const speed = isShotgun ? pCfg.weaponProjectileSpeed * 0.92 : pCfg.weaponProjectileSpeed;
 
+    const effectiveCritChance = feverActive
+      ? Math.min(0.98, stats.playerCritChance + 0.25)
+      : stats.playerCritChance;
+
     for (let i = 0; i < count; i++) {
       const jitter = isShotgun ? (Math.random() - 0.5) * 0.045 : 0;
       const offsetAngle = (i - (count - 1) / 2) * spreadStep + jitter;
       const angle = aimAngle + offsetAngle;
-      const isCrit = Math.random() < stats.playerCritChance;
+      const isCrit = Math.random() < effectiveCritChance;
       const dmg =
         stats.playerDamage * wCfg.damageMult * shieldBonus * (isCrit ? stats.playerCritMult : 1.0);
 
@@ -4340,6 +4446,9 @@ export class GameEngine implements IGameController {
     if (this.screen !== 'playing' || rawAmount <= 0 || (!bypassIntroShield && this.bossIntroTimer > 0)) return;
     const amount = Math.max(1, Math.round(rawAmount));
     this.beaconHp = Math.max(0, this.beaconHp - amount);
+    if (this.phase === 'night') {
+      this.waveBeaconDamageTaken += amount;
+    }
     this.addCameraShake(0.28);
     this.spawnFloatingText(0, 4.8, 0, `-${amount}`, '#ef4444', 1.1);
 
@@ -7474,6 +7583,33 @@ export class GameEngine implements IGameController {
     if (!this.isDebugKill) {
       this.comboCount += 1;
       this.comboTimer = COMBO_DURATION;
+
+      // V12.0 Combo Milestones (10 / 25 / 50)
+      if (this.comboCount >= 50 && this.lastComboMilestone < 50) {
+        this.lastComboMilestone = 50;
+        audioEngine.playComboMilestone(50);
+        this.spawnFloatingText(this.playerX, 3.15, this.playerZ, '👑 50连杀 · 战神降临!', '#fde047', 1.45);
+      } else if (this.comboCount >= 25 && this.lastComboMilestone < 25) {
+        this.lastComboMilestone = 25;
+        audioEngine.playComboMilestone(25);
+        this.spawnFloatingText(this.playerX, 2.95, this.playerZ, '⚡ 25连杀 · 火力全开!', '#fb923c', 1.32);
+      } else if (this.comboCount >= 10 && this.lastComboMilestone < 10) {
+        this.lastComboMilestone = 10;
+        audioEngine.playComboMilestone(10);
+        this.spawnFloatingText(this.playerX, 2.8, this.playerZ, '🔥 10连杀!', '#facc15', 1.2);
+      }
+
+      // V12.0 FEVER OVERDRIVE ignition & kill extension (+0.35s, cap +4.0s)
+      if (this.feverTimer > 0) {
+        if (this.feverBonusAdded < 4.0) {
+          const addSec = Math.min(0.35, 4.0 - this.feverBonusAdded);
+          this.feverTimer += addSec;
+          this.feverBonusAdded += addSec;
+        }
+      } else if (this.comboCount >= 20 && this.feverCooldownLock <= 0) {
+        this.igniteFeverOverdrive();
+      }
+
       const chargeGain =
         (cfg.isBoss
           ? SUPERWEAPON_CONSTANTS.bossKillCharge
@@ -7585,7 +7721,7 @@ export class GameEngine implements IGameController {
     }
 
     // Death VFX & Audio
-    audioEngine.playEnemyDeath(cfg.isBoss);
+    audioEngine.playEnemyDeath(cfg.isBoss, this.comboCount);
     if (cfg.isBoss) {
       this.vfx.spawnExplosion(new THREE.Vector3(enemy.x, 1.8, enemy.z), 8.5, cfg.accentColor);
       this.addCameraShake(1.2);
@@ -8222,7 +8358,7 @@ export class GameEngine implements IGameController {
 
   private updatePickups(dt: number): void {
     const stats = this.upgradeSystem.getStats();
-    const pickupRadius = stats.playerPickupRadius;
+    const pickupRadius = stats.playerPickupRadius * (this.feverTimer > 0 ? 2.2 : 1.0);
 
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
@@ -8755,6 +8891,28 @@ export class GameEngine implements IGameController {
     if (this.comboCount >= 15) return '势不可挡';
     if (this.comboCount >= 5) return '连杀热潮';
     return null;
+  }
+
+  private igniteFeverOverdrive(): void {
+    this.feverTimer = 8.0;
+    this.feverDuration = 8.0;
+    this.feverBonusAdded = 0;
+    this.feverSurgeCount += 1;
+    this.feverCooldownLock = 0;
+
+    audioEngine.playFeverStart();
+    this.addCameraShake(0.45);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), 7.5, '#f59e0b', 0.6);
+    this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.35, this.playerZ), 4.5, '#fde047', 0.45);
+    this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.3, this.playerZ), '#fde047', 22, 10, 0.28);
+    this.spawnFloatingText(
+      this.playerX,
+      3.4,
+      this.playerZ,
+      '🔥 狂热过载 · 暴击+25% 射速+25%!',
+      '#fde047',
+      1.45
+    );
   }
 
   private tryUnlockAchievement(id: AchievementId): void {
@@ -10028,6 +10186,17 @@ export class GameEngine implements IGameController {
       comboCount: this.comboCount,
       comboTimerRatio: this.comboCount > 0 ? clamp(this.comboTimer / COMBO_DURATION, 0, 1) : 0,
       comboTierLabel: this.getComboTierLabel(),
+      fever: {
+        active: this.feverTimer > 0,
+        meterRatio:
+          this.feverTimer > 0
+            ? clamp(this.feverTimer / Math.max(0.01, this.feverDuration), 0, 1)
+            : clamp(this.comboCount / 20, 0, 1),
+        remainingSec: Number(this.feverTimer.toFixed(2)),
+        durationSec: this.feverDuration,
+        surgeCount: this.feverSurgeCount,
+      } satisfies FeverStateSnapshot,
+      activeWaveGrade: this.activeWaveGrade ? { ...this.activeWaveGrade } : null,
       guardiansRemaining,
 
       draft: this.activeDraft,
@@ -10701,6 +10870,13 @@ export class GameEngine implements IGameController {
           enemiesAfter: this.enemies.filter((e) => !e.isGuardian && !e.vaultId).length,
           screen: this.screen,
         };
+      },
+      triggerFeverTest: () => {
+        this.comboCount = 20;
+        this.comboTimer = COMBO_DURATION;
+        this.feverCooldownLock = 0;
+        this.igniteFeverOverdrive();
+        this.broadcastSnapshot();
       },
       getRenderStats: () => ({
         calls: this.renderer.info.render.calls,

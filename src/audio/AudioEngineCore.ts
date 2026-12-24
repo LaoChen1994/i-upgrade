@@ -15,6 +15,9 @@ export interface AudioSettings {
 }
 
 const MAX_SIMULTANEOUS_VOICES = 28;
+const PICKUP_PENTATONIC_RATIOS: readonly number[] = [
+  1.0, 1.122, 1.26, 1.498, 1.682, 2.0, 2.245, 2.52, 2.997, 3.364,
+];
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -33,6 +36,10 @@ export class AudioEngine {
   // Polyphony & per-event rate limiting
   private activeVoices = 0;
   private readonly lastPlayedMs = new Map<string, number>();
+
+  // V12.0 Pentatonic Pickup Streak Escalation (650ms sliding window)
+  private pickupStreak = 0;
+  private lastPickupMs = 0;
 
   // Adaptive Ambient / Combat Pulse Engine
   private intensity: GameAudioIntensity = 'title';
@@ -745,17 +752,29 @@ export class AudioEngine {
       volume: crit ? 0.18 : 0.11,
     });
     if (crit) {
+      // Crisp metallic high-harmonic crit chime (1320Hz -> 1760Hz quick ping)
       this.playTone(ctx, {
         type: 'sine',
-        startFreq: 1480,
-        endFreq: 1960,
-        duration: 0.1,
-        volume: 0.14,
+        startFreq: 1320,
+        endFreq: 1760,
+        duration: 0.075,
+        volume: 0.15,
+        attack: 0.002,
+      });
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 2640,
+        endFreq: 3520,
+        duration: 0.055,
+        volume: 0.065,
+        attack: 0.002,
+        filterType: 'bandpass',
+        filterFreq: 3100,
       });
     }
   }
 
-  public playEnemyDeath(isBoss = false): void {
+  public playEnemyDeath(isBoss = false, comboCount = 0): void {
     const ctx = this.canPlay(isBoss ? 'death_boss' : 'death', isBoss ? 150 : 50);
     if (!ctx) return;
     if (isBoss) {
@@ -794,21 +813,22 @@ export class AudioEngine {
       return;
     }
 
-    const j = 0.85 + Math.random() * 0.3;
+    const comboBoost = 1 + Math.min(0.35, Math.max(0, comboCount) * 0.008);
+    const j = (0.85 + Math.random() * 0.3) * comboBoost;
     this.playTone(ctx, {
       type: 'sawtooth',
       startFreq: 310 * j,
-      endFreq: 72,
+      endFreq: 72 * comboBoost,
       duration: 0.14,
       volume: 0.13,
-      filterFreq: 980,
+      filterFreq: 980 * comboBoost,
     });
     this.playNoise(ctx, {
       duration: 0.1,
       volume: 0.09,
       filterType: 'bandpass',
-      startFreq: 1100,
-      endFreq: 320,
+      startFreq: 1100 * comboBoost,
+      endFreq: 320 * comboBoost,
     });
   }
 
@@ -835,18 +855,82 @@ export class AudioEngine {
   public playPickup(kind: 'scrap' | 'crystal' | 'xp' | 'heal' | string): void {
     const ctx = this.canPlay(`pickup_${kind}`, 35);
     if (!ctx) return;
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastPickupMs <= 650) {
+      this.pickupStreak = Math.min(24, this.pickupStreak + 1);
+    } else {
+      this.pickupStreak = 0;
+    }
+    this.lastPickupMs = nowMs;
+
+    const ratio =
+      PICKUP_PENTATONIC_RATIOS[Math.min(this.pickupStreak, PICKUP_PENTATONIC_RATIOS.length - 1)];
+    const rootD5 = 587.33 * ratio;
+
     if (kind === 'crystal') {
-      this.playTone(ctx, { type: 'sine', startFreq: 988, endFreq: 1480, duration: 0.13, volume: 0.14 });
-      this.playTone(ctx, { type: 'sine', startFreq: 1480, endFreq: 1975, duration: 0.16, volume: 0.11, delay: 0.05 });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: rootD5 * 1.26,
+        endFreq: rootD5 * 1.498,
+        duration: 0.125,
+        volume: 0.135,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: rootD5 * 1.498,
+        endFreq: rootD5 * 2.0,
+        duration: 0.15,
+        volume: 0.105,
+        delay: 0.045,
+      });
     } else if (kind === 'heal') {
-      this.playTone(ctx, { type: 'sine', startFreq: 523, endFreq: 659, duration: 0.16, volume: 0.16 });
-      this.playTone(ctx, { type: 'sine', startFreq: 659, endFreq: 1046, duration: 0.22, volume: 0.14, delay: 0.06 });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 440.0 * ratio,
+        endFreq: rootD5,
+        duration: 0.15,
+        volume: 0.15,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: rootD5,
+        endFreq: rootD5 * 1.498,
+        duration: 0.2,
+        volume: 0.13,
+        delay: 0.055,
+      });
     } else if (kind === 'xp') {
-      const pitch = 740 + Math.random() * 140;
-      this.playTone(ctx, { type: 'sine', startFreq: pitch, endFreq: pitch * 1.25, duration: 0.075, volume: 0.09 });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: rootD5,
+        endFreq: rootD5 * 1.122,
+        duration: 0.075,
+        volume: 0.095,
+      });
     } else {
       // 'scrap' or default
-      this.playTone(ctx, { type: 'triangle', startFreq: 587, endFreq: 784, duration: 0.1, volume: 0.13 });
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: rootD5,
+        endFreq: rootD5 * 1.26,
+        duration: 0.095,
+        volume: 0.125,
+      });
+    }
+
+    // High-streak crystalline octave sparkle (>= 8 consecutive pickups)
+    if (this.pickupStreak >= 8) {
+      const sparkleFreq = Math.min(3520, rootD5 * 2);
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: sparkleFreq,
+        endFreq: Math.min(4400, sparkleFreq * 1.122),
+        duration: 0.135,
+        volume: 0.065,
+        delay: 0.024,
+        attack: 0.003,
+      });
     }
   }
 
@@ -1763,6 +1847,185 @@ export class AudioEngine {
         });
       }
     });
+  }
+
+  // --------------------------------------------------------------------------
+  // V12.0 Dopamine Loops — Combo Milestones, Fever Overdrive & Wave Grades
+  // --------------------------------------------------------------------------
+
+  public playComboMilestone(count: number): void {
+    const ctx = this.canPlay('combo_milestone', 140);
+    if (!ctx) return;
+
+    const notes =
+      count >= 50
+        ? [587.33, 880.0, 1174.66] // D5 -> A5 -> D6 royal 3-note chime
+        : count >= 25
+          ? [587.33, 739.99, 1174.66] // D5 -> F#5 -> D6 energetic 3-note chime
+          : [587.33, 880.0]; // D5 -> A5 crisp 2-note chime
+
+    for (let idx = 0; idx < notes.length; idx++) {
+      const freq = notes[idx];
+      const delay = idx * 0.055;
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.01,
+        duration: idx === notes.length - 1 ? 0.34 : 0.2,
+        volume: 0.15,
+        delay,
+        attack: 0.005,
+        filterType: 'lowpass',
+        filterFreq: 3400,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq * 2,
+        duration: 0.22,
+        volume: 0.06,
+        delay: delay + 0.014,
+        attack: 0.004,
+      });
+    }
+
+    if (count >= 50) {
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 1760.0,
+        endFreq: 2349.32,
+        duration: 0.38,
+        volume: 0.08,
+        delay: 0.14,
+        attack: 0.006,
+      });
+    }
+  }
+
+  public playFeverStart(): void {
+    const ctx = this.canPlay('fever_start', 240);
+    if (!ctx) return;
+
+    // 1. Sub-bass ignition punch + rising energy sweep
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 146.83,
+      endFreq: 48,
+      duration: 0.38,
+      volume: 0.28,
+      attack: 0.003,
+    });
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 220.0,
+      endFreq: 1760.0,
+      duration: 0.34,
+      volume: 0.15,
+      attack: 0.01,
+      filterType: 'lowpass',
+      filterFreq: 2600,
+    });
+    this.playNoise(ctx, {
+      duration: 0.32,
+      volume: 0.14,
+      filterType: 'bandpass',
+      startFreq: 720,
+      endFreq: 4200,
+      q: 1.5,
+    });
+
+    // 2. High-energy D-major power-chord surge
+    const powerChord = [293.66, 440.0, 587.33, 880.0, 1174.66];
+    for (let idx = 0; idx < powerChord.length; idx++) {
+      const freq = powerChord[idx];
+      this.playTone(ctx, {
+        type: idx < 2 ? 'sawtooth' : 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.012,
+        duration: 0.56,
+        volume: idx < 2 ? 0.11 : 0.125,
+        delay: 0.075 + idx * 0.024,
+        attack: 0.008,
+        filterType: 'lowpass',
+        filterFreq: 3100,
+      });
+    }
+  }
+
+  public playWaveGrade(grade: 'S' | 'A' | 'B'): void {
+    const ctx = this.canPlay('wave_grade', 220);
+    if (!ctx) return;
+
+    if (grade === 'S') {
+      // Triumphant golden D-major arpeggio + warm root foundation
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 146.83,
+        duration: 0.85,
+        volume: 0.2,
+        attack: 0.015,
+      });
+      const arp = [587.33, 739.99, 880.0, 1174.66, 1479.98, 1760.0];
+      for (let idx = 0; idx < arp.length; idx++) {
+        const freq = arp[idx];
+        const delay = 0.02 + idx * 0.052;
+        this.playTone(ctx, {
+          type: 'triangle',
+          startFreq: freq,
+          endFreq: freq * 1.006,
+          duration: idx === arp.length - 1 ? 0.68 : 0.38,
+          volume: 0.135 - idx * 0.008,
+          delay,
+          attack: 0.008,
+          filterType: 'lowpass',
+          filterFreq: 3800,
+        });
+        if (idx >= 3) {
+          this.playTone(ctx, {
+            type: 'sine',
+            startFreq: Math.min(3520, freq * 2),
+            duration: 0.44,
+            volume: 0.055,
+            delay: delay + 0.018,
+            attack: 0.01,
+          });
+        }
+      }
+      return;
+    }
+
+    if (grade === 'A') {
+      // Crisp ascending chord
+      const chord = [440.0, 587.33, 739.99, 880.0];
+      for (let idx = 0; idx < chord.length; idx++) {
+        const freq = chord[idx];
+        this.playTone(ctx, {
+          type: 'triangle',
+          startFreq: freq,
+          duration: 0.44,
+          volume: 0.135,
+          delay: idx * 0.052,
+          attack: 0.01,
+          filterType: 'lowpass',
+          filterFreq: 3000,
+        });
+      }
+      return;
+    }
+
+    // 'B' — Warm resolve
+    const resolve = [293.66, 369.99, 440.0];
+    for (let idx = 0; idx < resolve.length; idx++) {
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: resolve[idx],
+        duration: 0.46,
+        volume: 0.13,
+        delay: idx * 0.055,
+        attack: 0.018,
+        filterType: 'lowpass',
+        filterFreq: 2100,
+      });
+    }
   }
 
   // --------------------------------------------------------------------------
