@@ -144,6 +144,9 @@ export class AudioEngine {
   public playComboMilestone(count: number): void { this.withCore((c) => c.playComboMilestone(count)); }
   public playFeverStart(): void { this.withCore((c) => c.playFeverStart()); }
   public playWaveGrade(grade: 'S' | 'A' | 'B'): void { this.withCore((c) => c.playWaveGrade(grade)); }
+  public playGoldenLootSpawn(): void { this.withCore((c) => c.playGoldenLootSpawn()); }
+  public playJackpotFanfare(): void { this.withCore((c) => c.playJackpotFanfare()); }
+  public playBountyComplete(): void { this.withCore((c) => c.playBountyComplete()); }
 
   public dispose(): void {
     this.disposed = true;

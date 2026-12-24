@@ -32,6 +32,7 @@ import {
   type GearConfig,
   type GearSetId,
   type GearSlot,
+  type MetaUpgradeConfig,
   type UpgradeId,
   type UpgradeRarity,
 } from '../data';
@@ -550,6 +551,7 @@ export function renderDraftCardsHtml(
 
   return draft.choices
     .map((cfg, index) => {
+      const isPicked = Boolean(draft.pickedIndices?.includes(index));
       const ownedStacks = ownedMap.get(cfg.id) ?? 0;
       const syn = SYNERGY_BONUSES[cfg.synergySet];
       const curSyn = synCountMap.get(cfg.synergySet) ?? 0;
@@ -557,7 +559,7 @@ export function renderDraftCardsHtml(
       const nextSyn = curSyn + 1;
       const activates2 = curSyn < 2 && nextSyn >= 2;
       const activates4 = curSyn < 4 && nextSyn >= 4;
-      const synHighlight = activates2 || activates4;
+      const synHighlight = !isPicked && (activates2 || activates4);
 
       const synProgressText = activates4
         ? `${curSyn}/4 → 4/4 解锁大招!`
@@ -572,24 +574,36 @@ export function renderDraftCardsHtml(
           ? ((cfg as { shortEffect?: string }).shortEffect ?? '').trim()
           : '';
 
-      const recommendBannerHtml = activates4
-        ? `<div class="draft-recommend-ribbon is-apex" data-testid="draft-synergy-boost">★ 选它立刻满 4 件大招！</div>`
-        : activates2
-          ? `<div class="draft-recommend-ribbon is-synergy" data-testid="draft-synergy-boost">⚡ 选它立刻凑齐 2 件羁绊！</div>`
-          : cfg.rarity === 'legendary'
-            ? `<div class="draft-recommend-ribbon is-legendary">★ 稀有传说强卡</div>`
-            : '';
+      const recommendBannerHtml = isPicked
+        ? ''
+        : activates4
+          ? `<div class="draft-recommend-ribbon is-apex" data-testid="draft-synergy-boost">★ 选它立刻满 4 件大招！</div>`
+          : activates2
+            ? `<div class="draft-recommend-ribbon is-synergy" data-testid="draft-synergy-boost">⚡ 选它立刻凑齐 2 件羁绊！</div>`
+            : cfg.rarity === 'legendary'
+              ? `<div class="draft-recommend-ribbon is-legendary">★ 稀有传说强卡</div>`
+              : '';
+
+      const pickedBadgeHtml = isPicked
+        ? `<div class="draft-picked-badge">✓ 已拿下</div>`
+        : '';
+
+      const ctaText = isPicked
+        ? '已装配 // 请继续选第 2 项'
+        : `装配协议 // [按 ${index + 1}]`;
 
       return `
         <button
           type="button"
-          class="draft-card rarity-${cfg.rarity} ${synHighlight ? 'is-recommended' : ''}"
+          class="draft-card rarity-${cfg.rarity} ${synHighlight ? 'is-recommended' : ''} ${isPicked ? 'is-picked' : ''}"
           data-action="pick-draft"
           data-draft-index="${index}"
           data-testid="draft-card-${index}"
+          ${isPicked ? 'disabled' : ''}
         >
           <div class="draft-top-beam"></div>
           <div class="draft-card-glow"></div>
+          ${pickedBadgeHtml}
           ${recommendBannerHtml}
           <div class="draft-card-top">
             <span class="draft-rarity-badge rarity-${cfg.rarity}">${RARITY_LABELS[cfg.rarity]}</span>
@@ -628,7 +642,7 @@ export function renderDraftCardsHtml(
           </div>
 
           <div class="draft-card-flavor">“${escapeHtml(cfg.flavorText)}”</div>
-          <div class="draft-card-cta mono">装配协议 // [按 ${index + 1}]</div>
+          <div class="draft-card-cta mono">${ctaText}</div>
         </button>
       `;
     })
@@ -692,6 +706,88 @@ export function renderBuildSummaryHtml(
 // 6. Victory / Defeat Run Summary Modal
 // ----------------------------------------------------------------------------
 
+function getMetaUpgradeCost(cfg: MetaUpgradeConfig, level: number): number {
+  if (level >= cfg.maxLevel) return Infinity;
+  return cfg.costs[level] ?? Infinity;
+}
+
+function renderSummaryInstantUpgradeHtml(profile: SaveProfile): string {
+  const shards = profile.chronoShards;
+  const metaLevels = profile.metaLevels ?? {};
+
+  const candidates = META_UPGRADE_LIST.map((cfg) => {
+    const level = metaLevels[cfg.id] ?? 0;
+    const cost = getMetaUpgradeCost(cfg, level);
+    return { cfg, level, cost };
+  }).filter((item) => item.level < item.cfg.maxLevel && Number.isFinite(item.cost));
+
+  const affordable = candidates
+    .filter((item) => shards >= item.cost)
+    .sort((a, b) => a.cost - b.cost)
+    .slice(0, 3);
+
+  if (affordable.length > 0) {
+    const cardsHtml = affordable
+      .map(
+        ({ cfg, level, cost }) => `
+          <div class="summary-upgrade-card">
+            <div class="summary-upgrade-top">
+              <span class="summary-upgrade-name">${escapeHtml(cfg.name)}</span>
+              <span class="summary-upgrade-lv mono">Lv.${level} → Lv.${level + 1}</span>
+            </div>
+            <div class="summary-upgrade-effect">${highlightCopyNumbers(cfg.perLevelLabel)}</div>
+            <button
+              type="button"
+              class="btn btn-amber btn-sm summary-buy-btn"
+              data-action="buy-meta"
+              data-meta-id="${cfg.id}"
+              data-testid="summary-buy-meta-${cfg.id}"
+            >
+              立刻升级 · ${cost} 碎片
+            </button>
+          </div>
+        `
+      )
+      .join('');
+
+    return `
+      <section class="summary-instant-upgrade is-ready" data-testid="summary-instant-upgrade">
+        <div class="summary-instant-head">
+          <span class="summary-instant-title">⚡ 碎片够啦！现在就能永久变强（点了下把立刻生效）</span>
+          <span class="summary-instant-shards mono">可用碎片：${formatNum(shards)}</span>
+        </div>
+        <div class="summary-upgrade-grid">${cardsHtml}</div>
+      </section>
+    `;
+  }
+
+  const cheapestNext = [...candidates].sort((a, b) => a.cost - b.cost)[0] ?? null;
+  if (cheapestNext) {
+    const deficit = Math.max(1, cheapestNext.cost - shards);
+    const pct = Math.max(0, Math.min(100, Math.round((shards / cheapestNext.cost) * 100)));
+    return `
+      <section class="summary-instant-upgrade is-motivate" data-testid="summary-instant-upgrade">
+        <div class="summary-motivate-top">
+          <span class="summary-motivate-text">🔥 再打 1 把（只差 <strong class="mono">${deficit}</strong> 时空碎片）就能升级【${escapeHtml(cheapestNext.cfg.name)}】！</span>
+          <span class="summary-motivate-pct mono">${formatNum(shards)} / ${cheapestNext.cost} (${pct}%)</span>
+        </div>
+        <div class="summary-motivate-track">
+          <div class="summary-motivate-fill" style="width: ${pct}%"></div>
+        </div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="summary-instant-upgrade is-maxed" data-testid="summary-instant-upgrade">
+      <div class="summary-motivate-top">
+        <span class="summary-motivate-text">👑 时空机库全部永久强化已满级！</span>
+        <span class="summary-instant-shards mono">剩余碎片：${formatNum(shards)}</span>
+      </div>
+    </section>
+  `;
+}
+
 export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
   const isVictory = snapshot.screen === 'victory';
   const st = snapshot.stats;
@@ -752,6 +848,8 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
           <div class="damage-split-tower" style="width: ${towerPct}%"></div>
         </div>
       </div>
+
+      ${renderSummaryInstantUpgradeHtml(snapshot.profile)}
 
       ${renderBuildSummaryHtml(snapshot.ownedUpgrades, snapshot.synergies)}
     </div>

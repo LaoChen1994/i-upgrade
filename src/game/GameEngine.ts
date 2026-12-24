@@ -89,12 +89,15 @@ import type {
   BossHudSnapshot,
   BossIntroSnapshot,
   BossLocatorSnapshot,
+  BountyCompletionToast,
+  BountyType,
   ComputedStats,
   DraftState,
   FeverStateSnapshot,
   FloatingTextEvent,
   GameScreen,
   GameStateSnapshot,
+  GoldenLootSnapshot,
   GraphicsQuality,
   MinimapBlip,
   OnboardingProgressSnapshot,
@@ -446,8 +449,13 @@ export class GameEngine implements IGameController {
   private buildModeTowerId: TowerId | null = null;
   private selectedTowerUid: number | null = null;
   private activeDraft: DraftState | null = null;
-  private pendingDraftQueue: DraftSource[] = [];
+  private pendingDraftQueue: Array<{ source: DraftSource; forceJackpot?: boolean }> = [];
   private prevSynergyTiers: Record<string, number> = {};
+
+  // V12.1 Golden Loot Scarab & Field Bounties Toast
+  private goldenLootSpawnedThisWave = false;
+  private activeBountyToast: BountyCompletionToast | null = null;
+  private bountyToastTimer = 0;
 
   // Banner
   private bannerText: string | null = null;
@@ -1059,6 +1067,9 @@ export class GameEngine implements IGameController {
     this.waveBeaconDamageTaken = 0;
     this.activeWaveGrade = null;
     this.waveGradeTimer = 0;
+    this.goldenLootSpawnedThisWave = false;
+    this.activeBountyToast = null;
+    this.bountyToastTimer = 0;
     this.hitStopTimer = 0;
     this.hitStopCooldown = 0;
     this.dashCameraImpulseX = 0;
@@ -1232,6 +1243,9 @@ export class GameEngine implements IGameController {
     this.waveBeaconDamageTaken = 0;
     this.activeWaveGrade = null;
     this.waveGradeTimer = 0;
+    this.goldenLootSpawnedThisWave = false;
+    this.activeBountyToast = null;
+    this.bountyToastTimer = 0;
     this.hitStopTimer = 0;
     this.hitStopCooldown = 0;
     this.dashCameraImpulseX = 0;
@@ -2054,6 +2068,14 @@ export class GameEngine implements IGameController {
 
   public pickDraftCard(index: number): boolean {
     if (this.screen !== 'draft' || !this.activeDraft) return false;
+    const pickedIndices = this.activeDraft.pickedIndices ?? [];
+    if (
+      index < 0 ||
+      index >= this.activeDraft.choices.length ||
+      pickedIndices.includes(index)
+    ) {
+      return false;
+    }
     const card = this.activeDraft.choices[index];
     if (!card) return false;
 
@@ -2133,13 +2155,39 @@ export class GameEngine implements IGameController {
       }
     }
 
+    // V12.1 Multi-Pick Jackpot Draft: keep draft open if additional picks remain
+    const nextPickedIndices = [...pickedIndices, index];
+    const nextPicksRemaining = Math.max(0, (this.activeDraft.picksRemaining ?? 1) - 1);
+    if (
+      nextPicksRemaining > 0 &&
+      nextPickedIndices.length < this.activeDraft.choices.length
+    ) {
+      this.activeDraft = {
+        ...this.activeDraft,
+        pickedIndices: nextPickedIndices,
+        picksRemaining: nextPicksRemaining,
+        subtitle: '已拿下 1 项！请继续挑选第 2 项强化！',
+      };
+      this.broadcastSnapshot();
+      return true;
+    }
+
     // Pop next queued draft or return to playing
-    const nextSource = this.pendingDraftQueue.shift();
-    if (nextSource) {
-      const nextDraft = this.upgradeSystem.rollDraftChoices(nextSource);
+    const nextQueued = this.pendingDraftQueue.shift();
+    if (nextQueued) {
+      const allowJackpotRoll =
+        nextQueued.source === 'level_up' || nextQueued.source === 'relic';
+      const nextDraft = this.upgradeSystem.rollDraftChoices(
+        nextQueued.source,
+        undefined,
+        { forceJackpot: nextQueued.forceJackpot, allowJackpotRoll }
+      );
       if (nextDraft.choices.length > 0) {
         this.activeDraft = nextDraft;
         this.screen = 'draft';
+        if (nextDraft.isJackpot) {
+          audioEngine.playJackpotFanfare();
+        }
       } else {
         this.activeDraft = null;
         this.screen = 'playing';
@@ -2155,6 +2203,10 @@ export class GameEngine implements IGameController {
 
   public rerollDraft(): boolean {
     if (this.screen !== 'draft' || !this.activeDraft) return false;
+    if ((this.activeDraft.pickedIndices?.length ?? 0) > 0) {
+      audioEngine.playError();
+      return false;
+    }
     const rerolled = this.upgradeSystem.rerollDraft(this.activeDraft);
     if (!rerolled) {
       audioEngine.playError();
@@ -3019,6 +3071,13 @@ export class GameEngine implements IGameController {
         this.activeWaveGrade = null;
       }
     }
+    if (this.bountyToastTimer > 0) {
+      this.bountyToastTimer -= dt;
+      if (this.bountyToastTimer <= 0) {
+        this.bountyToastTimer = 0;
+        this.activeBountyToast = null;
+      }
+    }
 
     const isBossAlive = this.enemies.some((e) => ENEMIES[e.enemyId].isBoss);
     const targetNight = this.phase === 'night' ? (isBossAlive ? 1.0 : 0.92) : 0.0;
@@ -3436,6 +3495,7 @@ export class GameEngine implements IGameController {
     this.prepTimeRemaining = 0;
     this.waveSpawnElapsed = 0;
     this.waveBeaconDamageTaken = 0;
+    this.goldenLootSpawnedThisWave = false;
 
     const cfg = this.currentWaveConfig;
     this.enemiesTotalInWave = this.countWaveGroupEnemies(cfg);
@@ -3491,8 +3551,21 @@ export class GameEngine implements IGameController {
       remainingToSpawn += grp.remaining;
     }
 
-    // Check Wave Clear (ignore Living Wasteland Day Guardians & Star-Vault Wardens)
-    const hasWaveEnemiesAlive = this.enemies.some((e) => !e.isGuardian && !e.vaultId);
+    // V12.1 Golden Loot Scarab timed appearance on even waves (~3s into Night phase)
+    if (
+      !this.goldenLootSpawnedThisWave &&
+      this.waveNumber >= 2 &&
+      this.waveNumber % 2 === 0 &&
+      this.waveSpawnElapsed >= 3.0
+    ) {
+      this.goldenLootSpawnedThisWave = true;
+      this.spawnGoldenLootBug();
+    }
+
+    // Check Wave Clear (ignore Living Wasteland Day Guardians, Star-Vault Wardens & Golden Loot Scarab)
+    const hasWaveEnemiesAlive = this.enemies.some(
+      (e) => !e.isGuardian && !e.vaultId && !e.isGoldenLoot
+    );
     if (remainingToSpawn === 0 && !hasWaveEnemiesAlive) {
       this.handleWaveCleared();
     }
@@ -3612,6 +3685,9 @@ export class GameEngine implements IGameController {
       vacuumedPickups,
     };
     this.waveGradeTimer = 3.4;
+    if (grade === 'S') {
+      this.reportBountyProgress('s_grades_2', 1, 'add');
+    }
 
     // Beacon wave-clear regeneration & Wall shield restore
     const beaconHeal = Math.round(this.beaconMaxHp * stats.beaconRegenPerSec);
@@ -3669,10 +3745,14 @@ export class GameEngine implements IGameController {
     }
 
     this.advanceToNextDayWave();
+    if (cfg.isBossWave && grade === 'S') {
+      this.openDraft('relic', true);
+    }
   }
 
   private advanceToNextDayWave(): void {
     this.waveNumber += 1;
+    this.goldenLootSpawnedThisWave = false;
     if (this.waveNumber >= 12) {
       this.tryUnlockAchievement('ach_endless_sentinel');
     }
@@ -5729,6 +5809,7 @@ export class GameEngine implements IGameController {
     const cost = this.upgradeSystem.getDiscountedTowerCost(lv1.scrapCost, lv1.crystalCost);
 
     this.createAndAddTower(towerId, snapped.x, snapped.z, cost);
+    this.reportBountyProgress('build_towers_8', 1, 'add');
     this.recomputePowerGrid();
     this.dispatchBuilderDrone(snapped.x, 1.3, snapped.z);
 
@@ -6577,6 +6658,152 @@ export class GameEngine implements IGameController {
     return entity;
   }
 
+  private spawnGoldenLootBug(customPos?: { x: number; z: number }): EnemyEntity | null {
+    if (!this.combatArt) return null;
+    if (this.enemies.some((e) => e.isGoldenLoot && e.hp > 0)) return null;
+
+    const baseAngle = Math.random() * Math.PI * 2;
+    const spawnRadius = 24 + Math.random() * 4;
+    const x = clamp(
+      customPos ? customPos.x : Math.cos(baseAngle) * spawnRadius,
+      -ARENA_PLAYABLE_LIMIT + 2,
+      ARENA_PLAYABLE_LIMIT - 2
+    );
+    const z = clamp(
+      customPos ? customPos.z : Math.sin(baseAngle) * spawnRadius,
+      -ARENA_PLAYABLE_LIMIT + 2,
+      ARENA_PLAYABLE_LIMIT - 2
+    );
+
+    const rig = this.combatArt.createEnemyMesh('skitterling');
+    rig.group.position.set(x, 0, z);
+    rig.group.scale.setScalar(1.45);
+    rig.setHealthRatio(1);
+
+    // Clone bodyRoot materials & tint bright emissive HDR gold (zero mutation to shared cached materials)
+    const bodyRoot = rig.group.children[0];
+    if (bodyRoot) {
+      const goldBase = new THREE.Color('#fbbf24');
+      const goldEmissive = new THREE.Color('#fde047');
+      bodyRoot.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || !obj.material) return;
+        const tintMat = (mat: THREE.Material): THREE.Material => {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            const cloned = mat.clone();
+            cloned.userData = { ...cloned.userData, shared: false };
+            cloned.map = null;
+            cloned.color.copy(goldBase);
+            cloned.emissive.copy(goldEmissive);
+            cloned.emissiveIntensity = 1.2;
+            cloned.metalness = 0.88;
+            cloned.roughness = 0.2;
+            cloned.needsUpdate = true;
+            return cloned;
+          }
+          return mat;
+        };
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map(tintMat);
+        } else {
+          obj.material = tintMat(obj.material);
+        }
+      });
+    }
+
+    // Gleaming golden orbiting halo ring (additive HDR gold)
+    const haloGeo = new THREE.TorusGeometry(1.05, 0.085, 8, 22);
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color('#fde047').multiplyScalar(1.9),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const goldenHalo = new THREE.Mesh(haloGeo, haloMat);
+    goldenHalo.rotation.x = Math.PI / 2;
+    goldenHalo.position.y = 1.75;
+    rig.group.add(goldenHalo);
+
+    this.entitiesRoot.add(rig.group);
+
+    // Build 4 curved perimeter waypoints around the arena (radius 18..34m)
+    const startAngle = Math.atan2(z, x);
+    const dirSign = Math.random() < 0.5 ? 1 : -1;
+    const goldenWaypoints: Array<{ x: number; z: number }> = [];
+    for (let k = 1; k <= 4; k++) {
+      const wpAngle = startAngle + dirSign * (k * 0.95 + (Math.random() - 0.5) * 0.25);
+      const wpRadius = 18 + ((k * 5 + Math.random() * 6) % 16);
+      goldenWaypoints.push({
+        x: clamp(Math.cos(wpAngle) * wpRadius, -ARENA_PLAYABLE_LIMIT + 4, ARENA_PLAYABLE_LIMIT - 4),
+        z: clamp(Math.sin(wpAngle) * wpRadius, -ARENA_PLAYABLE_LIMIT + 4, ARENA_PLAYABLE_LIMIT - 4),
+      });
+    }
+
+    const maxHp = Math.round(130 + this.waveNumber * 45);
+    const entity: EnemyEntity = {
+      uid: this.uidCounter++,
+      enemyId: 'skitterling',
+      x,
+      y: 0,
+      z,
+      vx: 0,
+      vz: 0,
+      yaw: Math.atan2(goldenWaypoints[0].x - x, goldenWaypoints[0].z - z),
+      hp: maxHp,
+      maxHp,
+      shield: 0,
+      armor: 0,
+      speed: 6.2,
+      damage: 0,
+      attackTimer: 99,
+      hitFlash: 0,
+      chillTimer: 0,
+      chillStrength: 0,
+      brittleTimer: 0,
+      freezeTimer: 0,
+      stunTimer: 0,
+      burnTimer: 0,
+      burnDps: 0,
+      burnStacks: 0,
+      tempArmorShred: 0,
+      tempArmorShredTimer: 0,
+      blinkTimer: 99,
+      spawnTimer: 99,
+      spawnedCount: 0,
+      eliteHaloMesh: goldenHalo,
+      isGoldenLoot: true,
+      goldenEscapeDuration: 20,
+      goldenEscapeTimer: 20,
+      goldenWaypoints,
+      goldenWaypointIdx: 0,
+      skillCooldowns: {},
+      activeSkill: null,
+      rig,
+    };
+
+    this.enemies.push(entity);
+
+    audioEngine.playGoldenLootSpawn();
+    this.vfx.spawnShockwave(new THREE.Vector3(x, 0.25, z), 6.5, '#fde047', 0.65);
+    this.vfx.spawnBurst(new THREE.Vector3(x, 1.0, z), '#fbbf24', 18, 9, 0.26);
+    this.spawnFloatingText(
+      x,
+      2.8,
+      z,
+      '✨ 黄金宝藏虫出没！20秒内截杀爆彩金！',
+      '#fde047',
+      1.35
+    );
+    this.showBanner(
+      '✨ 黄金宝藏虫现身！',
+      '20 秒内截杀必掉 +15 时空碎片 & 欧皇彩金三选二！',
+      '#fde047',
+      4.0
+    );
+    return entity;
+  }
+
   private getDirectionLabelFromOrigin(dx: number, dz: number): string {
     const angleDeg = (Math.atan2(dz, dx) * 180) / Math.PI; // 0=E, 90=S, -90=N, 180=W
     if (angleDeg >= -22.5 && angleDeg < 22.5) return '正东方向';
@@ -6679,7 +6906,102 @@ export class GameEngine implements IGameController {
 
       // Frozen or Stunned?
       if (enemy.freezeTimer > 0 || enemy.stunTimer > 0) {
+        if (enemy.isGoldenLoot) {
+          enemy.goldenEscapeTimer = Math.max(0, (enemy.goldenEscapeTimer ?? 20) - dt);
+          if (enemy.goldenEscapeTimer <= 0) {
+            this.enemies.splice(i, 1);
+            this.entitiesRoot.remove(enemy.rig.group);
+            disposeObject3D(enemy.rig.group);
+            this.vfx.spawnBurst(new THREE.Vector3(enemy.x, 0.9, enemy.z), '#fde047', 16, 7, 0.25);
+            this.spawnFloatingText(
+              enemy.x,
+              2.4,
+              enemy.z,
+              '💨 黄金宝藏虫溜走了...',
+              '#fbbf24',
+              1.25
+            );
+            continue;
+          }
+        }
         enemy.rig.update(this.simTime, dt, 0);
+        continue;
+      }
+
+      // V12.1 Golden Loot Scarab AI (non-hostile curved perimeter escape + sparkle trail)
+      if (enemy.isGoldenLoot) {
+        enemy.goldenEscapeTimer = Math.max(0, (enemy.goldenEscapeTimer ?? 20) - dt);
+        if (enemy.goldenEscapeTimer <= 0) {
+          this.enemies.splice(i, 1);
+          this.entitiesRoot.remove(enemy.rig.group);
+          disposeObject3D(enemy.rig.group);
+          this.vfx.spawnBurst(new THREE.Vector3(enemy.x, 0.9, enemy.z), '#fde047', 16, 7, 0.25);
+          this.spawnFloatingText(
+            enemy.x,
+            2.4,
+            enemy.z,
+            '💨 黄金宝藏虫溜走了...',
+            '#fbbf24',
+            1.25
+          );
+          continue;
+        }
+
+        const waypoints = enemy.goldenWaypoints;
+        let moveDirX = 0;
+        let moveDirZ = 0;
+        if (waypoints && waypoints.length > 0) {
+          const wpIdx = (enemy.goldenWaypointIdx ?? 0) % waypoints.length;
+          const wp = waypoints[wpIdx];
+          const wdx = wp.x - enemy.x;
+          const wdz = wp.z - enemy.z;
+          const wDist = Math.hypot(wdx, wdz);
+          if (wDist < 2.4) {
+            enemy.goldenWaypointIdx = (wpIdx + 1) % waypoints.length;
+          }
+          if (wDist > 0.05) {
+            moveDirX = wdx / wDist;
+            moveDirZ = wdz / wDist;
+          }
+        }
+
+        // Subtle juke away from player when player closes in (< 6m)
+        const pdx = enemy.x - this.playerX;
+        const pdz = enemy.z - this.playerZ;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist > 0.05 && pDist < 6.0) {
+          moveDirX = moveDirX * 0.65 + (pdx / pDist) * 0.35;
+          moveDirZ = moveDirZ * 0.65 + (pdz / pDist) * 0.35;
+        }
+
+        const norm = Math.hypot(moveDirX, moveDirZ);
+        const moveSpeed = enemy.speed * (1 - enemy.chillStrength * 0.6);
+        if (norm > 0.01) {
+          const nx = moveDirX / norm;
+          const nz = moveDirZ / norm;
+          enemy.x += nx * moveSpeed * dt;
+          enemy.z += nz * moveSpeed * dt;
+          enemy.yaw = lerpAngle(enemy.yaw, Math.atan2(nx, nz), 1 - Math.exp(-10 * dt));
+
+          const pos = { x: enemy.x, z: enemy.z };
+          resolveCircleCollisions(
+            pos,
+            cfg.collisionRadius * 1.35,
+            ARENA_PLAYABLE_LIMIT - 1.5,
+            this.environment.obstacles,
+            [{ x: 0, z: 0, radius: BEACON_COLLISION_RADIUS + 1.0 }]
+          );
+          enemy.x = pos.x;
+          enemy.z = pos.z;
+        }
+
+        if (Math.random() < dt * 5.0) {
+          this.vfx.spawnBurst(new THREE.Vector3(enemy.x, 0.75, enemy.z), '#fde047', 2, 3.5, 0.16);
+        }
+
+        enemy.rig.group.position.set(enemy.x, enemy.y, enemy.z);
+        enemy.rig.group.rotation.y = enemy.yaw;
+        enemy.rig.update(this.simTime, dt, moveSpeed);
         continue;
       }
 
@@ -7583,6 +7905,8 @@ export class GameEngine implements IGameController {
     if (!this.isDebugKill) {
       this.comboCount += 1;
       this.comboTimer = COMBO_DURATION;
+      this.reportBountyProgress('kill_enemies_60', 1, 'add');
+      this.reportBountyProgress('combo_20', this.comboCount, 'max');
 
       // V12.0 Combo Milestones (10 / 25 / 50)
       if (this.comboCount >= 50 && this.lastComboMilestone < 50) {
@@ -7649,6 +7973,58 @@ export class GameEngine implements IGameController {
     // Lifesteal on kill
     if (stats.lifestealOnKill > 0 && (source === 'player' || this.playerHp < this.playerMaxHp)) {
       this.playerHp = Math.min(this.playerMaxHp, this.playerHp + stats.lifestealOnKill);
+    }
+
+    // V12.1 Golden Loot Scarab Jackpot Kill Piñata!
+    if (enemy.isGoldenLoot) {
+      // Fountain of 16 magnetized loot orbs (6 Scrap + 5 Crystal + 5 XP)
+      const fountainKinds: ReadonlyArray<'scrap' | 'crystal' | 'xp'> = [
+        'scrap', 'crystal', 'xp', 'scrap',
+        'crystal', 'xp', 'scrap', 'crystal',
+        'xp', 'scrap', 'crystal', 'xp',
+        'scrap', 'crystal', 'xp', 'scrap',
+      ];
+      for (let k = 0; k < fountainKinds.length; k++) {
+        const kind = fountainKinds[k];
+        const ang = (k / fountainKinds.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const spread = 0.8 + (k % 3) * 0.65;
+        const ox = clamp(enemy.x + Math.cos(ang) * spread, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        const oz = clamp(enemy.z + Math.sin(ang) * spread, -ARENA_PLAYABLE_LIMIT, ARENA_PLAYABLE_LIMIT);
+        const amt =
+          kind === 'scrap'
+            ? Math.max(8, Math.round(12 * stats.scrapGainMult * diffCfg.resourceDropMult))
+            : kind === 'crystal'
+              ? Math.max(2, Math.round(3 * stats.crystalGainMult * diffCfg.resourceDropMult))
+              : Math.max(12, Math.round(18 * stats.xpGainMult * diffCfg.xpMult));
+        const beforeLen = this.pickups.length;
+        this.spawnPickup(kind, ox, oz, amt);
+        if (this.pickups.length > beforeLen) {
+          this.pickups[this.pickups.length - 1].magnetized = true;
+        }
+      }
+
+      // Immediate +15 Chrono Shards committed to MetaStore (avoid double-commit at run end)
+      this.runStats.chronoShardsEarned += 15;
+      this.chronoAlreadyCommitted += 15;
+      metaStore.addChronoShards(15);
+
+      this.vfx.spawnShockwave(new THREE.Vector3(enemy.x, 0.25, enemy.z), 8.5, '#fde047', 0.72);
+      this.vfx.spawnExplosion(new THREE.Vector3(enemy.x, 1.0, enemy.z), 5.5, '#fbbf24');
+      this.addCameraShake(0.72);
+      audioEngine.playJackpotFanfare();
+      this.spawnFloatingText(
+        enemy.x,
+        3.2,
+        enemy.z,
+        '💰 击杀黄金宝藏虫！+15碎片 · 欧皇3选2！',
+        '#fde047',
+        1.48
+      );
+      this.reportBountyProgress('golden_loot_1', 1, 'add');
+      if (!this.isDebugKill) {
+        this.openDraft('golden_loot', true);
+      }
+      return;
     }
 
     // Cryo Shatter 4pc Evolution: chilled/frozen enemies explode in Frost Shatter Nova!
@@ -8452,18 +8828,29 @@ export class GameEngine implements IGameController {
     }
   }
 
-  private enqueueDraft(source: DraftSource): void {
+  private enqueueDraft(source: DraftSource, forceJackpot = false): void {
+    this.openDraft(source, forceJackpot);
+  }
+
+  private openDraft(source: DraftSource, forceJackpot = false): void {
     if (this.screen === 'draft' && this.activeDraft) {
-      this.pendingDraftQueue.push(source);
+      this.pendingDraftQueue.push({ source, forceJackpot });
       return;
     }
-    const draft = this.upgradeSystem.rollDraftChoices(source);
+    const allowJackpotRoll = source === 'level_up' || source === 'relic';
+    const draft = this.upgradeSystem.rollDraftChoices(source, undefined, {
+      forceJackpot,
+      allowJackpotRoll,
+    });
     if (draft.choices.length === 0) return;
 
     this.activeDraft = draft;
     this.screen = 'draft';
     this.keysDown.clear();
     this.mouseLeftDown = false;
+    if (draft.isJackpot) {
+      audioEngine.playJackpotFanfare();
+    }
     this.broadcastSnapshot();
   }
 
@@ -8912,6 +9299,30 @@ export class GameEngine implements IGameController {
       '🔥 狂热过载 · 暴击+25% 射速+25%!',
       '#fde047',
       1.45
+    );
+    this.reportBountyProgress('fever_2', 1, 'add');
+  }
+
+  private reportBountyProgress(
+    kind: BountyType,
+    value: number,
+    mode: 'add' | 'max' = 'add'
+  ): void {
+    const toast = metaStore.progressBounty(kind, value, mode);
+    if (!toast) return;
+
+    this.activeBountyToast = toast;
+    this.bountyToastTimer = 4.2;
+    this.runStats.chronoShardsEarned += toast.rewardChrono;
+    this.chronoAlreadyCommitted += toast.rewardChrono;
+    audioEngine.playBountyComplete();
+    this.spawnFloatingText(
+      this.playerX,
+      3.55,
+      this.playerZ,
+      `🎯 悬赏完成 +${toast.rewardChrono}碎片`,
+      '#fde047',
+      1.38
     );
   }
 
@@ -9887,7 +10298,7 @@ export class GameEngine implements IGameController {
     for (const e of this.enemies) {
       if (e.isGuardian) {
         guardiansRemaining++;
-      } else if (!e.vaultId) {
+      } else if (!e.vaultId && !e.isGoldenLoot) {
         aliveWaveEnemies++;
       }
     }
@@ -10014,6 +10425,56 @@ export class GameEngine implements IGameController {
       };
     }
 
+    // V12.1 Active Golden Loot Scarab Locator & HUD Snapshot
+    let activeGoldenLoot: GoldenLootSnapshot | null = null;
+    const goldenLoot = this.enemies.find((e) => e.isGoldenLoot && e.hp > 0);
+    if (goldenLoot) {
+      const distMeters = Math.round(dist2D(this.playerX, this.playerZ, goldenLoot.x, goldenLoot.z));
+      const directionLabel = this.getDirectionLabelFromOrigin(
+        goldenLoot.x - this.playerX,
+        goldenLoot.z - this.playerZ
+      );
+
+      this.tempBossProjVec.set(goldenLoot.x, goldenLoot.y + 1.4, goldenLoot.z).project(this.camera);
+      let nx = this.tempBossProjVec.x;
+      let ny = this.tempBossProjVec.y;
+      const behind = this.tempBossProjVec.z > 1;
+      if (behind) {
+        nx = -nx;
+        ny = -ny;
+      }
+      const offscreen = behind || Math.abs(nx) > 0.88 || Math.abs(ny) > 0.82;
+      const sxRaw = nx * 0.5 + 0.5;
+      const syRaw = -ny * 0.5 + 0.5;
+      const dxScreen = sxRaw - 0.5;
+      const dyScreen = syRaw - 0.5;
+      const angleDeg = (Math.atan2(dyScreen, dxScreen) * 180) / Math.PI;
+      const halfW = 0.43;
+      const halfH = 0.34;
+      const scaleEdge = Math.max(
+        Math.abs(dxScreen) / halfW,
+        Math.abs(dyScreen) / halfH,
+        1
+      );
+      const clampedX = clamp(0.5 + dxScreen / scaleEdge, 0.08, 0.92);
+      const topFloor = Math.abs(clampedX - 0.5) < 0.24 ? 0.23 : 0.14;
+      const clampedY = clamp(0.5 + dyScreen / scaleEdge, topFloor, 0.80);
+
+      activeGoldenLoot = {
+        name: '黄金宝藏虫',
+        hp: Math.max(0, Math.ceil(goldenLoot.hp)),
+        maxHp: goldenLoot.maxHp,
+        remainingSec: Number(Math.max(0, goldenLoot.goldenEscapeTimer ?? 0).toFixed(1)),
+        durationSec: goldenLoot.goldenEscapeDuration ?? 20,
+        directionLabel,
+        distanceMeters: distMeters,
+        screenX: clampedX,
+        screenY: clampedY,
+        angleDeg,
+        offscreen,
+      };
+    }
+
     // Minimap Blips
     const blips: MinimapBlip[] = [
       { x: 0, z: 0, kind: 'beacon', color: '#38bdf8' },
@@ -10023,6 +10484,15 @@ export class GameEngine implements IGameController {
       blips.push({ x: t.x, z: t.z, kind: 'tower', color: TOWERS[t.towerId].accentColor });
     }
     for (const e of this.enemies) {
+      if (e.isGoldenLoot) {
+        blips.push({
+          x: e.x,
+          z: e.z,
+          kind: 'golden_loot',
+          color: '#fde047',
+        });
+        continue;
+      }
       const isBoss = ENEMIES[e.enemyId].isBoss;
       blips.push({
         x: e.x,
@@ -10206,6 +10676,8 @@ export class GameEngine implements IGameController {
       activeBoss,
       bossIntro,
       bossLocator,
+      activeGoldenLoot,
+      activeBountyToast: this.activeBountyToast ? { ...this.activeBountyToast } : null,
       onboarding: {
         moved: this.onboardingMoved,
         builtTower: this.onboardingBuiltTower || this.towers.length > 0,
@@ -10877,6 +11349,18 @@ export class GameEngine implements IGameController {
         this.feverCooldownLock = 0;
         this.igniteFeverOverdrive();
         this.broadcastSnapshot();
+      },
+      spawnGoldenLootTest: () => {
+        if (this.screen === 'playing') {
+          this.spawnGoldenLootBug({ x: this.playerX + 8, z: this.playerZ - 6 });
+          this.broadcastSnapshot();
+        }
+      },
+      triggerJackpotDraftTest: () => {
+        if (this.screen === 'playing' || this.screen === 'draft') {
+          this.activeDraft = null;
+          this.openDraft('level_up', true);
+        }
       },
       getRenderStats: () => ({
         calls: this.renderer.info.render.calls,

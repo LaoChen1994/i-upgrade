@@ -60,7 +60,18 @@ const DRAFT_COPY: Record<DraftSource, { title: string; subtitle: string }> = {
     title: '轨道空降先遣强化',
     subtitle: '开局免费三选一 · 提前确立本局战术流派',
   },
+  golden_loot: {
+    title: '黄金宝藏虫爆装',
+    subtitle: '✨ 欧皇彩金三选二 · 连拿 2 项高阶强化！',
+  },
 };
+
+export interface DraftGenerationOptions {
+  forceJackpot?: boolean;
+  allowJackpotRoll?: boolean;
+  excludeIds?: Set<UpgradeId>;
+  skipPityIncrement?: boolean;
+}
 
 type NumericStatKey = Exclude<UpgradeStatTarget, 'special_flag'>;
 
@@ -223,6 +234,7 @@ export class UpgradeSystem {
   private equipmentRanks: Partial<Record<GearId, number>> = {};
   private playerLevel = 1;
   private owned = new Map<UpgradeId, number>();
+  private draftPityCounter = 0;
   private synergyStatuses: ActiveSynergyStatus[] = [];
   private gearSetStatuses: ActiveGearSetStatus[] = [];
   private cachedStats!: ComputedStats;
@@ -250,6 +262,7 @@ export class UpgradeSystem {
     this.equipmentRanks = { ...equipmentRanks };
     this.playerLevel = Math.max(1, Math.floor(level));
     this.owned.clear();
+    this.draftPityCounter = 0;
     this.recompute();
   }
 
@@ -334,41 +347,121 @@ export class UpgradeSystem {
 
   public rollDraftChoices(
     source: DraftSource,
-    excludeIds?: Set<UpgradeId>
+    excludeIds?: Set<UpgradeId>,
+    options?: { forceJackpot?: boolean; allowJackpotRoll?: boolean }
   ): DraftState {
-    const copy = DRAFT_COPY[source];
     const bonusRerolls = Math.max(
       0,
       Math.floor(this.cachedStats.flags['draft_rerolls_bonus'] ?? 0)
     );
-    const choices = this.pickDraftUpgrades(3, source, excludeIds);
+    return this.generateDraft(source, 1 + bonusRerolls, {
+      forceJackpot: options?.forceJackpot,
+      allowJackpotRoll: options?.allowJackpotRoll,
+      excludeIds,
+    });
+  }
+
+  public generateDraft(
+    source: DraftSource,
+    rerollsRemaining: number,
+    options?: DraftGenerationOptions
+  ): DraftState {
+    const copy = DRAFT_COPY[source];
+    const countsForPity =
+      source === 'level_up' || source === 'relic' || source === 'golden_loot';
+    if (countsForPity && !options?.skipPityIncrement) {
+      this.draftPityCounter += 1;
+    }
+
+    const pityTriggered = countsForPity && this.draftPityCounter >= 4;
+    const isJackpot = Boolean(
+      options?.forceJackpot ||
+        source === 'golden_loot' ||
+        (options?.allowJackpotRoll && Math.random() < 0.15)
+    );
+
+    const choices = this.pickDraftUpgrades(
+      3,
+      source,
+      options?.excludeIds,
+      isJackpot,
+      pityTriggered
+    );
+
+    const hasHighRarity = choices.some(
+      (choice) => choice.rarity === 'epic' || choice.rarity === 'legendary'
+    );
+    if (hasHighRarity) {
+      this.draftPityCounter = 0;
+    }
+
+    const pityGuaranteed = pityTriggered && hasHighRarity;
+    if (isJackpot) {
+      const picksTotal = Math.max(1, Math.min(2, choices.length));
+      return {
+        source,
+        title:
+          source === 'golden_loot'
+            ? '黄金宝藏虫 · 欧皇三选二'
+            : '✨ 欧皇时刻 · 彩金三选二',
+        subtitle: '幸运暴击！本轮可连续带走 2 项强力强化！',
+        choices,
+        rerollsRemaining: Math.max(0, Math.floor(rerollsRemaining)),
+        isJackpot: true,
+        picksTotal,
+        picksRemaining: picksTotal,
+        pickedIndices: [],
+        pityGuaranteed,
+      };
+    }
 
     return {
       source,
       title: copy.title,
-      subtitle: copy.subtitle,
+      subtitle: pityGuaranteed
+        ? '✨ 保底触发！本轮必出史诗/传说强化'
+        : copy.subtitle,
       choices,
-      rerollsRemaining: 1 + bonusRerolls,
+      rerollsRemaining: Math.max(0, Math.floor(rerollsRemaining)),
+      isJackpot: false,
+      picksTotal: 1,
+      picksRemaining: 1,
+      pickedIndices: [],
+      pityGuaranteed,
     };
   }
 
   public rerollDraft(current: DraftState): DraftState | null {
     if (current.rerollsRemaining <= 0) return null;
+    if ((current.pickedIndices?.length ?? 0) > 0) return null;
 
     const excludeIds = new Set<UpgradeId>(current.choices.map((choice) => choice.id));
-    const choices = this.pickDraftUpgrades(3, current.source, excludeIds);
-
-    return {
-      source: current.source,
-      title: current.title,
-      subtitle: current.subtitle,
-      choices,
-      rerollsRemaining: current.rerollsRemaining - 1,
-    };
+    return this.generateDraft(current.source, current.rerollsRemaining - 1, {
+      forceJackpot: Boolean(current.isJackpot),
+      allowJackpotRoll: false,
+      excludeIds,
+      skipPityIncrement: true,
+    });
   }
 
-  private getEffectiveRarityWeights(source: DraftSource): Record<UpgradeRarity, number> {
+  private getEffectiveRarityWeights(
+    source: DraftSource,
+    isJackpot = false
+  ): Record<UpgradeRarity, number> {
     const luck = Math.max(0, this.cachedStats.flags['draft_luck_bonus'] ?? 0);
+
+    if (isJackpot) {
+      let common = 10;
+      let rare = 30;
+      let epic = 36;
+      let legendary = 24;
+      if (luck > 0) {
+        common = Math.max(4, common * (1 - luck * 0.4));
+        epic *= 1 + luck * 0.5;
+        legendary *= 1 + luck * 0.8;
+      }
+      return { common, rare, epic, legendary };
+    }
 
     let common = BASE_DRAFT_RARITY_WEIGHTS.common;
     let rare = BASE_DRAFT_RARITY_WEIGHTS.rare;
@@ -395,7 +488,9 @@ export class UpgradeSystem {
   private pickDraftUpgrades(
     count: number,
     source: DraftSource,
-    excludeIds?: Set<UpgradeId>
+    excludeIds?: Set<UpgradeId>,
+    isJackpot = false,
+    forceHighRarity = false
   ): UpgradeConfig[] {
     const allEligible = UPGRADE_LIST.filter(
       (cfg) => (this.owned.get(cfg.id) ?? 0) < cfg.maxStacks
@@ -409,60 +504,89 @@ export class UpgradeSystem {
 
     const picked: UpgradeConfig[] = [];
     const pickedIds = new Set<UpgradeId>();
-    const weights = this.getEffectiveRarityWeights(source);
+    const weights = this.getEffectiveRarityWeights(source, isJackpot);
 
-    const drawFromPool = (pool: UpgradeConfig[], targetCount: number): void => {
-      const remaining = pool.filter((cfg) => !pickedIds.has(cfg.id));
+    const drawWeightedOne = (
+      pool: UpgradeConfig[],
+      allowedRarities?: ReadonlySet<UpgradeRarity>
+    ): boolean => {
+      const remaining = pool.filter(
+        (cfg) =>
+          !pickedIds.has(cfg.id) &&
+          (!allowedRarities || allowedRarities.has(cfg.rarity))
+      );
+      if (remaining.length === 0) return false;
 
-      while (picked.length < targetCount && remaining.length > 0) {
-        const buckets: Record<UpgradeRarity, UpgradeConfig[]> = {
-          common: [],
-          rare: [],
-          epic: [],
-          legendary: [],
-        };
-        for (const item of remaining) {
-          buckets[item.rarity].push(item);
+      const buckets: Record<UpgradeRarity, UpgradeConfig[]> = {
+        common: [],
+        rare: [],
+        epic: [],
+        legendary: [],
+      };
+      for (const item of remaining) {
+        buckets[item.rarity].push(item);
+      }
+
+      let totalRarityWeight = 0;
+      for (const rarity of RARITY_ORDER) {
+        if (buckets[rarity].length > 0) {
+          totalRarityWeight += weights[rarity];
         }
+      }
 
-        let totalRarityWeight = 0;
+      let chosenRarity: UpgradeRarity = remaining[0].rarity;
+      if (totalRarityWeight > 0) {
+        let roll = Math.random() * totalRarityWeight;
         for (const rarity of RARITY_ORDER) {
-          if (buckets[rarity].length > 0) {
-            totalRarityWeight += weights[rarity];
+          if (buckets[rarity].length === 0) continue;
+          roll -= weights[rarity];
+          if (roll <= 0) {
+            chosenRarity = rarity;
+            break;
           }
         }
+      }
 
-        let chosenRarity: UpgradeRarity = 'common';
-        if (totalRarityWeight > 0) {
-          let roll = Math.random() * totalRarityWeight;
-          for (const rarity of RARITY_ORDER) {
-            if (buckets[rarity].length === 0) continue;
-            roll -= weights[rarity];
-            if (roll <= 0) {
-              chosenRarity = rarity;
-              break;
-            }
-          }
-        } else {
-          chosenRarity = remaining[0].rarity;
-        }
+      const bucket = buckets[chosenRarity];
+      const chosen = bucket[Math.floor(Math.random() * bucket.length)];
+      picked.push(chosen);
+      pickedIds.add(chosen.id);
+      return true;
+    };
 
-        const bucket = buckets[chosenRarity];
-        const chosen = bucket[Math.floor(Math.random() * bucket.length)];
-        picked.push(chosen);
-        pickedIds.add(chosen.id);
-
-        const idx = remaining.indexOf(chosen);
-        if (idx >= 0) {
-          remaining.splice(idx, 1);
-        }
+    const drawGuaranteedTier = (allowedRarities: ReadonlySet<UpgradeRarity>): void => {
+      if (picked.length >= count) return;
+      if (!drawWeightedOne(preferredPool, allowedRarities)) {
+        drawWeightedOne(allEligible, allowedRarities);
       }
     };
 
-    // First fill from preferred (non-excluded) pool, then fall back to all eligible if < count
-    drawFromPool(preferredPool, count);
-    if (picked.length < count) {
-      drawFromPool(allEligible, count);
+    const highRaritySet = new Set<UpgradeRarity>(['epic', 'legendary']);
+    const rarePlusSet = new Set<UpgradeRarity>(['rare', 'epic', 'legendary']);
+
+    if (isJackpot) {
+      // Guarantee at least 1 epic/legendary AND at least 2 rare+ cards out of 3
+      drawGuaranteedTier(highRaritySet);
+      drawGuaranteedTier(rarePlusSet);
+    } else if (forceHighRarity) {
+      // 4-Draft Pity: guarantee at least 1 epic/legendary
+      drawGuaranteedTier(highRaritySet);
+    }
+
+    // Fill remaining slots from preferred (non-excluded) pool, then fall back to all eligible
+    while (picked.length < count && drawWeightedOne(preferredPool)) {
+      // keep drawing
+    }
+    while (picked.length < count && drawWeightedOne(allEligible)) {
+      // keep drawing
+    }
+
+    // Shuffle so guaranteed high-rarity cards aren't always fixed in slot 0
+    for (let i = picked.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = picked[i];
+      picked[i] = picked[j];
+      picked[j] = tmp;
     }
 
     return picked;

@@ -351,6 +351,52 @@ export class MinimapRenderer {
       }
     }
 
+    // Pass 4b: Golden Loot Scarab (Bright pulsing gold star/diamond on top of enemies)
+    for (let i = 0; i < snapshot.blips.length; i++) {
+      const b = snapshot.blips[i];
+      if (b.kind === 'golden_loot') {
+        const x = toX(b.x);
+        const y = toY(b.z);
+        const outerHaloR = 5.6 + pulse * 2.8;
+        ctx.save();
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.5 + 0.45 * pulse})`;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.arc(x, y, outerHaloR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
+        ctx.beginPath();
+        ctx.arc(x, y, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 4-point golden star / faceted diamond
+        ctx.fillStyle = b.color || '#fde047';
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        const outerStar = 5.0;
+        const innerStar = 2.0;
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * Math.PI) / 4 - Math.PI / 2;
+          const r = k % 2 === 0 ? outerStar : innerStar;
+          const px = x + Math.cos(ang) * r;
+          const py = y + Math.sin(ang) * r;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fffbeb';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // Pass 5: Player (Echo-7) on top
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];

@@ -11,6 +11,7 @@ import {
   GEAR_SETS,
   MECHS,
   MECH_LIST,
+  META_UPGRADE_LIST,
   RARITY_LABELS,
   SYNERGY_BONUSES,
   TACTICAL_MUTATORS,
@@ -108,6 +109,7 @@ export class UIController {
   private lastScreen: GameScreen | null = null;
   private lastTitleDrawerKey = '';
   private lastTitleMechBriefId = '';
+  private lastTitleBountiesKey = '';
   private lastInRunArmoryKey = '';
   private lastTelemetryKey = '';
   private lastHudMechKey = '';
@@ -124,6 +126,7 @@ export class UIController {
   private lastLogToastId = '';
   private lastAchievementToastId = '';
   private lastGearDropToastId = '';
+  private lastBountyToastKey = '';
   private lastBannerKey = '';
   private lastWaveGradeKey = '';
   private lastInspectorMetaKey = '';
@@ -154,6 +157,11 @@ export class UIController {
 
   // Title refs
   private titleChronoVal!: HTMLElement;
+  private hangarAffordBadgeEl!: HTMLElement;
+  private titleWinStreakEl!: HTMLElement;
+  private titleBountiesEl!: HTMLElement;
+  private titleBountiesDoneEl!: HTMLElement;
+  private titleBountiesGridEl!: HTMLElement;
   private titleArmoryCountVal!: HTMLElement;
   private titleTrialsBtn!: HTMLButtonElement;
   private titleTrialsMultVal!: HTMLElement;
@@ -208,6 +216,9 @@ export class UIController {
   private feverPillEl!: HTMLElement;
   private feverTimerEl!: HTMLElement;
   private feverBarFillEl!: HTMLElement;
+  private goldenLootPillEl!: HTMLElement;
+  private goldenLootMetaEl!: HTMLElement;
+  private goldenLootHpBarEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossCallsignEl!: HTMLElement;
@@ -313,6 +324,8 @@ export class UIController {
   private gearDropRarityEl!: HTMLElement;
   private gearDropNameEl!: HTMLElement;
   private gearDropDescEl!: HTMLElement;
+  private bountyToastEl!: HTMLElement;
+  private bountyToastTextEl!: HTMLElement;
   private centerBannerEl!: HTMLElement;
   private centerBannerTitleEl!: HTMLElement;
   private centerBannerSubEl!: HTMLElement;
@@ -326,12 +339,16 @@ export class UIController {
   private bossLocatorEl!: HTMLElement;
   private bossLocatorArrowEl!: HTMLElement;
   private bossLocatorTextEl!: HTMLElement;
+  private goldenLootLocatorEl!: HTMLElement;
+  private goldenLootLocatorArrowEl!: HTMLElement;
+  private goldenLootLocatorTextEl!: HTMLElement;
   private floatingLayerEl!: HTMLElement;
 
   // Draft refs
   private draftKickerEl!: HTMLElement;
   private draftTitleEl!: HTMLElement;
   private draftSubEl!: HTMLElement;
+  private draftJackpotBannerEl!: HTMLElement;
   private draftCardsEl!: HTMLElement;
   private rerollBtn!: HTMLButtonElement;
   private rerollCountEl!: HTMLElement;
@@ -456,9 +473,12 @@ export class UIController {
 
         <div class="title-shell">
           <header class="title-hero">
-            <div class="title-kicker mono">
-              <span class="title-kicker-dot" aria-hidden="true"></span>
-              <span>OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</span>
+            <div class="title-kicker-row">
+              <div class="title-kicker mono">
+                <span class="title-kicker-dot" aria-hidden="true"></span>
+                <span>OUTPOST DAWN // YEAR 2147 // LAST ARK SIGNAL</span>
+              </div>
+              <span class="title-streak-badge hidden mono" id="title-win-streak" data-testid="title-win-streak"></span>
             </div>
             <h1 class="title-logo">最后信标：地球余烬</h1>
             <div class="title-subtitle mono">LAST BEACON // ASHES OF TERRA</div>
@@ -546,6 +566,7 @@ export class UIController {
               <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="hangar" data-testid="btn-hangar">
                 <span class="inline-icon text-amber">${UI_ICONS.wrench}</span>
                 <span>时空机库</span>
+                <span class="nav-afford-badge hidden mono" id="hangar-afford-badge" data-testid="hangar-afford-badge"></span>
                 <span class="btn-badge mono" id="title-chrono-val">0</span>
               </button>
               <button type="button" class="btn btn-panel interactive" data-action="open-drawer" data-drawer="codex" data-testid="btn-codex">
@@ -562,6 +583,14 @@ export class UIController {
                 <span class="btn-badge btn-badge-cyan mono" id="title-guide-badge">必看</span>
               </button>
             </div>
+          </div>
+
+          <div class="title-bounties-strip hidden" id="title-bounties" data-testid="title-bounties">
+            <div class="title-bounties-head">
+              <span class="section-micro-label mono">今日悬赏 · 完成立刻发时空碎片</span>
+              <span class="title-bounties-done mono" id="title-bounties-done"></span>
+            </div>
+            <div class="title-bounties-grid" id="title-bounties-grid"></div>
           </div>
 
           <footer class="title-footer mono">
@@ -709,6 +738,18 @@ export class UIController {
             </div>
           </div>
 
+          <!-- V12.1 GOLDEN LOOT SCARAB Tactical Alert Bar -->
+          <div class="golden-loot-pill hidden" id="golden-loot-pill" data-testid="golden-loot-pill" aria-live="polite">
+            <div class="golden-loot-top">
+              <span class="golden-loot-title">💰 黄金宝藏虫出没！</span>
+              <span class="golden-loot-meta mono" id="golden-loot-meta">东北 32m · 剩余 18.0s</span>
+            </div>
+            <div class="golden-loot-bar-track">
+              <div class="golden-loot-bar-fill" id="golden-loot-hp-bar"></div>
+            </div>
+            <div class="golden-loot-reward">击杀必爆：+15碎片 · 欧皇3选2</div>
+          </div>
+
           <div class="tac-panel boss-panel hidden" id="hud-boss-wrap">
             <div class="boss-head">
               <div class="boss-id">
@@ -836,6 +877,11 @@ export class UIController {
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- V12.1 Live Field Bounty Completion Toast (Flow-stacked below resource panel) -->
+          <div class="bounty-toast hidden" id="bounty-toast" data-testid="bounty-toast" aria-live="polite">
+            <span class="bounty-toast-text" id="bounty-toast-text">🎯 悬赏完成</span>
           </div>
 
           <!-- Field Log Discovered Toast (Flow-stacked below resource panel) -->
@@ -1148,6 +1194,12 @@ export class UIController {
           <span class="boss-locator-text mono" id="boss-locator-text">☠ 领主 54m</span>
         </div>
 
+        <!-- V12.1 OFF-SCREEN GOLDEN LOOT SCARAB EDGE LOCATOR -->
+        <div class="golden-loot-locator hidden" id="golden-loot-locator" data-testid="golden-loot-locator" aria-live="polite">
+          <span class="golden-loot-locator-arrow" id="golden-loot-locator-arrow">➤</span>
+          <span class="golden-loot-locator-text mono" id="golden-loot-locator-text">💰 黄金宝藏虫 42m · 15s</span>
+        </div>
+
         <!-- V7 CINEMA / PHOTO MODE HINT PILL -->
         <button
           type="button"
@@ -1196,11 +1248,12 @@ export class UIController {
 
       <!-- 4. ROGUELIKE 3-CARD DRAFT MODAL -->
       <div class="modal-backdrop hidden interactive" id="modal-draft" role="dialog" aria-modal="true" aria-label="升级强化三选一">
-        <div class="draft-shell">
+        <div class="draft-shell modal-panel">
           <div class="draft-header">
             <div class="draft-kicker mono" id="draft-kicker">升级强化 // LEVEL UP</div>
             <h2 class="draft-title" id="draft-title">升级强化 · 三选一</h2>
             <p class="draft-sub" id="draft-sub">选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！</p>
+            <div class="draft-jackpot-banner hidden" id="draft-jackpot-banner" data-testid="draft-jackpot-banner"></div>
           </div>
           <div class="draft-cards-grid" id="draft-cards-grid"></div>
           <div class="draft-footer">
@@ -1335,6 +1388,11 @@ export class UIController {
     this.summaryPanel = q('#summary-panel');
 
     this.titleChronoVal = q('#title-chrono-val');
+    this.hangarAffordBadgeEl = q('#hangar-afford-badge');
+    this.titleWinStreakEl = q('#title-win-streak');
+    this.titleBountiesEl = q('#title-bounties');
+    this.titleBountiesDoneEl = q('#title-bounties-done');
+    this.titleBountiesGridEl = q('#title-bounties-grid');
     this.titleArmoryCountVal = q('#title-armory-count');
     this.titleTrialsBtn = q('#btn-title-trials');
     this.titleTrialsMultVal = q('#title-trials-mult');
@@ -1395,6 +1453,9 @@ export class UIController {
     this.feverPillEl = q('#hud-fever-pill');
     this.feverTimerEl = q('#hud-fever-timer');
     this.feverBarFillEl = q('#hud-fever-bar');
+    this.goldenLootPillEl = q('#golden-loot-pill');
+    this.goldenLootMetaEl = q('#golden-loot-meta');
+    this.goldenLootHpBarEl = q('#golden-loot-hp-bar');
     this.bossBarWrap = q('#hud-boss-wrap');
     this.bossNameEl = q('#hud-boss-name');
     this.bossCallsignEl = q('#hud-boss-callsign');
@@ -1514,6 +1575,8 @@ export class UIController {
     this.gearDropRarityEl = q('#gear-drop-rarity');
     this.gearDropNameEl = q('#gear-drop-name');
     this.gearDropDescEl = q('#gear-drop-desc');
+    this.bountyToastEl = q('#bounty-toast');
+    this.bountyToastTextEl = q('#bounty-toast-text');
     this.centerBannerEl = q('#center-banner');
     this.centerBannerTitleEl = q('#center-banner-title');
     this.centerBannerSubEl = q('#center-banner-sub');
@@ -1527,12 +1590,16 @@ export class UIController {
     this.bossLocatorEl = q('#boss-locator');
     this.bossLocatorArrowEl = q('#boss-locator-arrow');
     this.bossLocatorTextEl = q('#boss-locator-text');
+    this.goldenLootLocatorEl = q('#golden-loot-locator');
+    this.goldenLootLocatorArrowEl = q('#golden-loot-locator-arrow');
+    this.goldenLootLocatorTextEl = q('#golden-loot-locator-text');
     this.floatingLayerEl = q('#floating-layer');
 
     // Draft
     this.draftKickerEl = q('#draft-kicker');
     this.draftTitleEl = q('#draft-title');
     this.draftSubEl = q('#draft-sub');
+    this.draftJackpotBannerEl = q('#draft-jackpot-banner');
     this.draftCardsEl = q('#draft-cards-grid');
     this.rerollBtn = q('#btn-reroll');
     this.rerollCountEl = q('#draft-reroll-count');
@@ -2222,11 +2289,16 @@ export class UIController {
     if (snap.screen === 'draft' && snap.draft) {
       if (e.key === '1' || e.key === '2' || e.key === '3') {
         const idx = Number(e.key) - 1;
-        if (idx < snap.draft.choices.length) {
+        const alreadyPicked = Boolean(snap.draft.pickedIndices?.includes(idx));
+        if (idx < snap.draft.choices.length && !alreadyPicked) {
           e.preventDefault();
           this.controller.pickDraftCard(idx);
         }
-      } else if ((e.key === 'r' || e.key === 'R') && snap.draft.rerollsRemaining > 0) {
+      } else if (
+        (e.key === 'r' || e.key === 'R') &&
+        snap.draft.rerollsRemaining > 0 &&
+        (snap.draft.pickedIndices?.length ?? 0) === 0
+      ) {
         e.preventDefault();
         this.controller.rerollDraft();
       }
@@ -2278,6 +2350,8 @@ export class UIController {
       if (!isDraft && this.lastDraftKey !== '') {
         this.lastDraftKey = '';
         this.draftCardsEl.innerHTML = '';
+        this.modalDraft.classList.remove('is-jackpot');
+        this.draftJackpotBannerEl.classList.add('hidden');
       }
       if (!isEnd && this.lastSummaryKey !== '') {
         this.lastSummaryKey = '';
@@ -2286,9 +2360,13 @@ export class UIController {
       if (isTitle) {
         this.clearFloatingNodes();
         this.lastWaveGradeKey = '';
+        this.lastBountyToastKey = '';
         this.waveGradeBannerEl.classList.add('hidden');
         this.feverVignetteEl.classList.add('hidden');
         this.feverPillEl.classList.add('hidden');
+        this.goldenLootPillEl.classList.add('hidden');
+        this.goldenLootLocatorEl.classList.add('hidden');
+        this.bountyToastEl.classList.add('hidden');
         this.comboBadgeEl.classList.remove('is-fever');
       }
 
@@ -2327,6 +2405,65 @@ export class UIController {
 
     this.titleChronoVal.textContent = formatNum(p.chronoShards);
     this.titleArmoryCountVal.textContent = `${equippedCount}/4`;
+
+    // V12.1 Hangar affordability badge
+    let affordableMetaCount = 0;
+    for (const cfg of META_UPGRADE_LIST) {
+      const lv = p.metaLevels?.[cfg.id] ?? 0;
+      if (lv < cfg.maxLevel && p.chronoShards >= (cfg.costs[lv] ?? Infinity)) {
+        affordableMetaCount++;
+      }
+    }
+    this.hangarAffordBadgeEl.classList.toggle('hidden', affordableMetaCount <= 0);
+    if (affordableMetaCount > 0) {
+      this.hangarAffordBadgeEl.textContent = `可升×${affordableMetaCount}`;
+    }
+
+    // V12.1 Win streak badge
+    const winStreak = p.winStreak ?? 0;
+    const bestWinStreak = p.bestWinStreak ?? 0;
+    this.titleWinStreakEl.classList.toggle('hidden', winStreak < 1);
+    if (winStreak >= 1) {
+      this.titleWinStreakEl.textContent = `🔥 ${winStreak} 连胜`;
+      this.titleWinStreakEl.title =
+        bestWinStreak > winStreak ? `历史最高 ${bestWinStreak} 连胜` : `当前连胜 ${winStreak} 场`;
+    }
+
+    // V12.1 Compact 3-Slot Field Bounties strip (diffed)
+    const bounties = (p.activeBounties ?? []).slice(0, 3);
+    const bountiesCompleted = p.bountiesCompleted ?? 0;
+    const bountiesKey = `${bountiesCompleted}|${bounties.map((b) => `${b.id}:${b.progress}/${b.target}:${b.rewardChrono}`).join(',')}`;
+    if (bountiesKey !== this.lastTitleBountiesKey) {
+      this.lastTitleBountiesKey = bountiesKey;
+      this.titleBountiesEl.classList.toggle('hidden', bounties.length === 0);
+      this.titleBountiesDoneEl.textContent =
+        bountiesCompleted > 0 ? `累计已完成 ${bountiesCompleted}` : '';
+      if (bounties.length > 0) {
+        this.titleBountiesGridEl.innerHTML = bounties
+          .map((b) => {
+            const cur = Math.min(b.target, Math.max(0, Math.floor(b.progress)));
+            const pct = b.target > 0 ? Math.max(0, Math.min(100, Math.round((cur / b.target) * 100))) : 0;
+            const isDone = cur >= b.target;
+            return `
+              <div class="bounty-chip ${isDone ? 'is-complete' : ''}" data-testid="bounty-chip-${escapeHtml(b.kind)}" title="${escapeHtml(b.title)}（进度 ${cur}/${b.target}，奖励 +${b.rewardChrono} 时空碎片）">
+                <div class="bounty-chip-top">
+                  <span class="bounty-chip-title">${escapeHtml(b.title)}</span>
+                  <span class="bounty-chip-reward mono">+${b.rewardChrono} 碎片</span>
+                </div>
+                <div class="bounty-chip-prog-row">
+                  <div class="bounty-chip-track">
+                    <div class="bounty-chip-fill" style="width: ${pct}%"></div>
+                  </div>
+                  <span class="bounty-chip-num mono">${cur}/${b.target}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        this.titleBountiesGridEl.innerHTML = '';
+      }
+    }
 
     const selectedMutators = p.selectedMutators ?? [];
     const hasMutators = selectedMutators.length > 0;
@@ -2770,6 +2907,15 @@ export class UIController {
           ? Math.max(0, Math.min(100, (fever.remainingSec / fever.durationSec) * 100))
           : Math.max(0, Math.min(100, fever.meterRatio * 100));
       this.feverBarFillEl.style.width = `${feverPct.toFixed(1)}%`;
+    }
+
+    // V12.1 Golden Loot Scarab Tactical Alert Bar
+    const gl = snapshot.screen === 'playing' ? snapshot.activeGoldenLoot : null;
+    this.goldenLootPillEl.classList.toggle('hidden', !gl);
+    if (gl) {
+      const glHpPct = gl.maxHp > 0 ? Math.max(0, Math.min(100, (gl.hp / gl.maxHp) * 100)) : 0;
+      this.goldenLootMetaEl.textContent = `${gl.directionLabel} ${Math.round(gl.distanceMeters)}m · 剩余 ${Math.max(0, gl.remainingSec).toFixed(1)}s`;
+      this.goldenLootHpBarEl.style.width = `${glHpPct.toFixed(1)}%`;
     }
 
     // Boss Health Bar
@@ -3281,6 +3427,19 @@ export class UIController {
       this.gearDropToastEl.classList.remove('hidden');
     }
 
+    // V12.1 Live In-Run Bounty Completion Toast (Top-Right stack, non-blocking)
+    const bt = snapshot.screen === 'playing' ? snapshot.activeBountyToast : null;
+    const btKey = bt ? `${bt.title}|${bt.rewardChrono}` : '';
+    if (btKey !== this.lastBountyToastKey) {
+      this.lastBountyToastKey = btKey;
+      if (!bt) {
+        this.bountyToastEl.classList.add('hidden');
+      } else {
+        this.bountyToastTextEl.textContent = `🎯 悬赏完成 · ${bt.title} (+${bt.rewardChrono} 时空碎片)`;
+        this.bountyToastEl.classList.remove('hidden');
+      }
+    }
+
     // V9.0 Boss Arrival Cinematic Overlay & Persistent Off-Screen Boss Locator
     const intro = snapshot.screen === 'playing' ? snapshot.bossIntro : null;
     if (!intro) {
@@ -3307,14 +3466,33 @@ export class UIController {
       this.bossLocatorEl.classList.remove('hidden');
     }
 
+    // V12.1 Off-Screen Golden Loot Scarab Edge Locator
+    const glLoc = snapshot.screen === 'playing' && !intro ? snapshot.activeGoldenLoot : null;
+    if (!glLoc || !glLoc.offscreen) {
+      this.goldenLootLocatorEl.classList.add('hidden');
+    } else {
+      const clampedX = Math.max(0.08, Math.min(0.92, glLoc.screenX));
+      const clampedY = Math.max(0.24, Math.min(0.80, glLoc.screenY));
+      this.goldenLootLocatorEl.style.left = `${(clampedX * 100).toFixed(1)}%`;
+      this.goldenLootLocatorEl.style.top = `${(clampedY * 100).toFixed(1)}%`;
+      this.goldenLootLocatorArrowEl.style.transform = `rotate(${glLoc.angleDeg.toFixed(1)}deg)`;
+      this.goldenLootLocatorTextEl.textContent = `💰 黄金宝藏虫 ${Math.round(glLoc.distanceMeters)}m · ${Math.max(0, glLoc.remainingSec).toFixed(0)}s`;
+      this.goldenLootLocatorEl.classList.remove('hidden');
+    }
+
     // Center Wave / Boss Alert Banner (hidden when modals, Boss Intro, or Wave Grade card cover center)
     const showBanner =
       snapshot.screen === 'playing' &&
       !intro &&
       !snapshot.activeWaveGrade &&
       Boolean(snapshot.bannerText);
-    this.centerBannerEl.style.marginTop =
-      snapshot.fever?.active ? '72px' : snapshot.comboCount >= 3 ? '36px' : '';
+    const topCenterOffsetPx =
+      (snapshot.fever?.active ? 44 : 0) +
+      (snapshot.activeGoldenLoot ? 68 : 0) +
+      (snapshot.comboCount >= 3 ? 34 : 0);
+    this.centerBannerEl.style.marginTop = topCenterOffsetPx > 0 ? `${topCenterOffsetPx}px` : '';
+    this.waveGradeBannerEl.style.marginTop =
+      snapshot.activeGoldenLoot ? '68px' : snapshot.fever?.active ? '44px' : '';
     const bKey = showBanner ? `${snapshot.bannerText}|${snapshot.bannerSubtext ?? ''}|${snapshot.bannerAccent}` : '';
     if (bKey !== this.lastBannerKey) {
       this.lastBannerKey = bKey;
@@ -3444,25 +3622,59 @@ export class UIController {
     const draft = snapshot.draft;
     if (!draft) return;
 
-    const draftKey = `${draft.source}|${draft.rerollsRemaining}|${draft.choices.map((c) => c.id).join(',')}|${snapshot.ownedUpgrades.map((u) => `${u.id}:${u.stacks}`).join(',')}`;
+    const pickedIndices = draft.pickedIndices ?? [];
+    const draftKey = [
+      draft.source,
+      draft.rerollsRemaining,
+      draft.isJackpot ? 1 : 0,
+      draft.picksRemaining ?? 1,
+      draft.picksTotal ?? 1,
+      draft.pityGuaranteed ? 1 : 0,
+      pickedIndices.join(','),
+      draft.choices.map((c) => c.id).join(','),
+      snapshot.ownedUpgrades.map((u) => `${u.id}:${u.stacks}`).join(','),
+    ].join('|');
     if (draftKey === this.lastDraftKey) return;
     this.lastDraftKey = draftKey;
 
-    const kickerMap = {
+    const isJackpot = Boolean(draft.isJackpot);
+    const picksTotal = draft.picksTotal ?? (isJackpot ? 2 : 1);
+    const picksRemaining = draft.picksRemaining ?? 1;
+
+    this.modalDraft.classList.toggle('is-jackpot', isJackpot);
+
+    if (isJackpot) {
+      this.draftJackpotBannerEl.classList.remove('hidden', 'is-pity');
+      this.draftJackpotBannerEl.classList.add('is-jackpot');
+      this.draftJackpotBannerEl.textContent = `✨ 欧皇时刻 · 本轮 3 选 ${picksTotal}！（剩余可选 ${picksRemaining} 项）`;
+    } else if (draft.pityGuaranteed) {
+      this.draftJackpotBannerEl.classList.remove('hidden', 'is-jackpot');
+      this.draftJackpotBannerEl.classList.add('is-pity');
+      this.draftJackpotBannerEl.textContent = '🌟 保底触发 · 必出史诗/传说强卡！';
+    } else {
+      this.draftJackpotBannerEl.classList.add('hidden');
+      this.draftJackpotBannerEl.classList.remove('is-jackpot', 'is-pity');
+    }
+
+    const kickerMap: Record<typeof draft.source, string> = {
       level_up: '升级奖励 // LEVEL UP',
       relic: '遗物宝箱 // 高稀有度三选一',
       starting_bonus: '开局福利 // 免费三选一',
-    } as const;
+      golden_loot: '黄金宝藏虫掉落 // JACKPOT LOOT',
+    };
 
-    const titleMap = {
-      level_up: '升级强化 · 三选一',
-      relic: '遗物强化 · 三选一',
-      starting_bonus: '开局强化 · 三选一',
-    } as const;
+    const titleMap: Record<typeof draft.source, string> = {
+      level_up: isJackpot ? '欧皇升级 · 彩金三选二' : '升级强化 · 三选一',
+      relic: isJackpot ? '欧皇遗物 · 彩金三选二' : '遗物强化 · 三选一',
+      starting_bonus: isJackpot ? '欧皇开局 · 彩金三选二' : '开局强化 · 三选一',
+      golden_loot: '黄金宝藏 · 欧皇三选二',
+    };
 
-    this.draftKickerEl.textContent = kickerMap[draft.source];
+    this.draftKickerEl.textContent = kickerMap[draft.source] ?? '升级奖励 // LEVEL UP';
     this.draftTitleEl.textContent = titleMap[draft.source] ?? '升级强化 · 三选一';
-    this.draftSubEl.textContent = '选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！';
+    this.draftSubEl.textContent = isJackpot
+      ? `彩金降临！本轮可连选 ${picksTotal} 张强化卡 · 凑齐同色 2 张或 4 张解锁大招特效！`
+      : '选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！';
     const modals = this.modalsMod;
     if (!modals) {
       this.lastDraftKey = '';
@@ -3471,7 +3683,7 @@ export class UIController {
     }
     this.draftCardsEl.innerHTML = modals.renderDraftCardsHtml(draft, snapshot.ownedUpgrades, snapshot.synergies);
     this.rerollCountEl.textContent = `(${draft.rerollsRemaining})`;
-    this.rerollBtn.disabled = draft.rerollsRemaining <= 0;
+    this.rerollBtn.disabled = draft.rerollsRemaining <= 0 || pickedIndices.length > 0;
   }
 
   private renderPauseModal(snapshot: GameStateSnapshot): void {
@@ -3495,14 +3707,23 @@ export class UIController {
   }
 
   private renderSummaryModal(snapshot: GameStateSnapshot): void {
-    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}`;
+    const metaLevelsSig = JSON.stringify(snapshot.profile.metaLevels ?? {});
+    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}|${metaLevelsSig}`;
     if (key === this.lastSummaryKey) return;
     const modals = this.modalsMod;
     if (!modals) {
       void this.ensureModalsLoaded();
       return;
     }
+    const prevScrollTop =
+      this.lastSummaryKey.startsWith(`${snapshot.screen}|`)
+        ? (this.summaryPanel.querySelector<HTMLElement>('.summary-body')?.scrollTop ?? 0)
+        : 0;
     this.lastSummaryKey = key;
     this.summaryPanel.innerHTML = modals.renderSummaryModalContent(snapshot);
+    if (prevScrollTop > 0) {
+      const body = this.summaryPanel.querySelector<HTMLElement>('.summary-body');
+      if (body) body.scrollTop = prevScrollTop;
+    }
   }
 }

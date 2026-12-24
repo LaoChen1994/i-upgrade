@@ -56,6 +56,28 @@ export interface LoadoutPreset {
   equippedGear: Partial<Record<GearSlot, GearId>>;
 }
 
+export type BountyType =
+  | 'combo_20'
+  | 's_grades_2'
+  | 'golden_loot_1'
+  | 'build_towers_8'
+  | 'kill_enemies_60'
+  | 'fever_2';
+
+export interface FieldBounty {
+  id: string;
+  kind: BountyType;
+  title: string;
+  target: number;
+  progress: number;
+  rewardChrono: number;
+}
+
+export interface BountyCompletionToast {
+  title: string;
+  rewardChrono: number;
+}
+
 export interface SaveProfile {
   version: 1;
   chronoShards: number;
@@ -63,6 +85,10 @@ export interface SaveProfile {
   runsPlayed: number;
   victories: number;
   bestWave: number;
+  winStreak: number;
+  bestWinStreak: number;
+  activeBounties: FieldBounty[];
+  bountiesCompleted: number;
   metaLevels: Partial<Record<MetaUpgradeId, number>>;
   unlockedLogIds: string[];
   unlockedAchievementIds: AchievementId[];
@@ -153,11 +179,16 @@ export interface ActiveGearSetStatus {
 }
 
 export interface DraftState {
-  source: 'level_up' | 'relic' | 'starting_bonus';
+  source: 'level_up' | 'relic' | 'starting_bonus' | 'golden_loot';
   title: string;
   subtitle: string;
   choices: UpgradeConfig[];
   rerollsRemaining: number;
+  isJackpot?: boolean;
+  picksRemaining?: number;
+  picksTotal?: number;
+  pickedIndices?: number[];
+  pityGuaranteed?: boolean;
 }
 
 // ----------------------------------------------------------------------------
@@ -244,6 +275,20 @@ export interface BossLocatorSnapshot {
   accentColor: string;
 }
 
+export interface GoldenLootSnapshot {
+  name: string;
+  hp: number;
+  maxHp: number;
+  remainingSec: number;
+  durationSec: number;
+  directionLabel: string;
+  distanceMeters: number;
+  screenX: number;
+  screenY: number;
+  angleDeg: number;
+  offscreen: boolean;
+}
+
 export interface MinimapBlip {
   x: number;
   z: number;
@@ -253,6 +298,7 @@ export interface MinimapBlip {
     | 'tower'
     | 'enemy'
     | 'boss'
+    | 'golden_loot'
     | 'scrap'
     | 'crystal'
     | 'relic'
@@ -412,10 +458,12 @@ export interface GameStateSnapshot {
   ownedUpgrades: Array<{ id: UpgradeId; stacks: number }>;
   synergies: ActiveSynergyStatus[];
 
-  // Boss & Narrative
+  // Boss, Golden Loot & Narrative
   activeBoss: BossHudSnapshot | null;
   bossIntro: BossIntroSnapshot | null;
   bossLocator: BossLocatorSnapshot | null;
+  activeGoldenLoot: GoldenLootSnapshot | null;
+  activeBountyToast: BountyCompletionToast | null;
   onboarding: OnboardingProgressSnapshot;
   activeTransmission: NarrativeTransmission | null;
   discoveredLogToast: FieldLogEntry | null;
