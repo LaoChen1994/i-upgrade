@@ -2029,6 +2029,149 @@ export class AudioEngine {
   }
 
   // --------------------------------------------------------------------------
+  // V12.1 Addiction & Retention — Golden Loot Scarab, Jackpot Draft & Bounties
+  // --------------------------------------------------------------------------
+
+  public playGoldenLootSpawn(): void {
+    const ctx = this.canPlay('golden_loot_spawn', 320);
+    if (!ctx) return;
+
+    // Shimmering high sparkly golden bell arpeggio (B5 -> D#6 -> F#6 -> B6 -> D#7)
+    const bellNotes = [987.77, 1244.51, 1479.98, 1975.53, 2489.02];
+    for (let idx = 0; idx < bellNotes.length; idx++) {
+      const freq = bellNotes[idx];
+      const delay = idx * 0.048;
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.008,
+        duration: idx === bellNotes.length - 1 ? 0.56 : 0.3,
+        volume: 0.125 - idx * 0.01,
+        delay,
+        attack: 0.004,
+        filterType: 'lowpass',
+        filterFreq: 4800,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: Math.min(4400, freq * 2),
+        duration: 0.24,
+        volume: 0.05,
+        delay: delay + 0.014,
+        attack: 0.003,
+      });
+    }
+
+    // Airy golden glitter shimmer
+    this.playNoise(ctx, {
+      duration: 0.36,
+      volume: 0.075,
+      delay: 0.03,
+      filterType: 'bandpass',
+      startFreq: 3200,
+      endFreq: 6800,
+      q: 2.2,
+    });
+  }
+
+  public playJackpotFanfare(): void {
+    const ctx = this.canPlay('jackpot_fanfare', 320);
+    if (!ctx) return;
+
+    // 1. Warm triumphant root foundation (D3 + A3)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 146.83,
+      duration: 0.95,
+      volume: 0.24,
+      attack: 0.012,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 220.0,
+      duration: 0.86,
+      volume: 0.15,
+      delay: 0.02,
+      attack: 0.015,
+      filterType: 'lowpass',
+      filterFreq: 1400,
+    });
+
+    // 2. Golden D-major-9th slot-machine / treasure-chest chord burst
+    const chordBurst = [587.33, 739.99, 880.0, 1108.73, 1318.51];
+    for (let idx = 0; idx < chordBurst.length; idx++) {
+      const freq = chordBurst[idx];
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.006,
+        duration: 0.72,
+        volume: 0.12 - idx * 0.008,
+        delay: 0.02 + idx * 0.028,
+        attack: 0.006,
+        filterType: 'lowpass',
+        filterFreq: 4200,
+      });
+    }
+
+    // 3. Celebratory high sparkle coin cascade
+    const sparkles = [1479.98, 1760.0, 2217.46, 2349.32, 2959.96];
+    for (let idx = 0; idx < sparkles.length; idx++) {
+      const freq = sparkles[idx];
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq,
+        endFreq: freq * 1.012,
+        duration: idx === sparkles.length - 1 ? 0.52 : 0.26,
+        volume: 0.085 - idx * 0.007,
+        delay: 0.14 + idx * 0.052,
+        attack: 0.003,
+      });
+    }
+
+    this.playNoise(ctx, {
+      duration: 0.44,
+      volume: 0.095,
+      delay: 0.04,
+      filterType: 'bandpass',
+      startFreq: 2400,
+      endFreq: 6600,
+      q: 1.6,
+    });
+  }
+
+  public playBountyComplete(): void {
+    const ctx = this.canPlay('bounty_complete', 180);
+    if (!ctx) return;
+
+    // Crisp upbeat 3-note confirmation chime (G5 -> B5 -> D6) + bright octave tail
+    const notes = [783.99, 987.77, 1174.66];
+    for (let idx = 0; idx < notes.length; idx++) {
+      const freq = notes[idx];
+      const delay = idx * 0.062;
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: freq,
+        endFreq: freq * 1.005,
+        duration: idx === notes.length - 1 ? 0.42 : 0.2,
+        volume: 0.15,
+        delay,
+        attack: 0.004,
+        filterType: 'lowpass',
+        filterFreq: 3600,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: freq * 2,
+        duration: idx === notes.length - 1 ? 0.34 : 0.16,
+        volume: 0.055,
+        delay: delay + 0.012,
+        attack: 0.003,
+      });
+    }
+  }
+
+  // --------------------------------------------------------------------------
   // Clean Shutdown / Disposal
   // --------------------------------------------------------------------------
 

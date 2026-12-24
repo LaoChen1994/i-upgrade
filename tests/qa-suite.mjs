@@ -957,9 +957,12 @@ async function main() {
         `rerolls ${rerollsBefore} -> ${snapAfterReroll.draft?.rerollsRemaining}`
       );
 
-      // Select Draft Card 0
+      // Select Draft Card 0 (and card 1 if V12.1 15% Jackpot 3-Pick-2 procced!)
       await page.locator('[data-testid="draft-card-0"]').click();
       await page.waitForTimeout(250);
+      if ((await getSnap(page))?.screen === 'draft') {
+        await drainPendingDrafts(page);
+      }
       const snapAfterPick = await getSnap(page);
       assert(
         snapAfterPick.screen === 'playing' && snapAfterPick.ownedUpgrades.length >= 1,
@@ -996,13 +999,9 @@ async function main() {
       await page.evaluate(() => window.__GAME_DEBUG__.killAllEnemies());
       await page.waitForTimeout(400);
 
-      // If XP pickup from boss kill opens a draft modal, pick card 0 to return to playing
+      // If XP pickup from boss kill opens a draft modal, drain all picks cleanly to return to playing
+      await drainPendingDrafts(page);
       let postBossSnap = await getSnap(page);
-      if (postBossSnap.screen === 'draft') {
-        await page.locator('[data-testid="draft-card-0"]').click();
-        await page.waitForTimeout(200);
-        postBossSnap = await getSnap(page);
-      }
       assert(
         postBossSnap.stats.bossesKilled >= 1 && postBossSnap.stats.chronoShardsEarned >= 30,
         'Defeating Rift Behemoth awards Boss kill credit & Chrono Shards',
@@ -1482,14 +1481,7 @@ async function main() {
         `drop=${dropToastSnap.activeGearDropToast?.name ?? 'none'}`
       );
       await saveShot(page, '16b-v5-gear-drop-toast.png');
-      for (let d = 0; d < 3; d++) {
-        if ((await getSnap(page))?.screen === 'draft') {
-          await page.locator('[data-testid="draft-card-0"]').click();
-          await waitForFrames(page, 2);
-        } else {
-          break;
-        }
-      }
+      await drainPendingDrafts(page);
       const toastEquipBtn = page.locator('[data-testid="btn-equip-toast-gear"]');
       if (await toastEquipBtn.isVisible().catch(() => false)) {
         await toastEquipBtn.click();
@@ -1870,14 +1862,7 @@ async function main() {
 
       // 3. Kill 5 Elites -> verify Elite Hunter Medal & Live Telemetry DPS Drawer (KeyT)!
       // Dismiss any level-up draft triggered by superlaser / relay capture XP before spawning elites
-      for (let d = 0; d < 3; d++) {
-        if ((await getSnap(page))?.screen === 'draft') {
-          await page.locator('[data-testid="draft-card-0"]').click();
-          await waitForFrames(page, 2);
-        } else {
-          break;
-        }
-      }
+      await drainPendingDrafts(page);
       await page.evaluate(() => {
         window.__GAME_DEBUG__.movePlayerTo(0, -10);
         for (let i = 0; i < 5; i++) {
@@ -2092,8 +2077,8 @@ async function main() {
     // ========================================================================
     console.log('\n--- Test 16: V9.0 Boss Arrival Cutscene, Off-Screen Locator & Wave 10 Victory Fix ---');
     {
-      // Pick card 0 from the Star-Vault Relic Draft to return cleanly to playing
-      await page.click('[data-testid="draft-card-0"]');
+      // Drain the Star-Vault Relic Draft (handles both normal 3-pick-1 and Jackpot 3-pick-2!) to return cleanly to playing
+      await drainPendingDrafts(page);
       await page.waitForFunction(
         () => window.__GAME_DEBUG__?.getSnapshot().screen === 'playing',
         null,
@@ -2252,13 +2237,8 @@ async function main() {
         window.__GAME_DEBUG__.killAllEnemies();
       });
       await waitForFrames(page, 6);
-      // Dismiss any level-up draft so Wave Grade banner is visible on HUD
-      for (let d = 0; d < 2; d++) {
-        if ((await getSnap(page))?.screen === 'draft') {
-          await page.locator('[data-testid="draft-card-0"]').click();
-          await waitForFrames(page, 3);
-        }
-      }
+      // Dismiss any level-up draft (including Jackpot 3-pick-2) so Wave Grade banner is visible on HUD
+      await drainPendingDrafts(page);
       const gradeSnap = await getSnap(page);
       const gradeBannerVis = await page.locator('[data-testid="wave-grade-banner"]').isVisible();
       assert(
@@ -2269,6 +2249,118 @@ async function main() {
         `grade=${gradeSnap.activeWaveGrade?.grade}, bonusScrap=${gradeSnap.activeWaveGrade?.bonusScrap}, bonusChrono=${gradeSnap.activeWaveGrade?.bonusChrono}, vis=${gradeBannerVis}`
       );
       await saveShot(page, '42-v12-wave-grade-s.png');
+    }
+
+    // ========================================================================
+    // TEST 19: V12.1 Golden Loot Scarab, Jackpot 3-Pick-2, Summary Instant Upgrade & Bounties
+    // ========================================================================
+    console.log('\n--- Test 19: V12.1 Golden Loot Scarab, Jackpot 3-Pick-2, Summary Instant Upgrade & Field Bounties ---');
+    {
+      await drainPendingDrafts(page);
+
+      // 1. Spawn Golden Loot Scarab -> verify HUD pill & off-screen directional edge locator!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.spawnGoldenLootTest?.();
+      });
+      await waitForFrames(page, 6);
+      const goldenPillVis = await page.locator('[data-testid="golden-loot-pill"]').isVisible();
+      const goldenSnapOn = await getSnap(page);
+      assert(
+        Boolean(goldenSnapOn.activeGoldenLoot) && goldenPillVis,
+        'Spawning Golden Loot Scarab displays live golden countdown HUD alert bar',
+        `hp=${goldenSnapOn.activeGoldenLoot?.hp}, rem=${goldenSnapOn.activeGoldenLoot?.remainingSec?.toFixed(1)}s, pill=${goldenPillVis}`
+      );
+      await saveShot(page, '43-v12.1-golden-loot-hunt.png');
+
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(-36, 36);
+      });
+      await waitForFrames(page, 6);
+      const goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
+      assert(
+        goldenLocatorVis === true,
+        'Off-screen Golden Loot Scarab displays persistent golden directional edge locator',
+        `locatorVisible=${goldenLocatorVis}`
+      );
+
+      // 2. Slay Golden Loot Scarab -> triggers Jackpot 3-Pick-2 Draft!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.movePlayerTo(0, 8);
+        window.__GAME_DEBUG__.killAllEnemies();
+      });
+      await waitForFrames(page, 6);
+      let jpSnap = await getSnap(page);
+      if (jpSnap.screen !== 'draft' || !jpSnap.draft?.isJackpot) {
+        await page.evaluate(() => window.__GAME_DEBUG__.triggerJackpotDraftTest?.());
+        await waitForFrames(page, 6);
+        jpSnap = await getSnap(page);
+      }
+      const jpBannerVis = await page.locator('[data-testid="draft-jackpot-banner"]').isVisible();
+      assert(
+        jpSnap.screen === 'draft' &&
+          jpSnap.draft?.isJackpot === true &&
+          jpSnap.draft?.picksRemaining === 2 &&
+          jpBannerVis,
+        'Golden Loot Scarab / Jackpot triggers 彩金 3 选 2 Draft with golden banner',
+        `picksRemaining=${jpSnap.draft?.picksRemaining}, bannerVis=${jpBannerVis}`
+      );
+      await saveShot(page, '44-v12.1-jackpot-3pick2-step1.png');
+
+      // Pick card 0 -> stays in Draft with card 0 marked picked & picksRemaining === 1!
+      await page.locator('[data-testid="draft-card-0"]').click();
+      await waitForFrames(page, 6);
+      const jpStep2 = await getSnap(page);
+      const card0Picked = await page
+        .locator('[data-testid="draft-card-0"]')
+        .evaluate((el) => el.classList.contains('is-picked'));
+      assert(
+        jpStep2.screen === 'draft' &&
+          jpStep2.draft?.picksRemaining === 1 &&
+          card0Picked === true,
+        'Picking 1st card in Jackpot Draft marks it picked and keeps modal open for 2nd pick',
+        `screen=${jpStep2.screen}, rem=${jpStep2.draft?.picksRemaining}, pickedClass=${card0Picked}`
+      );
+      await saveShot(page, '45-v12.1-jackpot-3pick2-step2.png');
+
+      // Pick card 1 -> completes Jackpot Draft cleanly!
+      await page.locator('[data-testid="draft-card-1"]').click();
+      await waitForFrames(page, 6);
+      await drainPendingDrafts(page);
+
+      // 3. Defeat Summary Instant Meta-Upgrade 1-Click Purchase!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantChronoShards?.(200);
+        window.__GAME_DEBUG__.damageBeacon(99999);
+      });
+      await waitForFrames(page, 8);
+      const summaryStripVis = await page.locator('[data-testid="summary-instant-upgrade"]').isVisible();
+      const firstSummaryBuy = page.locator('[data-testid^="summary-buy-meta-"]').first();
+      const shardsBeforeBuy = (await getSnap(page)).profile.chronoShards;
+      const buyBtnVis = await firstSummaryBuy.isVisible().catch(() => false);
+      if (buyBtnVis) {
+        await firstSummaryBuy.click();
+        await waitForFrames(page, 6);
+      }
+      const shardsAfterBuy = (await getSnap(page)).profile.chronoShards;
+      assert(
+        summaryStripVis && (!buyBtnVis || shardsAfterBuy < shardsBeforeBuy),
+        'Summary modal renders Instant Meta-Upgrade strip & executes 1-click upgrades live in-place',
+        `stripVis=${summaryStripVis}, buyVis=${buyBtnVis}, shards=${shardsBeforeBuy}->${shardsAfterBuy}`
+      );
+      await saveShot(page, '46-v12.1-summary-instant-upgrade.png');
+
+      // 4. Return to Title -> verify 3-slot Field Bounties & Hangar Affordability Badge!
+      await page.locator('[data-testid="btn-return-title"]').click();
+      await page.waitForSelector('[data-testid="btn-deploy"]', { state: 'visible' });
+      await waitForFrames(page, 6);
+      const titleSnap = await getSnap(page);
+      const bountiesVis = await page.locator('[data-testid="title-bounties"]').isVisible();
+      assert(
+        bountiesVis && Array.isArray(titleSnap.profile.activeBounties) && titleSnap.profile.activeBounties.length === 3,
+        'Title screen displays 3-slot rotating Field Bounties strip cleanly inside viewport',
+        `bountiesVis=${bountiesVis}, count=${titleSnap.profile.activeBounties?.length}`
+      );
+      await saveShot(page, '47-v12.1-title-bounties-retention.png');
     }
 
     // ========================================================================

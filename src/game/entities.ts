@@ -114,6 +114,12 @@ export interface EnemyEntity {
   eliteHaloMesh?: THREE.Mesh;
   // Ancient Star-Vault Warden tag (V8)
   vaultId?: string;
+  // V12.1 Golden Loot Scarab / Drone timed treasure hunt
+  isGoldenLoot?: boolean;
+  goldenEscapeTimer?: number;
+  goldenEscapeDuration?: number;
+  goldenWaypoints?: Array<{ x: number; z: number }>;
+  goldenWaypointIdx?: number;
   // Boss state
   phase2Triggered?: boolean;
   skillCooldowns: Record<string, number>;
@@ -309,6 +315,8 @@ export interface GameDebugHook {
   awakenVault?(vaultId?: string): boolean;
   testWave10ChainKill?(): { enemiesAfter: number; screen: string };
   triggerFeverTest?(): void;
+  spawnGoldenLootTest?(): void;
+  triggerJackpotDraftTest?(): void;
   getRenderStats?(): {
     calls: number;
     triangles: number;

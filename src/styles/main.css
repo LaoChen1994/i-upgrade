@@ -1104,7 +1104,7 @@ textarea:focus-visible {
   position: fixed;
   top: 12px;
   left: 12px;
-  width: 280px;
+  width: 292px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -1122,15 +1122,18 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  flex-wrap: nowrap;
+  column-gap: 6px;
+  row-gap: 4px;
+  flex-wrap: wrap;
 }
 
 .survivor-id {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -1153,15 +1156,16 @@ textarea:focus-visible {
 }
 
 .survivor-callsign {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.05em;
   color: var(--cyan);
+  flex-shrink: 0;
 }
 
 .survivor-callsign.mech-solaris_0 {
   color: #facc15;
-  padding: 1px 5px;
+  padding: 1px 4px;
   border-radius: 4px;
   background: rgba(250, 204, 21, 0.14);
   border: 1px solid rgba(250, 204, 21, 0.55);
@@ -1169,14 +1173,20 @@ textarea:focus-visible {
 }
 
 .survivor-name {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .survivor-badges {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .evo-badge {
@@ -3843,6 +3853,8 @@ button.skill-chip:active {
 .screen-hud > .hud-telemetry-drawer,
 .screen-hud > .center-banner,
 .screen-hud > .wave-grade-banner,
+.screen-hud > .boss-locator,
+.screen-hud > .golden-loot-locator,
 .screen-hud > .fever-vignette,
 .screen-hud > .floating-layer,
 .screen-hud > .touch-controls {
@@ -3858,6 +3870,8 @@ button.skill-chip:active {
 .screen-hud.hud-cinema-hidden > .hud-telemetry-drawer,
 .screen-hud.hud-cinema-hidden > .center-banner,
 .screen-hud.hud-cinema-hidden > .wave-grade-banner,
+.screen-hud.hud-cinema-hidden > .boss-locator,
+.screen-hud.hud-cinema-hidden > .golden-loot-locator,
 .screen-hud.hud-cinema-hidden > .fever-vignette,
 .screen-hud.hud-cinema-hidden > .floating-layer,
 .screen-hud.hud-cinema-hidden > .touch-controls {
@@ -7181,7 +7195,7 @@ button.skill-chip:active {
 
   /* Compact HUD corners so 1280x720 has wide open central 3D sightlines */
   .hud-top-left {
-    width: 256px;
+    width: 268px;
     top: 10px;
     left: 10px;
   }
@@ -8361,4 +8375,618 @@ button.skill-chip:active {
   background: rgba(45, 212, 191, 0.18);
   border: 1px solid rgba(45, 212, 191, 0.56);
   color: #99f6e4;
+}
+
+/* ==========================================================================
+   V12.1: Golden Loot Scarab, Jackpot 3-Pick-2 Draft, Summary Instant Upgrade,
+          Title Retention Bounties & Live Bounty Toast
+   ========================================================================== */
+
+/* --- 1. Title Kicker Row, Win Streak Badge & Hangar Affordability Badge --- */
+.title-kicker-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.title-streak-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(249, 115, 22, 0.3), rgba(234, 179, 8, 0.24));
+  border: 1px solid rgba(251, 191, 36, 0.82);
+  color: #fef08a;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.34);
+}
+
+.nav-afford-badge {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.34), rgba(245, 158, 11, 0.28));
+  border: 1px solid rgba(253, 224, 71, 0.85);
+  color: #fef08a;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.42);
+  animation: affordBadgePulse 1.8s ease-in-out infinite;
+}
+
+.nav-afford-badge:not(.hidden) + .btn-badge {
+  margin-left: 3px;
+}
+
+@keyframes affordBadgePulse {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(245, 158, 11, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(253, 224, 71, 0.72);
+  }
+}
+
+/* --- 2. Compact 3-Slot Title Field Bounties Strip --- */
+.title-bounties-strip {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  clip-path: var(--chamfer-sm);
+  background: rgba(7, 11, 19, 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  border-left: 2px solid var(--amber);
+}
+
+.title-bounties-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.title-bounties-done {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fde68a;
+  white-space: nowrap;
+}
+
+.title-bounties-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bounty-chip {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  clip-path: var(--chamfer-xs);
+  background: rgba(12, 19, 34, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.bounty-chip.is-complete {
+  border-color: rgba(45, 212, 191, 0.75);
+  background: rgba(13, 38, 36, 0.86);
+}
+
+.bounty-chip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bounty-chip-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bounty-chip-reward {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 9px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bounty-chip-prog-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.bounty-chip-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.96);
+  overflow: hidden;
+}
+
+.bounty-chip-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+  transition: width 0.2s ease;
+}
+
+.bounty-chip.is-complete .bounty-chip-fill {
+  background: linear-gradient(90deg, #10b981, #2dd4bf);
+}
+
+.bounty-chip-num {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+/* --- 3. Golden Loot Scarab Tactical Alert Pill (Top-Center Stack) --- */
+.golden-loot-pill {
+  align-self: center;
+  width: min(368px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 12px 7px;
+  clip-path: var(--chamfer-sm);
+  background:
+    var(--scanline-bg),
+    linear-gradient(135deg, rgba(66, 38, 6, 0.94), rgba(22, 16, 8, 0.95));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(253, 224, 71, 0.88);
+  border-left: 3px solid #fde047;
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.56),
+    0 0 22px rgba(250, 204, 21, 0.44),
+    inset 0 1px 0 rgba(254, 249, 195, 0.4);
+  pointer-events: none;
+  animation: goldenPillPulse 1.5s ease-in-out infinite;
+}
+
+@keyframes goldenPillPulse {
+  0%,
+  100% {
+    box-shadow:
+      0 8px 24px rgba(0, 0, 0, 0.56),
+      0 0 18px rgba(250, 204, 21, 0.36),
+      inset 0 1px 0 rgba(254, 249, 195, 0.36);
+  }
+  50% {
+    box-shadow:
+      0 8px 28px rgba(0, 0, 0, 0.62),
+      0 0 30px rgba(253, 224, 71, 0.68),
+      inset 0 1px 0 rgba(254, 249, 195, 0.58);
+  }
+}
+
+.golden-loot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.golden-loot-title {
+  font-size: 12px;
+  font-weight: 900;
+  color: #fef08a;
+  letter-spacing: 0.03em;
+  text-shadow: 0 0 10px rgba(250, 204, 21, 0.7);
+  white-space: nowrap;
+}
+
+.golden-loot-meta {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #fffbeb;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.28);
+  border: 1px solid rgba(253, 224, 71, 0.58);
+  white-space: nowrap;
+}
+
+.golden-loot-bar-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.94);
+  overflow: hidden;
+}
+
+.golden-loot-bar-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97706 0%, #fbbf24 55%, #fef08a 100%);
+  box-shadow: 0 0 10px rgba(253, 224, 71, 0.85);
+  transition: width 0.1s linear;
+}
+
+.golden-loot-reward {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fde68a;
+  text-align: center;
+  letter-spacing: 0.02em;
+}
+
+/* --- 4. Off-Screen Golden Loot Scarab Edge Locator --- */
+.golden-loot-locator {
+  position: fixed;
+  z-index: 38;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(46, 26, 4, 0.94), rgba(20, 14, 6, 0.92));
+  border: 1.5px solid #fde047;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.58);
+  color: #fef9c3;
+  font-size: 12px;
+  font-weight: 800;
+  animation: goldenLocatorPulse 1s ease-in-out infinite;
+}
+
+@keyframes goldenLocatorPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 16px rgba(245, 158, 11, 0.52);
+  }
+  50% {
+    box-shadow: 0 0 28px rgba(253, 224, 71, 0.86);
+  }
+}
+
+.golden-loot-locator-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-size: 14px;
+  line-height: 1;
+  color: #fde047;
+  transform-origin: center;
+}
+
+.golden-loot-locator-text {
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+
+/* --- 5. Live In-Run Bounty Completion Toast (Top-Right Stack) --- */
+.bounty-toast {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  clip-path: var(--chamfer-sm);
+  background: linear-gradient(135deg, rgba(44, 28, 7, 0.94), rgba(10, 16, 28, 0.95));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(253, 224, 71, 0.76);
+  border-left: 3px solid #fde047;
+  box-shadow:
+    0 10px 26px rgba(0, 0, 0, 0.56),
+    0 0 18px rgba(245, 158, 11, 0.32);
+  pointer-events: none;
+  animation: toastInRight 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bounty-toast-text {
+  font-size: 12px;
+  font-weight: 800;
+  color: #fef08a;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+/* --- 6. Jackpot 彩金「3 选 2」Draft Modal & Picked Card State --- */
+#modal-draft.is-jackpot .modal-panel {
+  position: relative;
+  padding: 20px 22px 18px;
+  clip-path: var(--chamfer-lg);
+  background:
+    radial-gradient(circle at 50% 0%, rgba(253, 224, 71, 0.16), transparent 62%),
+    linear-gradient(180deg, rgba(24, 18, 7, 0.92), rgba(7, 11, 20, 0.96));
+  border: 1.5px solid rgba(253, 224, 71, 0.85);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.74),
+    0 0 42px rgba(245, 158, 11, 0.42),
+    inset 0 1px 0 rgba(254, 249, 195, 0.42);
+  animation: jackpotPanelGlow 2.2s ease-in-out infinite;
+}
+
+@keyframes jackpotPanelGlow {
+  0%,
+  100% {
+    border-color: rgba(251, 191, 36, 0.78);
+    box-shadow:
+      0 24px 64px rgba(0, 0, 0, 0.74),
+      0 0 34px rgba(245, 158, 11, 0.34),
+      inset 0 1px 0 rgba(254, 249, 195, 0.35);
+  }
+  50% {
+    border-color: rgba(254, 240, 138, 0.98);
+    box-shadow:
+      0 24px 68px rgba(0, 0, 0, 0.76),
+      0 0 54px rgba(253, 224, 71, 0.56),
+      inset 0 1px 0 rgba(254, 249, 195, 0.6);
+  }
+}
+
+.draft-jackpot-banner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 9px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.draft-jackpot-banner.is-jackpot {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.34), rgba(253, 224, 71, 0.28), rgba(245, 158, 11, 0.34));
+  border: 1px solid rgba(254, 240, 138, 0.92);
+  color: #fef9c3;
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.45);
+}
+
+.draft-jackpot-banner.is-pity {
+  background: linear-gradient(90deg, rgba(168, 85, 247, 0.28), rgba(245, 158, 11, 0.24));
+  border: 1px solid rgba(216, 180, 254, 0.75);
+  color: #f3e8ff;
+  box-shadow: 0 0 16px rgba(192, 132, 252, 0.32);
+}
+
+.draft-card.is-picked {
+  border-color: rgba(45, 212, 191, 0.92);
+  background:
+    var(--scanline-bg),
+    linear-gradient(180deg, rgba(16, 52, 46, 0.72), rgba(7, 15, 22, 0.94));
+  opacity: 0.76;
+  cursor: default;
+  transform: none !important;
+  filter: none !important;
+  box-shadow:
+    inset 0 0 28px rgba(45, 212, 191, 0.2),
+    0 0 18px rgba(45, 212, 191, 0.24);
+}
+
+.draft-card.is-picked .draft-card-cta {
+  color: #5eead4;
+  border-top-color: rgba(45, 212, 191, 0.35);
+}
+
+.draft-picked-badge {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: rgba(6, 78, 59, 0.95);
+  border: 1.5px solid #2dd4bf;
+  color: #ccfbf1;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.6), 0 0 14px rgba(45, 212, 191, 0.5);
+  pointer-events: none;
+}
+
+/* --- 7. Summary Modal 「立刻变强」Instant Upgrade Strip --- */
+.summary-instant-upgrade {
+  padding: 11px 13px;
+  margin-bottom: 14px;
+  clip-path: var(--chamfer-sm);
+  background: linear-gradient(135deg, rgba(46, 28, 7, 0.74), rgba(11, 18, 32, 0.92));
+  border: 1px solid rgba(251, 191, 36, 0.56);
+  border-left: 3px solid var(--amber);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+}
+
+.summary-instant-upgrade.is-motivate {
+  background: linear-gradient(135deg, rgba(30, 22, 14, 0.72), rgba(11, 18, 32, 0.9));
+  border-color: rgba(245, 158, 11, 0.42);
+}
+
+.summary-instant-upgrade.is-maxed {
+  border-color: rgba(45, 212, 191, 0.5);
+  border-left-color: var(--emerald);
+  background: linear-gradient(135deg, rgba(13, 38, 36, 0.7), rgba(11, 18, 32, 0.9));
+}
+
+.summary-instant-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.summary-instant-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.summary-instant-shards {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde68a;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+}
+
+.summary-upgrade-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.summary-upgrade-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  clip-path: var(--chamfer-xs);
+  background: rgba(8, 13, 24, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+}
+
+.summary-upgrade-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.summary-upgrade-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+}
+
+.summary-upgrade-lv {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--cyan);
+  white-space: nowrap;
+}
+
+.summary-upgrade-effect {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  line-height: 1.35;
+  flex: 1;
+}
+
+.summary-buy-btn {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.summary-motivate-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.summary-motivate-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #fef3c7;
+}
+
+.summary-motivate-pct {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.summary-motivate-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.95);
+  overflow: hidden;
+  border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.summary-motivate-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #d97706, #fbbf24, #fde047);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.65);
+  transition: width 0.25s ease;
+}
+
+@media (max-width: 1360px), (max-height: 780px) {
+  .title-bounties-strip {
+    padding: 5px 7px;
+    gap: 4px;
+  }
+
+  .bounty-chip {
+    padding: 4px 6px;
+    gap: 3px;
+  }
+
+  .bounty-chip-title {
+    font-size: 10px;
+  }
+
+  .golden-loot-pill {
+    padding: 5px 10px 6px;
+    gap: 3px;
+  }
+
+  .golden-loot-title {
+    font-size: 11px;
+  }
+
+  .golden-loot-meta {
+    font-size: 10px;
+  }
+
+  #modal-draft.is-jackpot .modal-panel {
+    padding: 14px 16px 12px;
+  }
+
+  .draft-jackpot-banner {
+    margin-top: 6px;
+    padding: 4px 12px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 780px) {
+  .summary-upgrade-grid {
+    grid-template-columns: 1fr;
+  }
 }

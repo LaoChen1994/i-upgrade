@@ -24,6 +24,9 @@ import {
 } from '../data';
 import type {
   AudioSettings,
+  BountyCompletionToast,
+  BountyType,
+  FieldBounty,
   GraphicsQuality,
   HighScoreEntry,
   LoadoutPreset,
@@ -32,6 +35,74 @@ import type {
 
 export const META_STORAGE_KEY = 'last_beacon_save_v1';
 const MAX_HIGH_SCORES = 10;
+const ACTIVE_BOUNTY_SLOTS = 3;
+
+export interface FieldBountyTemplate {
+  readonly kind: BountyType;
+  readonly title: string;
+  readonly target: number;
+  readonly rewardChrono: number;
+}
+
+export const FIELD_BOUNTY_POOL: readonly FieldBountyTemplate[] = [
+  { kind: 'combo_20', title: '单局达成 20 连杀', target: 20, rewardChrono: 20 },
+  { kind: 's_grades_2', title: '无伤 S 级守波 2 次', target: 2, rewardChrono: 25 },
+  { kind: 'golden_loot_1', title: '截杀 1 只黄金宝藏虫', target: 1, rewardChrono: 25 },
+  { kind: 'build_towers_8', title: '建造 8 座防御塔', target: 8, rewardChrono: 20 },
+  { kind: 'kill_enemies_60', title: '歼灭 60 只异星虫族', target: 60, rewardChrono: 20 },
+  { kind: 'fever_2', title: '触发 2 次狂热过载', target: 2, rewardChrono: 25 },
+];
+
+const BOUNTY_TEMPLATE_MAP: Readonly<Record<BountyType, FieldBountyTemplate>> = {
+  combo_20: FIELD_BOUNTY_POOL[0],
+  s_grades_2: FIELD_BOUNTY_POOL[1],
+  golden_loot_1: FIELD_BOUNTY_POOL[2],
+  build_towers_8: FIELD_BOUNTY_POOL[3],
+  kill_enemies_60: FIELD_BOUNTY_POOL[4],
+  fever_2: FIELD_BOUNTY_POOL[5],
+};
+
+function isBountyType(value: unknown): value is BountyType {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(BOUNTY_TEMPLATE_MAP, value)
+  );
+}
+
+function createBountyFromTemplate(
+  tpl: FieldBountyTemplate,
+  idSuffix: string | number
+): FieldBounty {
+  return {
+    id: `${tpl.kind}_${idSuffix}`,
+    kind: tpl.kind,
+    title: tpl.title,
+    target: tpl.target,
+    progress: 0,
+    rewardChrono: tpl.rewardChrono,
+  };
+}
+
+function createInitialBounties(): FieldBounty[] {
+  const starterKinds: readonly BountyType[] = [
+    'kill_enemies_60',
+    'build_towers_8',
+    'combo_20',
+  ];
+  return starterKinds.map((kind, idx) =>
+    createBountyFromTemplate(BOUNTY_TEMPLATE_MAP[kind], `init_${idx}`)
+  );
+}
+
+function pickReplacementBounty(
+  excludedKinds: ReadonlySet<BountyType>,
+  completedCount: number
+): FieldBounty {
+  const candidates = FIELD_BOUNTY_POOL.filter((tpl) => !excludedKinds.has(tpl.kind));
+  const pool = candidates.length > 0 ? candidates : FIELD_BOUNTY_POOL;
+  const chosen = pool[Math.floor(Math.random() * pool.length)];
+  return createBountyFromTemplate(chosen, `${Date.now()}_${completedCount}`);
+}
 const GEAR_SLOTS: readonly GearSlot[] = [
   'weapon_core',
   'chassis_armor',
@@ -61,6 +132,10 @@ function createDefaultProfile(): SaveProfile {
     runsPlayed: 0,
     victories: 0,
     bestWave: 0,
+    winStreak: 0,
+    bestWinStreak: 0,
+    activeBounties: createInitialBounties(),
+    bountiesCompleted: 0,
     metaLevels: {},
     unlockedLogIds: [],
     unlockedAchievementIds: [],
@@ -133,6 +208,10 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     runsPlayed: profile.runsPlayed,
     victories: profile.victories,
     bestWave: profile.bestWave,
+    winStreak: profile.winStreak,
+    bestWinStreak: profile.bestWinStreak,
+    activeBounties: profile.activeBounties.map((bounty) => ({ ...bounty })),
+    bountiesCompleted: profile.bountiesCompleted,
     metaLevels: { ...profile.metaLevels },
     unlockedLogIds: [...profile.unlockedLogIds],
     unlockedAchievementIds: [...profile.unlockedAchievementIds],
@@ -160,6 +239,41 @@ function sanitizeProfile(raw: unknown): SaveProfile {
   base.runsPlayed = toNonNegInt(obj.runsPlayed, 0);
   base.victories = Math.min(base.runsPlayed, toNonNegInt(obj.victories, 0));
   base.bestWave = toNonNegInt(obj.bestWave, 0);
+  base.winStreak = toNonNegInt(obj.winStreak, 0);
+  base.bestWinStreak = Math.max(base.winStreak, toNonNegInt(obj.bestWinStreak, 0));
+  base.bountiesCompleted = toNonNegInt(obj.bountiesCompleted, 0);
+
+  if (Array.isArray(obj.activeBounties)) {
+    const validBounties: FieldBounty[] = [];
+    const seenKinds = new Set<BountyType>();
+    for (const item of obj.activeBounties) {
+      if (validBounties.length >= ACTIVE_BOUNTY_SLOTS) break;
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (!isBountyType(rec.kind) || seenKinds.has(rec.kind)) continue;
+      const tpl = BOUNTY_TEMPLATE_MAP[rec.kind];
+      seenKinds.add(rec.kind);
+      const rawProgress = toNonNegInt(rec.progress, 0);
+      validBounties.push({
+        id:
+          typeof rec.id === 'string' && rec.id.trim().length > 0
+            ? rec.id
+            : `${tpl.kind}_restored_${validBounties.length}`,
+        kind: tpl.kind,
+        title: tpl.title,
+        target: tpl.target,
+        progress: Math.min(Math.max(0, tpl.target - 1), rawProgress),
+        rewardChrono: tpl.rewardChrono,
+      });
+    }
+    for (const tpl of FIELD_BOUNTY_POOL) {
+      if (validBounties.length >= ACTIVE_BOUNTY_SLOTS) break;
+      if (seenKinds.has(tpl.kind)) continue;
+      seenKinds.add(tpl.kind);
+      validBounties.push(createBountyFromTemplate(tpl, `fill_${validBounties.length}`));
+    }
+    base.activeBounties = validBounties;
+  }
 
   if (obj.metaLevels && typeof obj.metaLevels === 'object') {
     const rawLevels = obj.metaLevels as Record<string, unknown>;
@@ -419,6 +533,13 @@ export class MetaStore {
     this.profile.runsPlayed += 1;
     if (result.victory) {
       this.profile.victories += 1;
+      this.profile.winStreak += 1;
+      this.profile.bestWinStreak = Math.max(
+        this.profile.bestWinStreak,
+        this.profile.winStreak
+      );
+    } else {
+      this.profile.winStreak = 0;
     }
     if (wave > this.profile.bestWave) {
       this.profile.bestWave = wave;
@@ -438,6 +559,56 @@ export class MetaStore {
       .slice(0, MAX_HIGH_SCORES);
 
     this.save();
+  }
+
+  public addChronoShards(amount: number): void {
+    const gain = toNonNegInt(amount, 0);
+    if (gain <= 0) return;
+    this.profile.chronoShards += gain;
+    this.profile.totalChronoEarned += gain;
+    this.save();
+  }
+
+  public progressBounty(
+    kind: BountyType,
+    value: number,
+    mode: 'add' | 'max' = 'add'
+  ): BountyCompletionToast | null {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const idx = this.profile.activeBounties.findIndex((b) => b.kind === kind);
+    if (idx < 0) return null;
+
+    const bounty = this.profile.activeBounties[idx];
+    const nextRaw = mode === 'max' ? Math.max(bounty.progress, value) : bounty.progress + value;
+    const nextProgress = Math.min(bounty.target, Math.max(0, Math.floor(nextRaw)));
+    if (nextProgress === bounty.progress && nextProgress < bounty.target) {
+      return null;
+    }
+
+    bounty.progress = nextProgress;
+    if (bounty.progress >= bounty.target) {
+      this.profile.chronoShards += bounty.rewardChrono;
+      this.profile.totalChronoEarned += bounty.rewardChrono;
+      this.profile.bountiesCompleted += 1;
+
+      const toast: BountyCompletionToast = {
+        title: bounty.title,
+        rewardChrono: bounty.rewardChrono,
+      };
+
+      const excludedKinds = new Set<BountyType>(
+        this.profile.activeBounties.map((b) => b.kind)
+      );
+      this.profile.activeBounties[idx] = pickReplacementBounty(
+        excludedKinds,
+        this.profile.bountiesCompleted
+      );
+      this.save();
+      return toast;
+    }
+
+    this.save();
+    return null;
   }
 
   public unlockFieldLog(logId: string): boolean {
