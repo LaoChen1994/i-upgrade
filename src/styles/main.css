@@ -10027,3 +10027,593 @@ kbd {
     transition-duration: 120ms !important;
   }
 }
+
+/* ============================================================================
+   V14.1 — DE-AI-IFIED EDITORIAL MODALS, COLLECTIBLE DRAFT CARDS & CRAFT TITLE
+   (Eliminates nested neon boxes, rainbow top stripes, harsh gradients & clutter)
+   ============================================================================ */
+
+/* --- 1. Unified Obsidian Modal Architecture (Linear / Raycast / Apple craft) --- */
+.modal-backdrop {
+  background: rgba(6, 7, 10, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: v14BackdropIn 180ms var(--ease-out) both;
+}
+
+.modal-shell {
+  border-radius: 14px;
+  background: #111318;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 32px 88px -16px rgba(0, 0, 0, 0.84),
+    0 0 0 1px rgba(255, 255, 255, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transform-origin: center;
+  animation: v14ModalIn 210ms var(--ease-out) both;
+}
+
+.modal-header {
+  padding: 20px 26px 16px;
+  background: rgba(255, 255, 255, 0.015);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.modal-header::before {
+  display: none;
+}
+
+.modal-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #8b949e;
+  text-transform: none;
+}
+
+.modal-title {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #f4f5f7;
+}
+
+.modal-body {
+  padding: 22px 26px;
+}
+
+.modal-footer {
+  padding: 15px 26px;
+  background: rgba(255, 255, 255, 0.015);
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.chrono-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(232, 164, 39, 0.10);
+  border: 1px solid rgba(232, 164, 39, 0.24);
+  color: #fcd34d;
+  box-shadow: none;
+}
+
+/* --- 2. Meta-Progression Hangar (Spacious Cards, Zero Nested Box Clutter) --- */
+.meta-grid {
+  gap: 14px;
+}
+
+.meta-card {
+  padding: 16px 16px 14px;
+  gap: 10px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .meta-card:hover {
+    background: rgba(255, 255, 255, 0.045);
+    border-color: rgba(255, 255, 255, 0.14);
+  }
+}
+
+.meta-card.can-afford {
+  border-color: rgba(232, 164, 39, 0.28);
+  background: rgba(232, 164, 39, 0.035);
+}
+
+.meta-card.is-max {
+  border-color: rgba(52, 211, 153, 0.24);
+  background: rgba(52, 211, 153, 0.03);
+}
+
+.meta-cat {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  border: none;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.meta-card-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #f4f5f7;
+}
+
+.meta-card-callsign {
+  font-size: 10px;
+  color: #6b7280;
+  letter-spacing: 0.05em;
+}
+
+.meta-card-desc {
+  font-size: 12px;
+  color: #9ca3af;
+  line-height: 1.5;
+}
+
+/* Strip nested blue bordered box around meta bonus text */
+.meta-card-effect {
+  padding: 6px 0 2px;
+  background: transparent;
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0;
+  color: #e5e7eb;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.meta-pips .rank-pip {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+}
+
+.meta-pips .rank-pip.filled {
+  background: #e8a427;
+  box-shadow: none;
+}
+
+/* --- 3. Roguelike 3-Card Draft (Gallery Collectible Craft, Zero Neon Wash) --- */
+.draft-shell {
+  max-width: 980px;
+  padding: 26px 28px 22px;
+  border-radius: 16px;
+  background: rgba(16, 18, 24, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 32px 88px -16px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  animation: v14ModalIn 210ms var(--ease-out) both;
+}
+
+.draft-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #9ca3af;
+}
+
+.draft-title {
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #f9fafb;
+}
+
+.draft-sub {
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.draft-cards-grid {
+  gap: 16px;
+  margin-top: 20px;
+}
+
+.draft-card {
+  padding: 18px 18px 16px;
+  gap: 12px;
+  border-radius: 12px;
+  background: #161920;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5);
+  transition:
+    transform 160ms var(--ease-out),
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .draft-card:hover:not(:disabled) {
+    transform: translateY(-4px);
+    background: #1b1f28;
+    border-color: color-mix(in srgb, var(--rarity-accent, #94a3b8) 55%, rgba(255, 255, 255, 0.16));
+    box-shadow: 0 18px 36px -10px rgba(0, 0, 0, 0.68);
+  }
+}
+
+.draft-card:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* Kill loud radial neon glow blob; keep restrained crisp top rarity hairline */
+.draft-card-glow {
+  display: none;
+}
+
+.draft-top-beam {
+  height: 2.5px;
+  opacity: 0.85;
+  box-shadow: none;
+}
+
+.draft-card-art {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.draft-rarity-badge {
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+}
+
+.draft-tag-pill {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.draft-card-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: #f9fafb;
+}
+
+.draft-card-short,
+.draft-card-desc {
+  font-size: 13px;
+  color: #d1d5db;
+  line-height: 1.55;
+}
+
+/* Calm recessed synergy tray (no bright bordered inner box) */
+.draft-synergy-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-left: 2.5px solid var(--syn-color, #9ca3af);
+  box-shadow: none;
+}
+
+.draft-synergy-box.activates {
+  background: color-mix(in srgb, var(--syn-color, #38bdf8) 10%, rgba(255, 255, 255, 0.02));
+  border-color: color-mix(in srgb, var(--syn-color, #38bdf8) 32%, rgba(255, 255, 255, 0.08));
+}
+
+.draft-card-flavor {
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+.draft-card-cta {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 12px;
+  font-weight: 600;
+  color: #d1d5db;
+}
+
+/* Restrained Luxury-Gold Jackpot 3-Pick-2 */
+#modal-draft.is-jackpot .modal-panel {
+  border-color: rgba(232, 164, 39, 0.45);
+  background: radial-gradient(ellipse at top, rgba(232, 164, 39, 0.09) 0%, #111318 48%);
+  box-shadow:
+    0 32px 88px -16px rgba(0, 0, 0, 0.88),
+    0 0 0 1px rgba(232, 164, 39, 0.18);
+}
+
+.draft-jackpot-banner {
+  border-radius: 999px;
+  background: rgba(232, 164, 39, 0.14);
+  border: 1px solid rgba(232, 164, 39, 0.36);
+  color: #fde68a;
+  box-shadow: none;
+}
+
+/* --- 4. Editorial Run Summary Modal (Clean Hairline Stats & Calm Instant Upgrades) --- */
+.summary-banner {
+  padding: 24px 28px 18px;
+  background: rgba(255, 255, 255, 0.015);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.summary-banner.is-victory {
+  background: radial-gradient(ellipse at top, rgba(52, 211, 153, 0.10) 0%, transparent 65%);
+}
+
+.summary-banner.is-defeat {
+  background: radial-gradient(ellipse at top, rgba(239, 68, 68, 0.09) 0%, transparent 65%);
+}
+
+.summary-kicker {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #9ca3af;
+}
+
+.summary-title {
+  margin: 6px 0 6px;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.summary-sub {
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.summary-chrono-award {
+  margin-top: 14px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(232, 164, 39, 0.10);
+  border: 1px solid rgba(232, 164, 39, 0.24);
+  box-shadow: none;
+}
+
+/* Unified single-strip hairline stat grid (replaces 4 heavy bordered boxes) */
+.summary-stats-grid {
+  gap: 0;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.stat-box {
+  padding: 14px 16px;
+  background: transparent;
+  border: none;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 0;
+}
+
+.stat-box:last-child {
+  border-right: none;
+}
+
+.stat-box-label {
+  font-size: 11px;
+  color: #8b949e;
+  margin-bottom: 4px;
+}
+
+.stat-box-val {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.damage-split-card {
+  padding: 13px 16px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.damage-split-bar {
+  height: 6px;
+  border-radius: 999px;
+}
+
+.summary-instant-upgrade {
+  padding: 14px 16px;
+  border-radius: 11px;
+  background: rgba(232, 164, 39, 0.05);
+  border: 1px solid rgba(232, 164, 39, 0.22);
+  border-left: 3px solid #e8a427;
+  box-shadow: none;
+}
+
+.summary-instant-shards {
+  background: rgba(232, 164, 39, 0.12);
+  border: 1px solid rgba(232, 164, 39, 0.26);
+}
+
+.summary-upgrade-grid {
+  gap: 10px;
+}
+
+.summary-upgrade-card {
+  padding: 12px 13px;
+  gap: 7px;
+  border-radius: 9px;
+  background: #161920;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* --- 5. Trials Mutators Modal (Restrained Daily Banner & Clean Toggle Cards) --- */
+.daily-trial-banner,
+.daily-trial-card {
+  padding: 18px 20px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid #e8a427;
+  box-shadow: none;
+}
+
+.mutators-grid {
+  gap: 12px;
+}
+
+.mutator-card {
+  padding: 14px 15px;
+  gap: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+  transition: transform 140ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mutator-card:hover {
+    transform: none;
+    background: rgba(255, 255, 255, 0.045);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+}
+
+.mutator-card:active {
+  transform: scale(0.98);
+}
+
+.mutator-card.is-active {
+  background: color-mix(in srgb, var(--mut-accent, #34d399) 8%, rgba(255, 255, 255, 0.02));
+  border-color: color-mix(in srgb, var(--mut-accent, #34d399) 48%, rgba(255, 255, 255, 0.1));
+  box-shadow: none;
+}
+
+/* --- 6. Beginner Playbook Modal (Kill 4-Color Rainbow Top Stripes -> Editorial Grid) --- */
+.guide-grid {
+  gap: 14px;
+}
+
+.guide-card,
+.guide-card-gold,
+.guide-card-cyan,
+.guide-card-emerald,
+.guide-card-purple {
+  padding: 18px 20px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.guide-card-num {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: #d1d5db;
+}
+
+.guide-card-list {
+  line-height: 1.65;
+  color: #cbd5e1;
+}
+
+/* --- 7. Title Screen Craft Polish (Restrained Sculpted Amber CTA & Calm Glass) --- */
+.mech-card,
+.diff-card,
+.btn-panel {
+  border-radius: 9px;
+  background: rgba(15, 17, 22, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.45);
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+
+.mech-card:active,
+.diff-card:active,
+.btn-panel:active {
+  transform: scale(0.98);
+}
+
+.mech-card.selected,
+.diff-card.selected {
+  background: rgba(24, 27, 35, 0.92);
+  border-color: rgba(232, 164, 39, 0.55);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.btn-deploy {
+  border-radius: 10px;
+  background: linear-gradient(180deg, #efb139 0%, #d8921a 100%);
+  border: 1px solid rgba(254, 240, 138, 0.42);
+  box-shadow:
+    0 12px 30px -8px rgba(216, 146, 26, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  transition: transform 150ms var(--ease-out), filter 150ms ease, box-shadow 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-deploy:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+    box-shadow:
+      0 16px 36px -8px rgba(216, 146, 26, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  }
+}
+
+.btn-deploy:active {
+  transform: scale(0.985);
+}
+
+.btn-deploy-main {
+  color: #0b0d11;
+  text-shadow: none;
+}
+
+.btn-deploy-sub {
+  color: rgba(11, 13, 17, 0.72);
+}
+
+.title-bounties-strip {
+  border-radius: 10px;
+  background: rgba(15, 17, 22, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.bounty-chip {
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Smooth GPU-only Emil modal entrance (never scale(0)) */
+@keyframes v14BackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes v14ModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}

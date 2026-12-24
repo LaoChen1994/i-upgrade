@@ -174,7 +174,7 @@ export function renderHangarModalContent(profile: SaveProfile): string {
   return `
     <div class="modal-header">
       <div>
-        <div class="modal-kicker mono">永久升级 // 局外成长</div>
+        <div class="modal-kicker mono">局外永久成长</div>
         <h2 class="modal-title">时空机库 · 永久升级</h2>
       </div>
       <div class="modal-header-right">
@@ -376,7 +376,7 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
   return `
     <div class="modal-header">
       <div>
-        <div class="modal-kicker mono">OUTPOST DAWN ARCHIVES // CODEX</div>
+        <div class="modal-kicker mono">曙光前哨档案馆</div>
         <h2 class="modal-title">废土档案馆</h2>
       </div>
       <button type="button" class="icon-close-btn" data-action="close-title-modal" data-testid="btn-close-modal" aria-label="关闭">✕</button>
@@ -479,7 +479,7 @@ export function renderTitleSettingsModalContent(
   return `
     <div class="modal-header">
       <div>
-        <div class="modal-kicker mono">SYSTEM CONFIGURATION</div>
+        <div class="modal-kicker mono">偏好与存档管理</div>
         <h2 class="modal-title">系统设置</h2>
       </div>
       <button type="button" class="icon-close-btn" data-action="close-title-modal" data-testid="btn-close-modal" aria-label="关闭">✕</button>
@@ -589,8 +589,8 @@ export function renderDraftCardsHtml(
         : '';
 
       const ctaText = isPicked
-        ? '已装配 // 请继续选第 2 项'
-        : `装配协议 // [按 ${index + 1}]`;
+        ? '已拿下 · 继续选第 2 项'
+        : `选择强化 · 按 ${index + 1}`;
 
       return `
         <button
@@ -797,7 +797,7 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
 
   return `
     <div class="summary-banner ${isVictory ? 'is-victory' : 'is-defeat'}">
-      <div class="summary-kicker mono">${isVictory ? 'MISSION SUCCESS // 守城胜利' : 'RUN ARCHIVED // 本局结算'}</div>
+      <div class="summary-kicker mono">${isVictory ? '守城胜利' : '本局结算'}</div>
       <h2 class="summary-title">${isVictory ? '守城胜利！方舟信号已升空' : '基地失守 · 下把更强'}</h2>
       <p class="summary-sub">
         ${
@@ -1296,7 +1296,7 @@ export function renderArmoryModalContent(
   return `
     <div class="modal-header armory-header">
       <div>
-        <div class="modal-kicker mono">${isTitle ? '3D 实时换装 // 机甲配装' : '战中换装 // 按 [I] 开关'}</div>
+        <div class="modal-kicker mono">${isTitle ? '机甲实时配装' : '战中配装 · 按 I 开关'}</div>
         <h2 class="modal-title">机甲装备库</h2>
       </div>
       <div class="modal-header-right">
@@ -1605,7 +1605,7 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
   return `
     <div class="modal-header trials-header">
       <div>
-        <div class="modal-kicker mono">高难挑战 // 多赚时空碎片</div>
+        <div class="modal-kicker mono">高难词缀挑战</div>
         <h2 class="modal-title">星穹试炼 · 自由加难度多赚碎片</h2>
       </div>
       <div class="modal-header-right">

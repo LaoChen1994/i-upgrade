@@ -1261,7 +1261,7 @@ export class UIController {
       <div class="modal-backdrop hidden interactive" id="modal-draft" role="dialog" aria-modal="true" aria-label="升级强化三选一">
         <div class="draft-shell modal-panel">
           <div class="draft-header">
-            <div class="draft-kicker mono" id="draft-kicker">升级强化 // LEVEL UP</div>
+            <div class="draft-kicker mono" id="draft-kicker">升级强化</div>
             <h2 class="draft-title" id="draft-title">升级强化 · 三选一</h2>
             <p class="draft-sub" id="draft-sub">选 1 张卡变强 · 凑齐同色 2 张或 4 张解锁大招特效！</p>
             <div class="draft-jackpot-banner hidden" id="draft-jackpot-banner" data-testid="draft-jackpot-banner"></div>
@@ -1283,7 +1283,7 @@ export class UIController {
         <div class="modal-shell modal-md">
           <div class="modal-header">
             <div>
-              <div class="modal-kicker mono">PAUSED // 游戏已暂停</div>
+              <div class="modal-kicker mono">战术暂停</div>
               <h2 class="modal-title">暂停与设置</h2>
             </div>
             <button type="button" class="icon-close-btn" data-action="resume-game" aria-label="继续游戏">✕</button>
@@ -1311,7 +1311,7 @@ export class UIController {
         <div class="modal-shell modal-lg guide-shell">
           <div class="modal-header">
             <div>
-              <div class="modal-kicker mono text-cyan">NEW RECRUIT PLAYBOOK // 新手速成手册</div>
+              <div class="modal-kicker mono">新手速成手册</div>
               <h2 class="modal-title">30 秒看懂《最后信标：地球余烬》全部玩法</h2>
             </div>
             <button type="button" class="icon-close-btn" data-action="close-guide" data-testid="btn-close-guide-x" aria-label="关闭指南">✕</button>
@@ -3676,10 +3676,10 @@ export class UIController {
     }
 
     const kickerMap: Record<typeof draft.source, string> = {
-      level_up: '升级奖励 // LEVEL UP',
-      relic: '遗物宝箱 // 高稀有度三选一',
-      starting_bonus: '开局福利 // 免费三选一',
-      golden_loot: '黄金宝藏虫掉落 // JACKPOT LOOT',
+      level_up: '等级提升',
+      relic: '遗物宝箱 · 高稀有度',
+      starting_bonus: '开局先遣强化',
+      golden_loot: '黄金宝藏虫爆装',
     };
 
     const titleMap: Record<typeof draft.source, string> = {
@@ -3689,7 +3689,7 @@ export class UIController {
       golden_loot: '黄金宝藏 · 欧皇三选二',
     };
 
-    this.draftKickerEl.textContent = kickerMap[draft.source] ?? '升级奖励 // LEVEL UP';
+    this.draftKickerEl.textContent = kickerMap[draft.source] ?? '等级提升';
     this.draftTitleEl.textContent = titleMap[draft.source] ?? '升级强化 · 三选一';
     this.draftSubEl.textContent = isJackpot
       ? `彩金降临！本轮可连选 ${picksTotal} 张强化卡 · 凑齐同色 2 张或 4 张解锁大招特效！`
