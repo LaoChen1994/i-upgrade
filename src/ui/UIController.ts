@@ -125,6 +125,7 @@ export class UIController {
   private lastAchievementToastId = '';
   private lastGearDropToastId = '';
   private lastBannerKey = '';
+  private lastWaveGradeKey = '';
   private lastInspectorMetaKey = '';
   private lastSpawnDirKey = '';
   private isDraggingSlider = false;
@@ -203,6 +204,10 @@ export class UIController {
   private comboCountEl!: HTMLElement;
   private comboTierEl!: HTMLElement;
   private comboBarFillEl!: HTMLElement;
+  private feverVignetteEl!: HTMLElement;
+  private feverPillEl!: HTMLElement;
+  private feverTimerEl!: HTMLElement;
+  private feverBarFillEl!: HTMLElement;
   private bossBarWrap!: HTMLElement;
   private bossNameEl!: HTMLElement;
   private bossCallsignEl!: HTMLElement;
@@ -311,6 +316,7 @@ export class UIController {
   private centerBannerEl!: HTMLElement;
   private centerBannerTitleEl!: HTMLElement;
   private centerBannerSubEl!: HTMLElement;
+  private waveGradeBannerEl!: HTMLElement;
   private bossIntroOverlayEl!: HTMLElement;
   private bossIntroDirEl!: HTMLElement;
   private bossIntroNameEl!: HTMLElement;
@@ -567,6 +573,9 @@ export class UIController {
 
       <!-- 2. IN-GAME TACTICAL HUD -->
       <section class="screen-hud hidden" id="screen-hud" aria-label="战术抬头显示">
+        <!-- V12.0 FEVER OVERDRIVE Screen-Edge Vignette (z-index: 8, non-blocking) -->
+        <div class="fever-vignette hidden" id="fever-vignette" data-testid="fever-vignette" aria-hidden="true"></div>
+
         <!-- Floating Damage & Pickup Numbers -->
         <div class="floating-layer" id="floating-layer" aria-hidden="true"></div>
 
@@ -686,6 +695,17 @@ export class UIController {
             </div>
             <div class="combo-decay-track">
               <div class="combo-decay-fill" id="hud-combo-bar"></div>
+            </div>
+          </div>
+
+          <!-- V12.0 FEVER OVERDRIVE Energy Pill (Hidden unless Fever is active) -->
+          <div class="fever-pill hidden" id="hud-fever-pill" data-testid="hud-fever-pill" aria-live="polite">
+            <div class="fever-pill-row">
+              <span class="fever-pill-label">🔥 狂热过载 · 暴击+25% 射速+25%</span>
+              <span class="fever-pill-timer mono" id="hud-fever-timer">8.0s</span>
+            </div>
+            <div class="fever-bar-track">
+              <div class="fever-bar-fill" id="hud-fever-bar"></div>
             </div>
           </div>
 
@@ -863,6 +883,9 @@ export class UIController {
           <div class="center-banner-sub" id="center-banner-sub"></div>
           <div class="center-banner-line"></div>
         </div>
+
+        <!-- V12.0 WAVE CLEAR S/A/B GRADE CELEBRATION CARD (Non-blocking, top-center) -->
+        <div class="wave-grade-banner hidden" id="wave-grade-banner" data-testid="wave-grade-banner" aria-live="polite"></div>
 
         <!-- BOTTOM-LEFT: Live Minimap Radar -->
         <div class="hud-bottom-left">
@@ -1368,6 +1391,10 @@ export class UIController {
     this.comboCountEl = q('#hud-combo-count');
     this.comboTierEl = q('#hud-combo-tier');
     this.comboBarFillEl = q('#hud-combo-bar');
+    this.feverVignetteEl = q('#fever-vignette');
+    this.feverPillEl = q('#hud-fever-pill');
+    this.feverTimerEl = q('#hud-fever-timer');
+    this.feverBarFillEl = q('#hud-fever-bar');
     this.bossBarWrap = q('#hud-boss-wrap');
     this.bossNameEl = q('#hud-boss-name');
     this.bossCallsignEl = q('#hud-boss-callsign');
@@ -1490,6 +1517,7 @@ export class UIController {
     this.centerBannerEl = q('#center-banner');
     this.centerBannerTitleEl = q('#center-banner-title');
     this.centerBannerSubEl = q('#center-banner-sub');
+    this.waveGradeBannerEl = q('#wave-grade-banner');
     this.bossIntroOverlayEl = q('#boss-intro-overlay');
     this.bossIntroDirEl = q('#boss-intro-dir');
     this.bossIntroNameEl = q('#boss-intro-name');
@@ -2257,6 +2285,11 @@ export class UIController {
       }
       if (isTitle) {
         this.clearFloatingNodes();
+        this.lastWaveGradeKey = '';
+        this.waveGradeBannerEl.classList.add('hidden');
+        this.feverVignetteEl.classList.add('hidden');
+        this.feverPillEl.classList.add('hidden');
+        this.comboBadgeEl.classList.remove('is-fever');
       }
 
       this.lastScreen = snapshot.screen;
@@ -2709,8 +2742,11 @@ export class UIController {
     }
 
     // Kill-Streak Combo Counter Badge (hidden when comboCount < 3)
+    const fever = snapshot.fever;
+    const isFeverActive = snapshot.screen === 'playing' && Boolean(fever?.active);
     const showCombo = snapshot.comboCount >= 3;
     this.comboBadgeEl.classList.toggle('hidden', !showCombo);
+    this.comboBadgeEl.classList.toggle('is-fever', isFeverActive);
     if (showCombo) {
       this.comboCountEl.textContent = `${snapshot.comboCount}× COMBO`;
       const tier = snapshot.comboTierLabel;
@@ -2722,6 +2758,18 @@ export class UIController {
       this.comboBadgeEl.classList.toggle('is-crimson', snapshot.comboCount >= 10);
       const comboPct = Math.max(0, Math.min(100, snapshot.comboTimerRatio * 100));
       this.comboBarFillEl.style.width = `${comboPct.toFixed(1)}%`;
+    }
+
+    // V12.0 FEVER OVERDRIVE Screen-Edge Vignette & Energy Pill
+    this.feverVignetteEl.classList.toggle('hidden', !isFeverActive);
+    this.feverPillEl.classList.toggle('hidden', !isFeverActive);
+    if (isFeverActive && fever) {
+      this.feverTimerEl.textContent = `${Math.max(0, fever.remainingSec).toFixed(1)}s`;
+      const feverPct =
+        fever.durationSec > 0
+          ? Math.max(0, Math.min(100, (fever.remainingSec / fever.durationSec) * 100))
+          : Math.max(0, Math.min(100, fever.meterRatio * 100));
+      this.feverBarFillEl.style.width = `${feverPct.toFixed(1)}%`;
     }
 
     // Boss Health Bar
@@ -3259,8 +3307,14 @@ export class UIController {
       this.bossLocatorEl.classList.remove('hidden');
     }
 
-    // Center Wave / Boss Alert Banner (hidden when modals or Boss Intro cover the screen)
-    const showBanner = snapshot.screen === 'playing' && !intro && Boolean(snapshot.bannerText);
+    // Center Wave / Boss Alert Banner (hidden when modals, Boss Intro, or Wave Grade card cover center)
+    const showBanner =
+      snapshot.screen === 'playing' &&
+      !intro &&
+      !snapshot.activeWaveGrade &&
+      Boolean(snapshot.bannerText);
+    this.centerBannerEl.style.marginTop =
+      snapshot.fever?.active ? '72px' : snapshot.comboCount >= 3 ? '36px' : '';
     const bKey = showBanner ? `${snapshot.bannerText}|${snapshot.bannerSubtext ?? ''}|${snapshot.bannerAccent}` : '';
     if (bKey !== this.lastBannerKey) {
       this.lastBannerKey = bKey;
@@ -3271,6 +3325,55 @@ export class UIController {
         this.centerBannerTitleEl.textContent = snapshot.bannerText ?? '';
         this.centerBannerSubEl.textContent = snapshot.bannerSubtext ?? '';
         this.centerBannerEl.classList.remove('hidden');
+      }
+    }
+
+    // V12.0 Wave Clear S / A / B Grade Celebration Card (Smart-diffed, hidden during modals)
+    const wg = snapshot.screen === 'playing' ? snapshot.activeWaveGrade : null;
+    const wgKey = wg
+      ? `${wg.waveNumber}|${wg.grade}|${wg.bonusScrap}|${wg.vacuumedPickups}`
+      : '';
+    if (wgKey !== this.lastWaveGradeKey) {
+      this.lastWaveGradeKey = wgKey;
+      if (!wg) {
+        this.waveGradeBannerEl.classList.add('hidden');
+      } else {
+        this.waveGradeBannerEl.classList.remove('grade-S', 'grade-A', 'grade-B');
+        this.waveGradeBannerEl.classList.add(`grade-${wg.grade}`);
+        const fallbackTitle =
+          wg.grade === 'S'
+            ? '★ 完美零伤守波！'
+            : wg.grade === 'A'
+              ? '稳健防线 · 优秀守波！'
+              : '防线守住 · 波次击退！';
+        const titleText = wg.title || fallbackTitle;
+        const chips: string[] = [];
+        if (wg.bonusScrap > 0) {
+          chips.push(
+            `<span class="wave-grade-chip is-scrap mono">+${Math.round(wg.bonusScrap)} 废料</span>`
+          );
+        }
+        if (wg.bonusChrono > 0) {
+          chips.push(
+            `<span class="wave-grade-chip is-chrono mono">+${Math.round(wg.bonusChrono)} 时空碎片</span>`
+          );
+        }
+        if (wg.vacuumedPickups > 0) {
+          chips.push(
+            `<span class="wave-grade-chip is-vacuum mono">🧲 全场吸取 ${wg.vacuumedPickups} 颗战利品</span>`
+          );
+        }
+        this.waveGradeBannerEl.innerHTML = `
+          <div class="wave-grade-stamp-wrap">
+            <span class="wave-grade-stamp mono" data-testid="wave-grade-rank">${escapeHtml(wg.grade)}</span>
+          </div>
+          <div class="wave-grade-body">
+            <div class="wave-grade-kicker mono">WAVE ${wg.waveNumber} CLEAR // 守波评级</div>
+            <div class="wave-grade-title">${escapeHtml(titleText)}</div>
+            ${chips.length > 0 ? `<div class="wave-grade-rewards">${chips.join('')}</div>` : ''}
+          </div>
+        `;
+        this.waveGradeBannerEl.classList.remove('hidden');
       }
     }
   }
@@ -3284,17 +3387,18 @@ export class UIController {
       activeIds.add(ft.id);
 
       let node = this.floatingNodes.get(ft.id);
-      const isCritPop = ft.scale >= 1.2 && ft.text.endsWith('!');
+      const isJuicy =
+        ft.scale >= 1.25 ||
+        ft.text.includes('!') ||
+        ft.text.includes('！') ||
+        ft.text.includes('连杀') ||
+        ft.text.includes('狂热') ||
+        ft.text.includes('完美');
       if (!node) {
         node = document.createElement('div');
-        node.className = 'float-text mono';
+        node.className = isJuicy ? 'float-text mono is-juicy' : 'float-text mono';
         node.textContent = ft.text;
         node.style.color = ft.color;
-        if (isCritPop) {
-          node.style.textShadow =
-            '0 0 10px rgba(250, 204, 21, 0.72), 0 2px 6px rgba(0, 0, 0, 0.94)';
-          node.style.fontWeight = '900';
-        }
         this.floatingLayerEl.appendChild(node);
         this.floatingNodes.set(ft.id, node);
       }
@@ -3302,7 +3406,7 @@ export class UIController {
       const progress = ft.duration > 0 ? Math.min(1, ft.age / ft.duration) : 0;
       const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35);
       let popMult = 1;
-      if (isCritPop) {
+      if (isJuicy) {
         if (progress < 0.13) {
           popMult = 0.62 + (progress / 0.13) * 0.66;
         } else if (progress < 0.28) {

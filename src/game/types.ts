@@ -204,6 +204,26 @@ export interface BossIntroSnapshot {
   progress: number; // 0..1
 }
 
+export interface FeverStateSnapshot {
+  active: boolean;
+  meterRatio: number;
+  remainingSec: number;
+  durationSec: number;
+  surgeCount: number;
+}
+
+export type WaveClearGrade = 'S' | 'A' | 'B';
+
+export interface WaveGradeBannerSnapshot {
+  waveNumber: number;
+  grade: WaveClearGrade;
+  title: string;
+  bonusScrap: number;
+  bonusChrono: number;
+  beaconDamageTaken: number;
+  vacuumedPickups: number;
+}
+
 export interface OnboardingProgressSnapshot {
   moved: boolean;
   builtTower: boolean;
@@ -379,10 +399,12 @@ export interface GameStateSnapshot {
   damagedTowerCount: number;
   repairAllTowersCost: number;
 
-  // Combat Combo & Living Wasteland (V3)
+  // Combat Combo, Fever Overdrive & Wave Grade (V3 / V12.0)
   comboCount: number;
   comboTimerRatio: number;
   comboTierLabel: string | null;
+  fever: FeverStateSnapshot;
+  activeWaveGrade: WaveGradeBannerSnapshot | null;
   guardiansRemaining: number;
 
   // Roguelike

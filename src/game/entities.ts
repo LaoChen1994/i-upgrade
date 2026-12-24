@@ -308,6 +308,7 @@ export interface GameDebugHook {
   spawnElite?(affix?: EliteAffixId): void;
   awakenVault?(vaultId?: string): boolean;
   testWave10ChainKill?(): { enemiesAfter: number; screen: string };
+  triggerFeverTest?(): void;
   getRenderStats?(): {
     calls: number;
     triangles: number;

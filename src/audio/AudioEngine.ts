@@ -109,7 +109,7 @@ export class AudioEngine {
   public playTeslaZap(): void { this.withCore((c) => c.playTeslaZap()); }
   public playCryoPulse(): void { this.withCore((c) => c.playCryoPulse()); }
   public playHit(crit = false): void { this.withCore((c) => c.playHit(crit)); }
-  public playEnemyDeath(isBoss = false): void { this.withCore((c) => c.playEnemyDeath(isBoss)); }
+  public playEnemyDeath(isBoss = false, comboCount = 0): void { this.withCore((c) => c.playEnemyDeath(isBoss, comboCount)); }
   public playMineHit(): void { this.withCore((c) => c.playMineHit()); }
   public playPickup(kind: 'scrap' | 'crystal' | 'xp' | 'heal' | string): void { this.withCore((c) => c.playPickup(kind)); }
   public playBuild(): void { this.withCore((c) => c.playBuild()); }
@@ -141,6 +141,9 @@ export class AudioEngine {
   public playBastionFire(): void { this.withCore((c) => c.playBastionFire()); }
   public playVaultAwaken(): void { this.withCore((c) => c.playVaultAwaken()); }
   public playVaultUnlock(): void { this.withCore((c) => c.playVaultUnlock()); }
+  public playComboMilestone(count: number): void { this.withCore((c) => c.playComboMilestone(count)); }
+  public playFeverStart(): void { this.withCore((c) => c.playFeverStart()); }
+  public playWaveGrade(grade: 'S' | 'A' | 'B'): void { this.withCore((c) => c.playWaveGrade(grade)); }
 
   public dispose(): void {
     this.disposed = true;

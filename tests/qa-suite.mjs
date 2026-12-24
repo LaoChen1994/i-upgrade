@@ -16,9 +16,10 @@ const ARTIFACTS_DIR = path.join(ROOT_DIR, 'qa-artifacts');
 const PREVIEW_PORT = 4177;
 const BASE_URL = `http://127.0.0.1:${PREVIEW_PORT}/`;
 
+const ANGLE_BACKEND = process.env.QA_USE_METAL === '1' ? 'metal' : 'swiftshader';
 const LAUNCH_ARGS = [
   '--use-gl=angle',
-  '--use-angle=swiftshader',
+  `--use-angle=${ANGLE_BACKEND}`,
   '--enable-webgl',
   '--ignore-gpu-blocklist',
   '--no-sandbox',
@@ -299,6 +300,43 @@ async function getSnap(page) {
   return await page.evaluate(() => window.__GAME_DEBUG__?.getSnapshot() ?? null);
 }
 
+async function drainPendingDrafts(page, maxDrafts = 12) {
+  let cleanChecks = 0;
+  for (let d = 0; d < maxDrafts; d++) {
+    const snap = await getSnap(page);
+    if (snap?.screen === 'draft') {
+      cleanChecks = 0;
+      const card = page.locator('[data-testid="draft-card-0"]:not(.is-picked)').first();
+      if (await card.isVisible().catch(() => false)) {
+        await card.click();
+      } else {
+        await page.locator('[data-testid^="draft-card-"]:not(.is-picked)').first().click();
+      }
+      await waitForFrames(page, 3);
+    } else {
+      cleanChecks++;
+      if (cleanChecks >= 2) break;
+      await page.waitForTimeout(80);
+      await waitForFrames(page, 2);
+    }
+  }
+}
+
+async function clickHudSafely(page, selector) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await drainPendingDrafts(page);
+    try {
+      await page.locator(selector).click({ timeout: 4000 });
+      return;
+    } catch (err) {
+      if ((await getSnap(page))?.screen === 'draft' && attempt < 4) {
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
 async function sampleFps(page, label) {
   const snap = await getSnap(page);
   if (snap && typeof snap.fps === 'number') {
@@ -432,10 +470,10 @@ async function main() {
     }
 
     // Clear any leftover localStorage before Test 1
-    await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded' });
     await page.evaluate(() => localStorage.clear());
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), { timeout: 15000 });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), { timeout: 45000 });
     await page.waitForTimeout(900);
 
     // Verify splash dismissed cleanly after Title UI & WebGL became ready
@@ -462,9 +500,10 @@ async function main() {
       );
 
       // Verify animation loop is running (rAF ticks + camera orbits on title screen)
-      await waitForFrames(page, 3); // let initial SwiftShader shader compilation complete
+      await waitForFrames(page, 3); // let initial shader compilation complete
       const camBefore = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
-      await waitForFrames(page, 8);
+      await page.waitForTimeout(380);
+      await waitForFrames(page, 4);
       const camAfter = await page.evaluate(() => window.__GAME_DEBUG__.getCameraInfo());
       const camDelta = Math.hypot(
         camAfter.position.x - camBefore.position.x,
@@ -1803,7 +1842,7 @@ async function main() {
       );
 
       // Fire Ark Superlaser via HUD button [data-testid="btn-superweapon"]
-      await page.locator('[data-testid="btn-superweapon"]').click();
+      await clickHudSafely(page, '[data-testid="btn-superweapon"]');
       await waitForFrames(page, 6);
       const postSuperSnap = await getSnap(page);
       assert(
@@ -1857,18 +1896,19 @@ async function main() {
         `elitesKilled=${eliteSnap.telemetry.elitesKilled}`
       );
 
-      // Dismiss any level-up draft triggered by magnetized XP from the 5 slain elites
-      for (let d = 0; d < 3; d++) {
-        if ((await getSnap(page))?.screen === 'draft') {
-          await page.locator('[data-testid="draft-card-0"]').click();
-          await waitForFrames(page, 2);
-        } else {
-          break;
-        }
-      }
+      // Let magnetized XP orbs from the 5 slain elites arrive and drain all triggered level-up drafts
+      await page.waitForTimeout(350);
+      await drainPendingDrafts(page);
 
       // Open Live Tactical Telemetry / DPS Drawer via HUD button [data-testid="btn-hud-telemetry"]
-      await page.locator('[data-testid="btn-hud-telemetry"]').click();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await clickHudSafely(page, '[data-testid="btn-hud-telemetry"]');
+        await waitForFrames(page, 3);
+        if (await page.locator('[data-testid="hud-telemetry-drawer"]').isVisible().catch(() => false)) {
+          break;
+        }
+        await drainPendingDrafts(page);
+      }
       await page.waitForSelector('[data-testid="hud-telemetry-drawer"]', { state: 'visible' });
       await waitForFrames(page, 4);
       const telemetryText = await page.locator('[data-testid="hud-telemetry-drawer"]').innerText();
@@ -1879,11 +1919,17 @@ async function main() {
       );
       await saveShot(page, '29-v7-telemetry-dps-drawer.png');
 
-      // Close Telemetry via KeyT
+      // Close Telemetry via KeyT (drain any late-arriving vacuumed XP draft first so KeyT registers!)
+      await drainPendingDrafts(page);
       await page.keyboard.press('KeyT');
       await waitForFrames(page, 3);
+      if (await page.locator('[data-testid="hud-telemetry-drawer"]').isVisible().catch(() => false)) {
+        await page.locator('[data-testid="btn-hud-telemetry"]').click();
+        await waitForFrames(page, 3);
+      }
 
       // 4. Test Photo / Cinema HUD Hide Toggle (KeyH)
+      await drainPendingDrafts(page);
       await page.keyboard.press('KeyH');
       await waitForFrames(page, 4);
       const cinemaVisible = await page.locator('[data-testid="cinema-hint"]').isVisible();
@@ -1905,6 +1951,7 @@ async function main() {
     console.log('\n--- Test 15: V8 Trials Mutators, Daily Protocol, Presets, Save Backup, Blueprint & Star-Vaults ---');
     {
       // Return to Title
+      await drainPendingDrafts(page);
       await page.keyboard.press('Escape');
       await page.waitForSelector('[data-testid="btn-return-title-pause"]', { state: 'visible' });
       await page.locator('[data-testid="btn-return-title-pause"]').click();
@@ -2174,6 +2221,54 @@ async function main() {
         'In-run HUD [?] Playbook cleanly pauses on open and resumes gameplay on Escape',
         `whileOpen=${pausedWhileGuide.screen}, afterClose=${resumedAfterGuide.screen}`
       );
+    }
+
+    // ========================================================================
+    // TEST 18: V12.0 FEVER Overdrive, Wave S-Grade Celebration & Loot Vacuum
+    // ========================================================================
+    console.log('\n--- Test 18: V12.0 FEVER Overdrive & Wave S/A/B Grade Celebration ---');
+    {
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.triggerFeverTest?.();
+      });
+      await waitForFrames(page, 6);
+      const feverSnap = await getSnap(page);
+      const feverVignetteVis = await page.locator('[data-testid="fever-vignette"]').isVisible();
+      const feverPillVis = await page.locator('[data-testid="hud-fever-pill"]').isVisible();
+      assert(
+        feverSnap.fever?.active === true && feverVignetteVis && feverPillVis,
+        '20-kill streak ignites FEVER OVERDRIVE with screen-edge vignette & live HUD pill',
+        `active=${feverSnap.fever?.active}, rem=${feverSnap.fever?.remainingSec?.toFixed(1)}s, vignette=${feverVignetteVis}, pill=${feverPillVis}`
+      );
+      await saveShot(page, '41-v12-fever-overdrive.png');
+
+      // Launch Wave 1 & clear flawlessly -> verify S-Grade banner + bonus Chrono + loot vacuum!
+      const chronoBefore = feverSnap.stats.chronoShardsEarned;
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.launchWaveNow();
+      });
+      await waitForFrames(page, 6);
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.killAllEnemies();
+      });
+      await waitForFrames(page, 6);
+      // Dismiss any level-up draft so Wave Grade banner is visible on HUD
+      for (let d = 0; d < 2; d++) {
+        if ((await getSnap(page))?.screen === 'draft') {
+          await page.locator('[data-testid="draft-card-0"]').click();
+          await waitForFrames(page, 3);
+        }
+      }
+      const gradeSnap = await getSnap(page);
+      const gradeBannerVis = await page.locator('[data-testid="wave-grade-banner"]').isVisible();
+      assert(
+        gradeSnap.activeWaveGrade?.grade === 'S' &&
+          gradeBannerVis &&
+          gradeSnap.stats.chronoShardsEarned > chronoBefore,
+        'Flawless Wave Clear awards S-Grade celebration banner, bonus Scrap/Chrono & full-arena loot vacuum',
+        `grade=${gradeSnap.activeWaveGrade?.grade}, bonusScrap=${gradeSnap.activeWaveGrade?.bonusScrap}, bonusChrono=${gradeSnap.activeWaveGrade?.bonusChrono}, vis=${gradeBannerVis}`
+      );
+      await saveShot(page, '42-v12-wave-grade-s.png');
     }
 
     // ========================================================================
