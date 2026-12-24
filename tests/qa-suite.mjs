@@ -840,6 +840,9 @@ async function main() {
         await waitForFrames(page, 2);
       }
 
+      // Drain any pre-existing level-up/relic draft so Night Wave combat runs unimpeded
+      await drainPendingDrafts(page);
+
       // Let Echo-7's Auto-Aim and forward towers engage the approaching Wave 1 swarm organically
       let combatSnap = await getSnap(page);
       const combatWallStart = Date.now();
@@ -1033,9 +1036,10 @@ async function main() {
       );
       await saveShot(page, '09-pause.png');
 
-      // Resume
+      // Resume (drain any late-arriving vacuumed Boss XP draft right after unpausing)
       await page.locator('[data-testid="btn-resume"]').click();
       await page.waitForTimeout(200);
+      await drainPendingDrafts(page);
       snap = await getSnap(page);
       assert(snap.screen === 'playing', 'Resume button returns cleanly to gameplay');
 
