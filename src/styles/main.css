@@ -212,7 +212,7 @@ textarea:focus-visible {
   left: 16px;
   right: 16px;
   height: 1px;
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.65), rgba(148, 163, 184, 0.14) 55%, transparent);
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.52), rgba(148, 163, 184, 0.14) 55%, transparent);
 }
 
 .tac-panel::after {
@@ -220,7 +220,22 @@ textarea:focus-visible {
   bottom: 0;
   width: 34px;
   height: 2px;
-  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.62));
+  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.48));
+}
+
+/* Solid high-contrast matte gunmetal plates for in-game combat HUD cards */
+.survivor-panel,
+.wave-panel,
+.resource-panel,
+.minimap-panel,
+.build-hotbar,
+.inspector-panel,
+.tutorial-card {
+  background: linear-gradient(180deg, rgba(15, 21, 33, 0.93) 0%, rgba(10, 14, 22, 0.92) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .btn {
@@ -1258,70 +1273,68 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  line-height: 1.2;
 }
 
 .bar-tag {
-  color: var(--text-secondary);
-  font-weight: 600;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .bar-num {
-  color: var(--text-primary);
-  font-weight: 700;
-  font-size: 11px;
+  color: #f8fafc;
+  font-weight: 800;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .bar-track {
   position: relative;
-  height: 7px;
-  background: rgba(8, 13, 24, 0.95);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  height: 10px;
+  border-radius: 3px;
+  background: rgba(5, 8, 15, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
   overflow: hidden;
-}
-
-/* Military-aerospace segmented gauge tick overlay */
-.bar-track::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(
-    90deg,
-    transparent 0 18px,
-    rgba(4, 7, 14, 0.48) 18px 20px
-  );
-  pointer-events: none;
 }
 
 .bar-fill {
   height: 100%;
   width: 100%;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
   transition: width 0.14s ease-out;
 }
 
+.bar-hp-track {
+  height: 12px;
+}
+
 .bar-hp-fill {
-  background: linear-gradient(90deg, #059669, #10b981 55%, #34d399);
+  background: linear-gradient(90deg, #059669 0%, #10b981 55%, #34d399 100%);
 }
 
 .bar-group.is-danger .bar-hp-fill {
-  background: linear-gradient(90deg, #dc2626, #f87171);
-  animation: pulseDanger 0.9s ease-in-out infinite;
+  background: linear-gradient(90deg, #dc2626 0%, #ef4444 55%, #f87171 100%);
+  animation: pulseDanger 0.85s ease-in-out infinite;
+}
+
+.bar-shield-track {
+  height: 9px;
 }
 
 .bar-shield-fill {
-  background: linear-gradient(90deg, #0284c7, #38bdf8 65%, #7dd3fc);
+  background: linear-gradient(90deg, #0284c7 0%, #0ea5e9 52%, #38bdf8 100%);
 }
 
 .bar-xp-track {
-  height: 4px;
-}
-
-.bar-xp-track::after {
-  display: none;
+  height: 5px;
 }
 
 .bar-xp-fill {
-  background: linear-gradient(90deg, #9333ea, #c084fc);
+  background: linear-gradient(90deg, #8b5cf6 0%, #c084fc 58%, #fbbf24 100%);
 }
 
 .biome-row {
@@ -1517,7 +1530,7 @@ textarea:focus-visible {
 }
 
 .wave-panel {
-  padding: 7px 12px;
+  padding: 8px 13px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1530,9 +1543,9 @@ textarea:focus-visible {
 }
 
 .wave-number {
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--cyan);
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #f8fafc;
   letter-spacing: 0.04em;
   white-space: nowrap;
 }
@@ -1540,7 +1553,7 @@ textarea:focus-visible {
 .wave-title {
   font-size: 13px;
   font-weight: 700;
-  color: var(--text-primary);
+  color: #cbd5e1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1548,37 +1561,39 @@ textarea:focus-visible {
 
 .phase-pill {
   margin-left: auto;
-  padding: 2px 7px;
+  padding: 2px 8px;
   border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 10.5px;
+  font-weight: 800;
   letter-spacing: 0.05em;
   white-space: nowrap;
 }
 
 .phase-pill.is-day {
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.58);
   color: #fde68a;
 }
 
 .phase-pill.is-night {
-  background: rgba(239, 68, 68, 0.2);
-  border: 1px solid rgba(239, 68, 68, 0.55);
-  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.26);
+  border: 1px solid rgba(248, 113, 113, 0.72);
+  color: #fee2e2;
 }
 
 .wave-progress-track {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.92);
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(5, 8, 15, 0.96);
+  border: 1px solid rgba(148, 163, 184, 0.22);
   overflow: hidden;
 }
 
 .wave-progress-fill {
   height: 100%;
   width: 100%;
-  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  background: linear-gradient(90deg, #d97706, #fbbf24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
   transition: width 0.14s linear;
 }
 
@@ -1594,15 +1609,16 @@ textarea:focus-visible {
 }
 
 .wave-status {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
   white-space: nowrap;
 }
 
 .spawn-dir {
-  font-size: 10px;
-  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  color: #94a3b8;
   white-space: nowrap;
 }
 
@@ -1838,7 +1854,7 @@ textarea:focus-visible {
   position: fixed;
   top: 12px;
   right: 12px;
-  width: 474px;
+  width: 468px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1849,51 +1865,91 @@ textarea:focus-visible {
   padding: 9px 11px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .res-top-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: nowrap;
+}
+
+.res-currency-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .res-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
+.res-pill {
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(5, 8, 15, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.res-pill-scrap {
+  border-color: rgba(251, 191, 36, 0.34);
+}
+
+.res-pill-crystal {
+  border-color: rgba(56, 189, 248, 0.34);
+}
+
 .res-label {
   font-size: 11px;
-  color: var(--text-secondary);
+  font-weight: 700;
+  color: #cbd5e1;
   white-space: nowrap;
 }
 
 .res-val {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 800;
+  line-height: 1.1;
   white-space: nowrap;
 }
 
+.res-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
 .score-item {
-  margin-left: auto;
+  margin-left: 0;
+}
+
+.score-val {
+  font-size: 12.5px;
+  color: #f8fafc;
 }
 
 .quick-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .fps-badge {
   font-size: 10px;
-  color: var(--text-muted);
-  margin-right: 2px;
+  font-weight: 700;
+  color: #64748b;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -2023,17 +2079,19 @@ textarea:focus-visible {
 .beacon-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
+  gap: 5px;
+  font-size: 12px;
   font-weight: 700;
+  color: #e2e8f0;
   white-space: nowrap;
   min-width: 0;
 }
 
 .beacon-hp-num {
-  font-size: 10.5px;
-  color: #bae6fd;
-  margin-left: 1px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  margin-left: 2px;
   white-space: nowrap;
 }
 
@@ -2106,11 +2164,11 @@ textarea:focus-visible {
 }
 
 .bar-beacon-track {
-  height: 8px;
+  height: 11px;
 }
 
 .bar-beacon-fill {
-  background: linear-gradient(90deg, #0284c7, #38bdf8, #7dd3fc);
+  background: linear-gradient(90deg, #0284c7 0%, #38bdf8 60%, #7dd3fc 100%);
 }
 
 .beacon-row.is-warn .bar-beacon-fill {
@@ -2704,7 +2762,7 @@ textarea:focus-visible {
 }
 
 .minimap-panel {
-  padding: 7px 8px 8px;
+  padding: 7px 8px 6px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2713,22 +2771,16 @@ textarea:focus-visible {
 .minimap-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  color: var(--text-secondary);
+  justify-content: space-between;
+  gap: 6px;
 }
 
 .minimap-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #e2e8f0;
   white-space: nowrap;
-}
-
-.minimap-legend {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .minimap-zoom-group {
@@ -2739,16 +2791,16 @@ textarea:focus-visible {
 }
 
 .minimap-zoom-btn {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 3px;
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  background: rgba(15, 23, 42, 0.88);
-  color: #bae6fd;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(5, 8, 15, 0.92);
+  color: #e2e8f0;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 800;
@@ -2768,35 +2820,66 @@ textarea:focus-visible {
   transform: scale(0.94);
 }
 
-.minimap-legend .dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
-
-.dot-enemy {
-  background: var(--crimson);
-}
-.dot-relic {
-  background: #facc15;
-}
-.dot-log {
-  background: var(--emerald);
-}
-.dot-relay {
-  background: var(--cyan);
-  border-radius: 1px !important;
-  transform: rotate(45deg);
-  box-shadow: 0 0 5px rgba(34, 211, 238, 0.75);
-}
-
 .minimap-canvas {
   display: block;
-  width: 148px;
-  height: 148px;
-  border: 1px solid rgba(56, 189, 248, 0.34);
-  background: #050912;
+  width: 156px;
+  height: 156px;
+  border-radius: 2px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: #070b12;
+}
+
+.minimap-legend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding-top: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.radar-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+}
+
+.radar-key .rk-tri {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+  border-bottom: 5.5px solid #e0f2fe;
+}
+
+.radar-key .rk-sq {
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  background: #38bdf8;
+  border-radius: 1px;
+}
+
+.radar-key .rk-dot {
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: #ff3b5c;
+}
+
+.radar-key .rk-hex {
+  display: inline-block;
+  width: 5.5px;
+  height: 5.5px;
+  background: #f59e0b;
+  transform: rotate(45deg);
+  border-radius: 1px;
 }
 
 /* --- BOTTOM-CENTER: Relay Capture + Weapons + Skills + 8-Tower Build Hotbar --- */
@@ -2977,24 +3060,26 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  height: 32px;
   padding: 2px 4px;
   clip-path: var(--chamfer-xs);
-  background: rgba(7, 11, 19, 0.9);
+  background: rgba(10, 14, 22, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(56, 189, 248, 0.26);
-  box-shadow: var(--shadow-panel);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .weapon-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 7px;
+  height: 26px;
+  padding: 0 7px;
   clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
   border: 1px solid transparent;
   background: transparent;
-  color: var(--text-secondary);
+  color: #94a3b8;
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
@@ -3003,21 +3088,21 @@ textarea:focus-visible {
 }
 
 .weapon-chip:hover {
-  color: var(--text-primary);
-  background: rgba(30, 41, 59, 0.75);
+  color: #f8fafc;
+  background: rgba(30, 41, 59, 0.78);
 }
 
 .weapon-chip.active {
-  color: #fff;
+  color: #ffffff;
   border-color: var(--weapon-accent, var(--cyan));
-  background: color-mix(in srgb, var(--weapon-accent, var(--cyan)) 22%, rgba(12, 20, 34, 0.95));
-  box-shadow: 0 0 12px color-mix(in srgb, var(--weapon-accent, var(--cyan)) 36%, transparent);
+  background: color-mix(in srgb, var(--weapon-accent, var(--cyan)) 24%, rgba(12, 20, 34, 0.96));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 12px color-mix(in srgb, var(--weapon-accent, var(--cyan)) 36%, transparent);
 }
 
 .weapon-icon {
   display: inline-flex;
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   color: var(--weapon-accent, var(--cyan));
   flex-shrink: 0;
 }
@@ -3032,11 +3117,13 @@ textarea:focus-visible {
   min-width: 16px;
   padding: 0 4px;
   font-size: 9.5px;
+  background: rgba(5, 8, 15, 0.94);
+  border-color: rgba(148, 163, 184, 0.36);
 }
 
 .weapon-chip.active kbd {
-  border-color: color-mix(in srgb, var(--weapon-accent, var(--cyan)) 65%, transparent);
-  color: #fff;
+  border-color: color-mix(in srgb, var(--weapon-accent, var(--cyan)) 70%, transparent);
+  color: #ffffff;
 }
 
 .skill-bar {
@@ -3051,14 +3138,16 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  height: 32px;
+  padding: 0 7px;
   clip-path: var(--chamfer-xs);
-  background: rgba(7, 11, 19, 0.88);
+  background: rgba(10, 14, 22, 0.92);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(148, 163, 184, 0.24);
-  color: var(--text-primary);
-  font-size: 10.5px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f1f5f9;
+  font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   flex-shrink: 0;
@@ -3068,7 +3157,7 @@ textarea:focus-visible {
 
 button.skill-chip:hover {
   border-color: var(--border-cyan);
-  background: rgba(16, 26, 44, 0.94);
+  background: rgba(18, 28, 46, 0.96);
   box-shadow: 0 0 14px rgba(56, 189, 248, 0.28);
   transform: translateY(-1px);
 }
@@ -3078,7 +3167,10 @@ button.skill-chip:active {
 }
 
 .skill-chip.is-ready {
-  border-color: rgba(56, 189, 248, 0.34);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(125, 211, 252, 0.24);
 }
 
 .skill-chip.is-aiming {
@@ -3089,7 +3181,12 @@ button.skill-chip:active {
 
 .skill-chip.is-active {
   border-color: var(--cyan);
-  background: rgba(14, 165, 233, 0.22);
+  background: rgba(14, 165, 233, 0.24);
+}
+
+.skill-chip.is-active .skill-cd {
+  color: #7dd3fc;
+  font-weight: 800;
 }
 
 .skill-cd-fill {
@@ -3098,7 +3195,7 @@ button.skill-chip:active {
   right: 0;
   bottom: 0;
   height: 0%;
-  background: rgba(2, 6, 23, 0.65);
+  background: rgba(2, 6, 23, 0.68);
   pointer-events: none;
   transition: height 0.1s linear;
 }
@@ -3107,8 +3204,9 @@ button.skill-chip:active {
   position: relative;
   z-index: 1;
   display: inline-flex;
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .skill-icon svg {
@@ -3124,16 +3222,29 @@ button.skill-chip:active {
   white-space: nowrap;
 }
 
+.skill-chip kbd {
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 9.5px;
+  background: rgba(5, 8, 15, 0.94);
+  border-color: rgba(148, 163, 184, 0.36);
+}
+
 .skill-cd {
   font-size: 10px;
-  color: var(--text-secondary);
-  min-width: 28px;
+  color: #94a3b8;
+  min-width: 0;
   text-align: right;
+}
+
+.skill-cd.is-ready-hide {
+  display: none;
 }
 
 .skill-cd.ready {
   color: var(--emerald);
-  font-weight: 700;
+  font-weight: 800;
 }
 
 /* Orbital Ark Superweapon Chip ([R] 天基裁决) */
@@ -3200,49 +3311,53 @@ button.skill-chip:active {
 .build-hotbar {
   display: flex;
   align-items: stretch;
-  gap: 5px;
+  gap: 6px;
   padding: 6px 8px;
 }
 
 .tower-slot {
   position: relative;
-  width: 78px;
-  padding: 6px 4px 5px;
+  width: 82px;
+  padding: 6px 5px 5px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 3px;
   clip-path: var(--chamfer-xs);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  border-top: 2px solid color-mix(in srgb, var(--tower-accent) 62%, transparent);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-top: 3px solid var(--tower-accent);
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--tower-accent) 10%, rgba(10, 16, 28, 0.92)),
-    rgba(7, 11, 20, 0.94)
+    color-mix(in srgb, var(--tower-accent) 12%, rgba(16, 23, 38, 0.95)),
+    rgba(9, 13, 22, 0.97)
   );
-  transition: transform 0.13s ease, border-color 0.13s ease, background 0.13s ease, opacity 0.13s ease;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.13s ease, border-color 0.13s ease, background 0.13s ease, box-shadow 0.13s ease, opacity 0.13s ease;
 }
 
 .tower-slot:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--tower-accent) 82%, transparent);
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--tower-accent) 84%, transparent);
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--tower-accent) 20%, rgba(12, 19, 34, 0.96)),
-    rgba(8, 13, 24, 0.96)
+    color-mix(in srgb, var(--tower-accent) 22%, rgba(18, 27, 44, 0.98)),
+    rgba(10, 15, 26, 0.98)
   );
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .tower-slot.selected {
-  transform: translateY(-3px);
+  transform: translateY(-4px);
   border-color: var(--tower-accent);
   border-top-color: var(--tower-accent);
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--tower-accent) 28%, rgba(12, 18, 32, 0.96)),
-    rgba(8, 14, 26, 0.98)
+    color-mix(in srgb, var(--tower-accent) 30%, rgba(18, 28, 46, 0.98)),
+    rgba(10, 16, 28, 0.98)
   );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--tower-accent) 75%, transparent);
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--tower-accent) 44%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--tower-accent) 80%, #ffffff);
 }
 
 .tower-slot.unaffordable {
@@ -3251,25 +3366,44 @@ button.skill-chip:active {
 
 .slot-hotkey {
   position: absolute;
-  top: 3px;
+  top: 4px;
   left: 4px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: rgba(5, 8, 15, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.34);
   font-size: 10px;
   font-weight: 800;
-  color: var(--text-secondary);
+  line-height: 1;
+  color: #e2e8f0;
+  z-index: 2;
 }
 
 .slot-discount {
   position: absolute;
-  top: 3px;
+  top: 4px;
   right: 4px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(5, 8, 15, 0.88);
   font-size: 9px;
   font-weight: 800;
   color: var(--emerald);
+  z-index: 2;
 }
 
 .slot-icon {
-  width: 24px;
-  height: 24px;
+  width: 38px;
+  height: 38px;
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(5, 8, 15, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.58);
   color: var(--tower-accent);
   display: flex;
   align-items: center;
@@ -3282,18 +3416,21 @@ button.skill-chip:active {
 }
 
 .slot-name {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f8fafc;
   white-space: nowrap;
+  line-height: 1.15;
 }
 
 .slot-costs {
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  line-height: 1.1;
 }
 
 .cost-scrap {
@@ -3301,12 +3438,19 @@ button.skill-chip:active {
 }
 
 .cost-crystal {
-  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: #64748b;
+}
+
+.cost-sep {
+  color: rgba(148, 163, 184, 0.55);
 }
 
 .cost-crystal em {
   font-style: normal;
-  color: var(--cyan);
+  color: #38bdf8;
 }
 
 /* --- BOTTOM-RIGHT: Inspector & Tutorial Card --- */
@@ -7195,14 +7339,38 @@ button.skill-chip:active {
 
   /* Compact HUD corners so 1280x720 has wide open central 3D sightlines */
   .hud-top-left {
-    width: 268px;
+    width: 266px;
     top: 10px;
     left: 10px;
   }
 
   .survivor-panel {
     padding: 8px 10px;
-    gap: 5px;
+    gap: 4px;
+  }
+
+  .bar-tag {
+    font-size: 10.5px;
+  }
+
+  .bar-num {
+    font-size: 11.5px;
+  }
+
+  .bar-hp-track {
+    height: 10px;
+  }
+
+  .bar-shield-track {
+    height: 8px;
+  }
+
+  .bar-xp-track {
+    height: 4px;
+  }
+
+  .bar-beacon-track {
+    height: 9px;
   }
 
   .hud-top-center {
@@ -7212,7 +7380,15 @@ button.skill-chip:active {
 
   .wave-panel {
     padding: 7px 11px;
-    gap: 5px;
+    gap: 4px;
+  }
+
+  .wave-number {
+    font-size: 12.5px;
+  }
+
+  .wave-status {
+    font-size: 11px;
   }
 
   .combo-badge {
@@ -7270,7 +7446,7 @@ button.skill-chip:active {
 
   .hud-telemetry-btn {
     height: 24px;
-    padding: 0 4px;
+    padding: 0 5px;
     gap: 3px;
     font-size: 10px;
   }
@@ -7292,17 +7468,28 @@ button.skill-chip:active {
     height: 24px;
   }
 
+  .res-pill {
+    padding: 2px 6px;
+  }
+
+  .res-currency-group {
+    gap: 4px;
+  }
+
   .res-label {
     font-size: 10px;
   }
 
   .res-val {
+    font-size: 13.5px;
+  }
+
+  .score-val {
     font-size: 11.5px;
   }
 
   .fps-badge {
-    font-size: 9px;
-    margin-right: 0;
+    font-size: 9.5px;
   }
 
   .quick-actions {
@@ -7330,7 +7517,11 @@ button.skill-chip:active {
 
   .resource-panel {
     padding: 8px 10px;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .res-meta-strip {
+    padding-top: 4px;
   }
 
   .beacon-label {
@@ -7338,7 +7529,7 @@ button.skill-chip:active {
   }
 
   .beacon-hp-num {
-    font-size: 10px;
+    font-size: 11px;
   }
 
   .btn-repair-all,
@@ -7359,7 +7550,7 @@ button.skill-chip:active {
   }
 
   .res-top-row {
-    gap: 4px;
+    gap: 5px;
   }
 
   .comms-toast {
@@ -7372,13 +7563,46 @@ button.skill-chip:active {
     bottom: 10px;
   }
 
-  .minimap-sector-word {
-    display: none;
+  .minimap-panel {
+    padding: 6px 7px 5px;
+    gap: 4px;
+  }
+
+  .minimap-title {
+    font-size: 10.5px;
+  }
+
+  .minimap-zoom-btn {
+    width: 16px;
+    height: 16px;
+    font-size: 11px;
   }
 
   .minimap-canvas {
-    width: 128px;
-    height: 128px;
+    width: 126px;
+    height: 126px;
+  }
+
+  .minimap-legend-bar {
+    font-size: 8.5px;
+    gap: 2px;
+  }
+
+  .radar-key {
+    gap: 2px;
+  }
+
+  .radar-key .rk-tri {
+    border-left-width: 2.5px;
+    border-right-width: 2.5px;
+    border-bottom-width: 4.5px;
+  }
+
+  .radar-key .rk-sq,
+  .radar-key .rk-dot,
+  .radar-key .rk-hex {
+    width: 4.5px;
+    height: 4.5px;
   }
 
   .hud-bottom-center {
@@ -7400,19 +7624,21 @@ button.skill-chip:active {
   }
 
   .weapon-bar {
-    padding: 2px;
+    height: 26px;
+    padding: 2px 3px;
     gap: 2px;
   }
 
   .weapon-chip {
-    padding: 3px 4px;
-    gap: 2px;
+    height: 20px;
+    padding: 0 5px;
+    gap: 3px;
     font-size: 9.5px;
   }
 
   .weapon-icon {
-    width: 11px;
-    height: 11px;
+    width: 14px;
+    height: 14px;
   }
 
   .weapon-chip kbd {
@@ -7427,15 +7653,16 @@ button.skill-chip:active {
   }
 
   .skill-chip {
-    padding: 3px 4px;
-    gap: 2.5px;
+    height: 26px;
+    padding: 0 5px;
+    gap: 3px;
     font-size: 9.5px;
     letter-spacing: -0.02em;
   }
 
   .skill-icon {
-    width: 12px;
-    height: 12px;
+    width: 14px;
+    height: 14px;
   }
 
   .skill-cd {
@@ -7461,18 +7688,28 @@ button.skill-chip:active {
     gap: 2px;
   }
 
+  .slot-hotkey {
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    font-size: 9px;
+  }
+
   .slot-icon {
-    width: 20px;
-    height: 20px;
+    width: 28px;
+    height: 28px;
+    padding: 2px;
+    border-radius: 5px;
   }
 
   .slot-name {
-    font-size: 9.5px;
-    letter-spacing: -0.02em;
+    font-size: 10px;
+    letter-spacing: -0.01em;
   }
 
   .slot-costs {
-    font-size: 9.5px;
+    font-size: 10px;
   }
 
   .hud-bottom-right {
@@ -7647,11 +7884,12 @@ button.skill-chip:active {
 }
 
 .wave-preview-row {
-  margin-top: 4px;
+  margin-top: 3px;
   padding-top: 4px;
-  border-top: 1px solid rgba(148, 163, 184, 0.14);
-  font-size: 11px;
-  color: #bae6fd;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #cbd5e1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7659,7 +7897,7 @@ button.skill-chip:active {
 
 .wave-preview-row.is-boss {
   color: #fca5a5;
-  font-weight: 700;
+  font-weight: 800;
 }
 
 /* ==========================================================================
@@ -8947,6 +9185,10 @@ button.skill-chip:active {
 }
 
 @media (max-width: 1360px), (max-height: 780px) {
+  .wave-preview-row {
+    font-size: 10.5px;
+  }
+
   .title-bounties-strip {
     padding: 5px 7px;
     gap: 4px;

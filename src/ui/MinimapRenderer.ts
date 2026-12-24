@@ -20,10 +20,13 @@ const DIRECTION_ANGLES: Record<SpawnDirection, number> = {
 export class MinimapRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
-  private cssSize = 148;
+  private cssSize = 156;
   private dpr = 1;
   private sweepAngle = 0;
   private lastDrawMs = 0;
+  private lastPlayerX: number | null = null;
+  private lastPlayerZ: number | null = null;
+  private playerHeading = -Math.PI / 2;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -33,7 +36,7 @@ export class MinimapRenderer {
 
   public syncResolution(): void {
     const rect = this.canvas.getBoundingClientRect();
-    const nextSize = rect.width > 32 ? Math.round(rect.width) : 148;
+    const nextSize = rect.width > 32 ? Math.round(rect.width) : 156;
     const nextDpr = Math.min(2, window.devicePixelRatio || 1);
 
     if (
@@ -62,168 +65,147 @@ export class MinimapRenderer {
     const half = size / 2;
     const arenaHalf = GAME_CONSTANTS.arenaHalfSize;
     const scale = (half - 7) / arenaHalf;
+    const isNight = snapshot.phase === 'night';
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
     ctx.clearRect(0, 0, size, size);
 
-    // Base obsidian radar background
-    ctx.fillStyle = '#050912';
+    // 1. Clean matte dark slate tactical canvas (zero noisy rainbow quadrant tint)
+    ctx.fillStyle = '#070b12';
     ctx.fillRect(0, 0, size, size);
 
-    // 4 Biome quadrant fills (+X=East, -X=West, -Z=North(up), +Z=South(down))
-    // NW: Ashen Flats (Amber tint)
-    ctx.fillStyle = 'rgba(251, 146, 60, 0.08)';
-    ctx.fillRect(0, 0, half, half);
-    // NE: Crystal Crater (Cyan tint)
-    ctx.fillStyle = 'rgba(34, 211, 238, 0.09)';
-    ctx.fillRect(half, 0, half, half);
-    // SW: Sunken Relay (Sky Blue tint)
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.07)';
-    ctx.fillRect(0, half, half, half);
-    // SE: Obsidian Rift (Crimson tint)
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.1)';
-    ctx.fillRect(half, half, half, half);
-
-    // Subtle radar sweep cone + bright leading scanline
-    const isNight = snapshot.phase === 'night';
+    // Subtle radar sweep wedge (alpha 0.06 day / 0.07 night)
     ctx.save();
     ctx.translate(half, half);
-    const sweepR = half * 1.15;
+    const sweepR = half - 5;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, sweepR, this.sweepAngle - 0.52, this.sweepAngle);
+    ctx.arc(0, 0, sweepR, this.sweepAngle - 0.5, this.sweepAngle);
     ctx.closePath();
-    ctx.fillStyle = isNight ? 'rgba(239, 68, 68, 0.1)' : 'rgba(56, 189, 248, 0.11)';
+    ctx.fillStyle = isNight ? 'rgba(255, 59, 92, 0.07)' : 'rgba(56, 189, 248, 0.06)';
     ctx.fill();
 
-    // Bright leading edge laser
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(Math.cos(this.sweepAngle) * (half - 4), Math.sin(this.sweepAngle) * (half - 4));
-    ctx.strokeStyle = isNight ? 'rgba(248, 113, 113, 0.55)' : 'rgba(125, 211, 252, 0.6)';
-    ctx.lineWidth = 1.25;
+    ctx.lineTo(Math.cos(this.sweepAngle) * sweepR, Math.sin(this.sweepAngle) * sweepR);
+    ctx.strokeStyle = isNight ? 'rgba(255, 59, 92, 0.34)' : 'rgba(125, 211, 252, 0.28)';
+    ctx.lineWidth = 1;
     ctx.stroke();
     ctx.restore();
 
-    // Diagonal 45-deg bearing lines (ultra-subtle military radar)
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+    // Subtle 4-sector hairline crosshairs
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.10)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(8, 8);
-    ctx.lineTo(size - 8, size - 8);
-    ctx.moveTo(size - 8, 8);
-    ctx.lineTo(8, size - 8);
+    ctx.moveTo(half, 10);
+    ctx.lineTo(half, half - 8);
+    ctx.moveTo(half, half + 8);
+    ctx.lineTo(half, size - 10);
+    ctx.moveTo(10, half);
+    ctx.lineTo(half - 8, half);
+    ctx.moveTo(half + 8, half);
+    ctx.lineTo(size - 10, half);
     ctx.stroke();
 
-    // Quadrant crosshairs with center gap
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(half, 12);
-    ctx.lineTo(half, half - 7);
-    ctx.moveTo(half, half + 7);
-    ctx.lineTo(half, size - 12);
-    ctx.moveTo(12, half);
-    ctx.lineTo(half - 7, half);
-    ctx.moveTo(half + 7, half);
-    ctx.lineTo(size - 12, half);
-    ctx.stroke();
-
-    // Concentric range rings (Beacon Plateau + Mid Ring + Outer Rim)
+    // ONE crisp Outpost Dawn safe-zone ring with subtle fill
     const plateauR = GAME_CONSTANTS.beaconPlateauRadius * scale;
-    const midR = arenaHalf * 0.48 * scale;
-    const outerR = arenaHalf * 0.82 * scale;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+    ctx.beginPath();
+    ctx.arc(half, half, plateauR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.34)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.arc(half, half, plateauR, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.setLineDash([2, 3]);
-    ctx.beginPath();
-    ctx.arc(half, half, midR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
-    ctx.setLineDash([4, 4]);
+    // ONE clean outer tactical boundary ring
+    const outerR = half - 6;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.arc(half, half, outerR, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.setLineDash([]);
 
-    // 12 precision degree ticks along outer radar ring
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
-    ctx.lineWidth = 1;
-    for (let t = 0; t < 12; t++) {
-      const a = (t * Math.PI) / 6;
-      const r0 = outerR - 2.5;
-      const r1 = outerR + 2.5;
-      ctx.beginPath();
-      ctx.moveTo(half + Math.cos(a) * r0, half + Math.sin(a) * r0);
-      ctx.lineTo(half + Math.cos(a) * r1, half + Math.sin(a) * r1);
-      ctx.stroke();
-    }
-
-    // Incoming spawn direction threat arcs on radar rim
+    // Incoming spawn-direction warning arcs on the outer rim (3px thick crimson night / amber day)
     const pulse = 0.55 + 0.45 * Math.sin(now * 0.006);
     if (snapshot.spawnDirections.length > 0) {
-      const arcColor =
-        snapshot.phase === 'night'
-          ? `rgba(239, 68, 68, ${0.5 + 0.4 * pulse})`
-          : `rgba(245, 158, 11, ${0.4 + 0.35 * pulse})`;
-      ctx.strokeStyle = arcColor;
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = isNight
+        ? `rgba(255, 59, 92, ${0.68 + 0.32 * pulse})`
+        : `rgba(245, 158, 11, ${0.58 + 0.34 * pulse})`;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
       for (const dir of snapshot.spawnDirections) {
         const ang = DIRECTION_ANGLES[dir];
         ctx.beginPath();
-        ctx.arc(half, half, half - 4, ang - 0.24, ang + 0.24);
+        ctx.arc(half, half, half - 3.5, ang - 0.25, ang + 0.25);
         ctx.stroke();
       }
+      ctx.lineCap = 'butt';
     }
 
-    const toX = (wx: number): number => Math.max(4, Math.min(size - 4, half + wx * scale));
-    const toY = (wz: number): number => Math.max(4, Math.min(size - 4, half + wz * scale));
+    const toX = (wx: number): number => Math.max(5, Math.min(size - 5, half + wx * scale));
+    const toY = (wz: number): number => Math.max(5, Math.min(size - 5, half + wz * scale));
 
-    // Layered blip rendering so important units stay legible on top
-    // Pass 1: Resources
-    for (let i = 0; i < snapshot.blips.length; i++) {
-      const b = snapshot.blips[i];
-      if (b.kind === 'scrap') {
-        ctx.fillStyle = b.color || '#f59e0b';
-        ctx.fillRect(toX(b.x) - 1.3, toY(b.z) - 1.3, 2.6, 2.6);
-      } else if (b.kind === 'crystal') {
-        const x = toX(b.x);
-        const y = toY(b.z);
-        ctx.fillStyle = b.color || '#22d3ee';
-        ctx.beginPath();
-        ctx.moveTo(x, y - 2.2);
-        ctx.lineTo(x + 2, y);
-        ctx.lineTo(x, y + 2.2);
-        ctx.lineTo(x - 2, y);
-        ctx.closePath();
-        ctx.fill();
+    // =========================================================================
+    // STRICT 5-PASS VISUAL HIERARCHY (ZERO DOT CONFETTI)
+    // =========================================================================
+
+    // Pass 1: Minor Resources (scrap, crystal)
+    // SKIP completely during Night combat so threats pop with 100% clarity.
+    // Ultra-subtle muted terrain markers during Day only.
+    if (!isNight) {
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      for (let i = 0; i < snapshot.blips.length; i++) {
+        const b = snapshot.blips[i];
+        if (b.kind === 'scrap') {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(toX(b.x) - 0.75, toY(b.z) - 0.75, 1.5, 1.5);
+        } else if (b.kind === 'crystal') {
+          const x = toX(b.x);
+          const y = toY(b.z);
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.moveTo(x, y - 1.5);
+          ctx.lineTo(x + 1.5, y);
+          ctx.lineTo(x, y + 1.5);
+          ctx.lineTo(x - 1.5, y);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
+      ctx.restore();
     }
 
-    // Pass 2: Relics, Field Logs & World Energy Relays (pulsing POIs)
+    // Pass 2: Strategic POIs (relic, field_log, relay)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'relic' || b.kind === 'field_log') {
         const x = toX(b.x);
         const y = toY(b.z);
-        const color = b.kind === 'relic' ? '#facc15' : '#2dd4bf';
-        ctx.strokeStyle = color;
-        ctx.globalAlpha = 0.35 + 0.45 * pulse;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.arc(x, y, 3.6 + pulse * 1.8, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.save();
+        ctx.globalAlpha = isNight ? 0.45 : 0.92;
+        ctx.strokeStyle = '#05080f';
+        ctx.lineWidth = 1.1;
+        if (b.kind === 'relic') {
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.moveTo(x, y - 2.6);
+          ctx.lineTo(x + 2.6, y);
+          ctx.lineTo(x, y + 2.6);
+          ctx.lineTo(x - 2.6, y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = '#2dd4bf';
+          ctx.fillRect(x - 2.1, y - 2.1, 4.2, 4.2);
+          ctx.strokeRect(x - 2.1, y - 2.1, 4.2, 4.2);
+        }
+        ctx.restore();
       } else if (b.kind === 'relay') {
         const x = toX(b.x);
         const y = toY(b.z);
@@ -237,145 +219,160 @@ export class MinimapRenderer {
             break;
           }
         }
-        const color = b.color || (isCaptured ? '#22d3ee' : '#f59e0b');
-        const outerR = 4.6 + pulse * 2.2;
+        const color = isCaptured ? '#22d3ee' : '#f59e0b';
+        const hexR = 5.0;
 
-        // Pulsing outer hexagonal beacon halo
         ctx.save();
-        ctx.strokeStyle = color;
-        ctx.globalAlpha = isCaptured ? 0.5 + 0.42 * pulse : 0.45 + 0.5 * pulse;
-        ctx.lineWidth = 1.5;
+        // Dark-outlined hollow hex-tower emblem
         ctx.beginPath();
         for (let k = 0; k < 6; k++) {
           const ang = (k * Math.PI) / 3 - Math.PI / 6;
-          const px = x + Math.cos(ang) * outerR;
-          const py = y + Math.sin(ang) * outerR;
+          const px = x + Math.cos(ang) * hexR;
+          const py = y + Math.sin(ang) * hexR;
           if (k === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
         ctx.closePath();
+        ctx.fillStyle = 'rgba(7, 11, 18, 0.88)';
+        ctx.fill();
+        ctx.strokeStyle = '#05080f';
+        ctx.lineWidth = 3.0;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
 
-        // Prominent diamond/hex core
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.moveTo(x, y - 3.6);
-        ctx.lineTo(x + 3.4, y);
-        ctx.lineTo(x, y + 3.6);
-        ctx.lineTo(x - 3.4, y);
-        ctx.closePath();
-        ctx.fill();
-
-        // Crisp center spark
+        // Single clean center dot
         ctx.fillStyle = isCaptured ? '#ecfeff' : '#fef3c7';
         ctx.beginPath();
-        ctx.arc(x, y, 1.35, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
     }
 
-    // Pass 3: Towers, Autonomous Drones & Beacon
+    // Pass 3: Outpost Dawn Defense Perimeter (drone, tower, beacon)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
-      if (b.kind === 'tower') {
+      if (b.kind === 'drone') {
+        const x = toX(b.x);
+        const y = toY(b.z);
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = '#67e8f9';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (b.kind === 'tower') {
         const x = toX(b.x);
         const y = toY(b.z);
         ctx.fillStyle = b.color || '#38bdf8';
-        ctx.fillRect(x - 2, y - 2, 4, 4);
-      } else if (b.kind === 'drone') {
-        const x = toX(b.x);
-        const y = toY(b.z);
-        ctx.fillStyle = 'rgba(45, 212, 191, 0.34)';
-        ctx.beginPath();
-        ctx.arc(x, y, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = b.color || '#2dd4bf';
-        ctx.beginPath();
-        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.strokeStyle = '#04070d';
+        ctx.lineWidth = 1.1;
+        ctx.fillRect(x - 1.9, y - 1.9, 3.8, 3.8);
+        ctx.strokeRect(x - 1.9, y - 1.9, 3.8, 3.8);
       } else if (b.kind === 'beacon') {
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-        ctx.lineWidth = 1.4;
+        const octR = 5.5;
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = '#38bdf8';
-        ctx.beginPath();
-        ctx.moveTo(x, y - 4);
-        ctx.lineTo(x + 4, y);
-        ctx.lineTo(x, y + 4);
-        ctx.lineTo(x - 4, y);
+        for (let k = 0; k < 8; k++) {
+          const ang = (k * Math.PI) / 4 + Math.PI / 8;
+          const px = x + Math.cos(ang) * octR;
+          const py = y + Math.sin(ang) * octR;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
         ctx.closePath();
+        ctx.fillStyle = '#38bdf8';
         ctx.fill();
+        ctx.strokeStyle = '#04070d';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Crisp white center core dot
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(x, y, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
 
-    // Pass 4: Enemies & Bosses (High-contrast glowing blips)
+    // Pass 4: Combat Threats (enemy, boss, golden_loot)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'enemy') {
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.32)';
+        ctx.fillStyle = '#ff3b5c';
+        ctx.strokeStyle = '#05080f';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+        ctx.arc(x, y, 2.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = b.color || '#ff4757';
-        ctx.beginPath();
-        ctx.arc(x, y, 1.9, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.stroke();
       } else if (b.kind === 'boss') {
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + 0.5 * pulse})`;
+        ctx.save();
+        // Single crisp pulsing outer warning ring
+        ctx.strokeStyle = `rgba(255, 59, 92, ${0.52 + 0.45 * pulse})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.arc(x, y, 6.2 + pulse * 2.5, 0, Math.PI * 2);
+        ctx.arc(x, y, 7.6 + pulse * 2.2, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = '#ff2a55';
+
+        // Large crimson-gold omega diamond (6px)
         ctx.beginPath();
-        ctx.moveTo(x, y - 4.8);
-        ctx.lineTo(x + 4.8, y);
-        ctx.lineTo(x, y + 4.8);
-        ctx.lineTo(x - 4.8, y);
+        ctx.moveTo(x, y - 6);
+        ctx.lineTo(x + 6, y);
+        ctx.lineTo(x, y + 6);
+        ctx.lineTo(x - 6, y);
         ctx.closePath();
+        ctx.fillStyle = '#ff2a55';
         ctx.fill();
+        ctx.strokeStyle = '#05080f';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Gold inner bezel
+        ctx.beginPath();
+        ctx.moveTo(x, y - 4.1);
+        ctx.lineTo(x + 4.1, y);
+        ctx.lineTo(x, y + 4.1);
+        ctx.lineTo(x - 4.1, y);
+        ctx.closePath();
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Bright #fef08a core
         ctx.fillStyle = '#fef08a';
         ctx.beginPath();
-        ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.8, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
     }
 
-    // Pass 4b: Golden Loot Scarab (Bright pulsing gold star/diamond on top of enemies)
+    // Pass 4b: Golden Loot Scarab (Gleaming gold 4-point star)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'golden_loot') {
         const x = toX(b.x);
         const y = toY(b.z);
-        const outerHaloR = 5.6 + pulse * 2.8;
         ctx.save();
-        ctx.strokeStyle = `rgba(253, 224, 71, ${0.5 + 0.45 * pulse})`;
-        ctx.lineWidth = 1.7;
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.42 + 0.42 * pulse})`;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(x, y, outerHaloR, 0, Math.PI * 2);
+        ctx.arc(x, y, 6.4 + pulse * 1.8, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.34)';
         ctx.beginPath();
-        ctx.arc(x, y, 5.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        // 4-point golden star / faceted diamond
-        ctx.fillStyle = b.color || '#fde047';
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        const outerStar = 5.0;
+        const outerStar = 5.5;
         const innerStar = 2.0;
         for (let k = 0; k < 8; k++) {
           const ang = (k * Math.PI) / 4 - Math.PI / 2;
@@ -386,63 +383,88 @@ export class MinimapRenderer {
           else ctx.lineTo(px, py);
         }
         ctx.closePath();
+        ctx.fillStyle = '#fde047';
         ctx.fill();
+        ctx.strokeStyle = '#05080f';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
         ctx.fillStyle = '#fffbeb';
         ctx.beginPath();
-        ctx.arc(x, y, 1.4, 0, Math.PI * 2);
+        ctx.arc(x, y, 1.3, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
     }
 
-    // Pass 5: Player (Echo-7) on top
+    // Pass 5: Player Mech (Topmost! Unmistakable bright white-cyan directional chevron)
     for (let i = 0; i < snapshot.blips.length; i++) {
       const b = snapshot.blips[i];
       if (b.kind === 'player') {
+        if (this.lastPlayerX !== null && this.lastPlayerZ !== null) {
+          const dx = b.x - this.lastPlayerX;
+          const dz = b.z - this.lastPlayerZ;
+          if (dx * dx + dz * dz > 0.0025) {
+            this.playerHeading = Math.atan2(dz, dx);
+          }
+        }
+        this.lastPlayerX = b.x;
+        this.lastPlayerZ = b.z;
+
         const x = toX(b.x);
         const y = toY(b.z);
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+
+        ctx.save();
+        // Crisp cyan outer halo
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.24)';
         ctx.beginPath();
-        ctx.arc(x, y, 6.2, 0, Math.PI * 2);
+        ctx.arc(x, y, 7.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(x, y, 3.2, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = 1;
         ctx.stroke();
+
+        // Directional arrowhead / chevron (5.5px) with thick #040812 outline
+        ctx.translate(x, y);
+        ctx.rotate(this.playerHeading);
+        ctx.beginPath();
+        ctx.moveTo(5.6, 0);
+        ctx.lineTo(-4.4, 4.1);
+        ctx.lineTo(-2.2, 0);
+        ctx.lineTo(-4.4, -4.1);
+        ctx.closePath();
+        ctx.strokeStyle = '#040812';
+        ctx.lineWidth = 2.2;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fill();
+        ctx.restore();
       }
     }
 
-    // Crisp inner corner tactical reticle ticks
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.5)';
-    ctx.lineWidth = 1.2;
-    const bLen = 8;
+    // Subtle corner brackets
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
+    ctx.lineWidth = 1.1;
+    const bLen = 7;
     const pad = 3;
     ctx.beginPath();
-    // TL
     ctx.moveTo(pad, pad + bLen);
     ctx.lineTo(pad, pad);
     ctx.lineTo(pad + bLen, pad);
-    // TR
     ctx.moveTo(size - pad - bLen, pad);
     ctx.lineTo(size - pad, pad);
     ctx.lineTo(size - pad, pad + bLen);
-    // BL
     ctx.moveTo(pad, size - pad - bLen);
     ctx.lineTo(pad, size - pad);
     ctx.lineTo(pad + bLen, size - pad);
-    // BR
     ctx.moveTo(size - pad - bLen, size - pad);
     ctx.lineTo(size - pad, size - pad);
     ctx.lineTo(size - pad, size - pad - bLen);
     ctx.stroke();
 
-    // Cardinal labels (N/S/E/W)
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
+    // Subtle cardinal bearings (N/S/E/W)
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.56)';
     ctx.font = '800 8px "JetBrains Mono", ui-monospace, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';

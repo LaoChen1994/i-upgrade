@@ -75,6 +75,17 @@ const PLAIN_DIFFICULTY_DESCRIPTIONS: Record<DifficultyId, string> = {
   endless_rush: '开局送三选一 · 爽快节奏 · 碎片 ×1.6',
 };
 
+const TOWER_SHORT_NAMES: Record<TowerId, string> = {
+  pulse_turret: '脉冲机枪',
+  plasma_mortar: '迫击炮',
+  cryo_pylon: '冰霜塔',
+  arc_tesla: '闪电塔',
+  alloy_wall: '防爆墙',
+  solar_collector: '发电塔',
+  railgun_spire: '轨道炮',
+  drone_hub: '无人机',
+};
+
 type TitleDrawer = 'armory' | 'trials' | 'hangar' | 'codex' | 'settings' | null;
 
 interface TowerSlotRefs {
@@ -770,22 +781,19 @@ export class UIController {
         <div class="hud-top-right">
           <div class="tac-panel resource-panel interactive">
             <div class="res-top-row">
-              <div class="res-item" title="废金属：用于建造与维修防御塔">
-                <span class="inline-icon text-amber">${UI_ICONS.scrap}</span>
-                <span class="res-label">废料</span>
-                <span class="res-val mono text-amber" id="hud-scrap" data-testid="hud-scrap">160</span>
-              </div>
-              <div class="res-item" title="以太晶核：用于建造高阶炮塔与升级">
-                <span class="inline-icon text-cyan">${UI_ICONS.crystal}</span>
-                <span class="res-label">晶核</span>
-                <span class="res-val mono text-cyan" id="hud-crystal" data-testid="hud-crystal">25</span>
-              </div>
-              <div class="res-item score-item" title="本局战绩积分">
-                <span class="res-label">积分</span>
-                <span class="res-val mono" id="hud-score">0</span>
+              <div class="res-currency-group">
+                <div class="res-item res-pill res-pill-scrap" title="废金属：用于建造与维修防御塔">
+                  <span class="inline-icon text-amber">${UI_ICONS.scrap}</span>
+                  <span class="res-label">废料</span>
+                  <span class="res-val mono text-amber" id="hud-scrap" data-testid="hud-scrap">160</span>
+                </div>
+                <div class="res-item res-pill res-pill-crystal" title="以太晶核：用于建造高阶炮塔与升级">
+                  <span class="inline-icon text-cyan">${UI_ICONS.crystal}</span>
+                  <span class="res-label">晶核</span>
+                  <span class="res-val mono text-cyan" id="hud-crystal" data-testid="hud-crystal">25</span>
+                </div>
               </div>
               <div class="quick-actions">
-                <span class="fps-badge mono" id="hud-fps">60 FPS</span>
                 <button type="button" class="hud-telemetry-btn" id="btn-hud-telemetry" data-action="toggle-telemetry" data-testid="btn-hud-telemetry" title="实时战术战报与 DPS 统计 (T)" aria-label="打开实时战报" aria-pressed="false">
                   <span>战报</span>
                   <kbd>T</kbd>
@@ -805,6 +813,14 @@ export class UIController {
                   ${UI_ICONS.pause}
                 </button>
               </div>
+            </div>
+
+            <div class="res-meta-strip">
+              <div class="res-item score-item" title="本局战绩积分">
+                <span class="res-label">积分</span>
+                <span class="res-val score-val mono" id="hud-score">0</span>
+              </div>
+              <span class="fps-badge mono" id="hud-fps">60 FPS</span>
             </div>
 
             <div class="beacon-row" id="hud-beacon-card">
@@ -936,20 +952,20 @@ export class UIController {
         <!-- BOTTOM-LEFT: Live Minimap Radar -->
         <div class="hud-bottom-left">
           <div class="tac-panel minimap-panel interactive">
-            <div class="minimap-head mono">
-              <span class="minimap-title"><span class="minimap-sector-word">SECTOR </span>RADAR</span>
-              <span class="minimap-legend">
-                <i class="dot dot-enemy" title="敌军"></i>
-                <i class="dot dot-relic" title="遗物"></i>
-                <i class="dot dot-log" title="日志"></i>
-                <i class="dot dot-relay" title="能源中继站"></i>
-              </span>
+            <div class="minimap-head">
+              <span class="minimap-title">战区雷达</span>
               <span class="minimap-zoom-group">
                 <button type="button" class="minimap-zoom-btn" data-action="zoom-in" data-testid="btn-zoom-in" title="拉近视野 (+)" aria-label="拉近视野">+</button>
                 <button type="button" class="minimap-zoom-btn" data-action="zoom-out" data-testid="btn-zoom-out" title="拉远视野 (-)" aria-label="拉远视野">-</button>
               </span>
             </div>
-            <canvas class="minimap-canvas" id="minimap-canvas" width="148" height="148"></canvas>
+            <canvas class="minimap-canvas" id="minimap-canvas" width="156" height="156"></canvas>
+            <div class="minimap-legend-bar" aria-label="雷达图例">
+              <span class="radar-key"><i class="rk-tri"></i>我方</span>
+              <span class="radar-key"><i class="rk-sq"></i>炮塔</span>
+              <span class="radar-key"><i class="rk-dot"></i>敌军</span>
+              <span class="radar-key"><i class="rk-hex"></i>中继</span>
+            </div>
           </div>
         </div>
 
@@ -1014,12 +1030,7 @@ export class UIController {
 
               <button type="button" class="skill-chip skill-superweapon" id="btn-skill-superweapon" data-action="trigger-superweapon" data-testid="btn-superweapon" title="天基裁决 (R)：蓄能至 100% 后召唤方舟轨道净空光束（未选中炮塔时按 R 释放）">
                 <div class="superweapon-fill" id="skill-superweapon-fill"></div>
-                <span class="skill-icon superweapon-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 2v5M12 17v5M4.9 4.9l3.2 3.2M15.9 15.9l3.2 3.2M2 12h5M17 12h5M4.9 19.1l3.2-3.2M15.9 8.1l3.2-3.2"/>
-                    <circle cx="12" cy="12" r="3.4" fill="currentColor" stroke="none"/>
-                  </svg>
-                </span>
+                <span class="skill-icon superweapon-icon">${(UI_ICONS as Record<string, string>).superweapon ?? UI_ICONS.orbital}</span>
                 <span class="skill-name">天基裁决</span>
                 <span class="skill-cd mono" id="skill-superweapon-state">0%</span>
                 <kbd>R</kbd>
@@ -1027,8 +1038,8 @@ export class UIController {
 
               <button type="button" class="skill-chip" id="btn-skill-autoaim" data-action="toggle-autoaim" data-testid="skill-autoaim" title="自动索敌开关 (Tab)">
                 <span class="skill-icon text-cyan">${UI_ICONS.autoaim}</span>
-                <span class="skill-name">自动瞄准</span>
-                <span class="skill-cd mono" id="skill-autoaim-state">OFF</span>
+                <span class="skill-name">自瞄</span>
+                <span class="skill-cd mono" id="skill-autoaim-state">关</span>
                 <kbd>Tab</kbd>
               </button>
             </div>
@@ -1049,11 +1060,11 @@ export class UIController {
                   <span class="slot-hotkey mono">${t.hotkey}</span>
                   <span class="slot-discount hidden mono" data-role="discount"></span>
                   <span class="slot-icon">${TOWER_ICONS[t.id]}</span>
-                  <span class="slot-name">${escapeHtml(t.name.replace('能量壁垒', '壁垒').replace('聚能阵列塔', '聚能阵列'))}</span>
+                  <span class="slot-name">${escapeHtml(TOWER_SHORT_NAMES[t.id] ?? t.name)}</span>
                   <span class="slot-costs mono">
                     <span class="cost-scrap" data-role="scrap">${lv1.scrapCost}</span>
                     <span class="cost-crystal ${lv1.crystalCost <= 0 ? 'hidden' : ''}" data-role="crystal-wrap">
-                      /<em data-role="crystal">${lv1.crystalCost}</em>
+                      <span class="cost-sep">·</span><em data-role="crystal">${lv1.crystalCost}</em>
                     </span>
                   </span>
                 </button>
@@ -2718,8 +2729,16 @@ export class UIController {
         this.hudEvoBadgeEl.title = `${stage.title}：${stage.skillEvolutionNote}`;
       }
 
-      // Sync concise 4-char Q / E skill labels & full descriptions in tooltips
+      // Sync concise 3-4 char Q / E skill labels & full descriptions in tooltips
       const shortSkillLabel: Record<string, string> = {
+        天降轰炸: '天降轰炸',
+        全塔超频维修: '全塔超频',
+        震地大锤: '震地大锤',
+        护盾大罩子: '护盾罩',
+        追踪飞刀雨: '飞刀雨',
+        极速狂飙: '极速狂飙',
+        穿透大激光: '穿甲激光',
+        金色增幅塔: '增幅塔',
         天基轨道打击: '轨道打击',
         脉冲超频: '脉冲超频',
         震地磁暴重锤: '震地重锤',
@@ -3023,11 +3042,11 @@ export class UIController {
     this.skillSuperweaponBtn.classList.toggle('is-ready', swReady && !swActive);
     this.skillSuperweaponBtn.classList.toggle('is-firing', swActive);
     this.skillSuperweaponState.classList.toggle('ready', swReady || swActive);
-    this.skillSuperweaponState.textContent = swActive ? 'FIRING' : swReady ? 'READY' : `${Math.floor(swCharge)}%`;
+    this.skillSuperweaponState.textContent = swActive ? '释放' : swReady ? '就绪' : `${Math.floor(swCharge)}%`;
     this.touchSuperweaponBtn.classList.toggle('is-ready', swReady || swActive);
 
     this.skillAutoAimBtn.classList.toggle('is-active', snapshot.autoAimEnabled);
-    this.skillAutoAimState.textContent = snapshot.autoAimEnabled ? 'ON' : 'OFF';
+    this.skillAutoAimState.textContent = snapshot.autoAimEnabled ? '开' : '关';
 
     // Mode context banner (Build mode or Orbital Strike aiming)
     if (snapshot.orbitalAiming) {
@@ -3183,13 +3202,13 @@ export class UIController {
     const ready = rem <= 0.05;
     if (ready) {
       fillEl.style.height = '0%';
-      textEl.textContent = 'READY';
-      textEl.classList.add('ready');
+      textEl.textContent = '';
+      textEl.classList.add('ready', 'is-ready-hide');
     } else {
       const pct = max > 0 ? Math.min(100, (rem / max) * 100) : 0;
       fillEl.style.height = `${pct.toFixed(1)}%`;
       textEl.textContent = `${rem.toFixed(1)}s`;
-      textEl.classList.remove('ready');
+      textEl.classList.remove('ready', 'is-ready-hide');
     }
   }
 
