@@ -6,12 +6,11 @@ export default {
     if (hostname === 'panda.pidanzz.com') {
       return Response.redirect(`https://game.pidanzz.com/panda${pathname}${search}`, 308);
     }
-    if (pathname === '/') {
-      return Response.redirect(`${url.origin}/wasteland-survival/${search}`, 302);
-    }
 
     const match = pathname.match(/^\/(wasteland-survival|panda)(\/.*)?$/);
-    if (!match) return new Response('Not found', { status: 404 });
+    if (!match) {
+      return env.FRONTEND.fetch(request);
+    }
 
     const [, game, path] = match;
     if (!path || path === '/index.html') {
