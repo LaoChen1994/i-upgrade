@@ -167,6 +167,8 @@ const SYNERGY_TEXT_COOLDOWN_SEC = 1.2;
 const SUPERWEAPON_LOCK_DURATION = 0.5;
 const SUPERWEAPON_CAM_BIAS_MAX = 26.0;
 const TOWER_SPAWN_ANIM_DURATION = 0.28;
+const RESOURCE_NODE_CULL_DIST_SQ = 44 * 44;
+const PICKUP_CULL_DIST_SQ = 48 * 48;
 
 const WAVE_ENEMY_SHORT_LABELS: Partial<Record<EnemyId, string>> = {
   skitterling: '虫群',
@@ -1700,19 +1702,28 @@ export class GameEngine implements IGameController {
     if (this.screen !== 'playing' || this.phase !== 'day') return;
 
     const bonus = this.computeEarlyLaunchBonus();
-    if (bonus > 0) {
-      this.scrap += bonus;
-      this.runStats.scrapHarvested += bonus;
-      this.earlyLaunchScrapEarnedThisRun += bonus;
+    const crystalBonus = this.computeEarlyLaunchCrystalBonus();
+    if (bonus > 0 || crystalBonus > 0) {
+      if (bonus > 0) {
+        this.scrap += bonus;
+        this.runStats.scrapHarvested += bonus;
+        this.earlyLaunchScrapEarnedThisRun += bonus;
+      }
+      if (crystalBonus > 0) {
+        this.crystal += crystalBonus;
+        this.runStats.crystalHarvested += crystalBonus;
+      }
       this.spawnFloatingText(
         this.playerX,
         2.5,
         this.playerZ,
-        `提前迎战 +${bonus} 废料!`,
+        crystalBonus > 0
+          ? `提前迎战 +${bonus}废料 +${crystalBonus}晶核!`
+          : `提前迎战 +${bonus} 废料!`,
         '#fde047',
         1.2
       );
-      audioEngine.playPickup('scrap');
+      audioEngine.playPickup(crystalBonus > 0 ? 'crystal' : 'scrap');
       if (this.earlyLaunchScrapEarnedThisRun >= 120) {
         this.tryUnlockAchievement('ach_vanguard_rush');
       }
@@ -1952,7 +1963,7 @@ export class GameEngine implements IGameController {
       SUPERWEAPON_CONSTANTS.beamRadius,
       this.superweaponLockDuration
     );
-    audioEngine.playUiClick();
+    audioEngine.playSuperlaserLockon();
     this.addCameraShake(0.24);
     this.showBanner(
       '天基恒星裂解炮 · 轨道锁定',
@@ -3648,6 +3659,16 @@ export class GameEngine implements IGameController {
     if (this.phase !== 'day') return 0;
     const blitzMult = this.hasMutator('mut_blitz_night') ? 1.35 : 1.0;
     return Math.max(0, Math.round(this.prepTimeRemaining * 1.5 * blitzMult));
+  }
+
+  private computeEarlyLaunchCrystalBonus(): number {
+    if (this.phase !== 'day') return 0;
+    if (this.prepTimeRemaining < 6) return 0;
+    const blitzMult = this.hasMutator('mut_blitz_night') ? 1.35 : 1.0;
+    if (this.waveNumber <= 1) {
+      return Math.max(0, Math.floor((this.prepTimeRemaining - 12) * 0.22 * blitzMult));
+    }
+    return Math.max(1, Math.round(this.prepTimeRemaining * 0.28 * blitzMult));
   }
 
   private startNightWave(): void {
@@ -8333,11 +8354,13 @@ export class GameEngine implements IGameController {
     }
 
     // Factorio / Riftbreaker real tower crossfire synergies
+    let synergyKind: 'brittle' | 'thermal' | null = null;
     if (!silentDot && !this.isDebugKill && source === 'tower' && sourceTower) {
       if (
         (sourceTower.towerId === 'arc_tesla' || sourceTower.towerId === 'railgun_spire') &&
         (isChilledOrFrozen || enemy.brittleTimer > 0)
       ) {
+        synergyKind = 'brittle';
         dmg *= 1.35;
         effectiveCrit = true;
         sourceTower.synergyTriggers += 1;
@@ -8354,6 +8377,7 @@ export class GameEngine implements IGameController {
           this.spawnFloatingText(enemy.x, enemy.y + 2.45, enemy.z, '脆裂过载!', '#c084fc', 1.15);
         }
       } else if (sourceTower.towerId === 'plasma_mortar' && isChilledOrFrozen) {
+        synergyKind = 'thermal';
         dmg *= 1.3;
         effectiveCrit = true;
         sourceTower.synergyTriggers += 1;
@@ -8368,6 +8392,9 @@ export class GameEngine implements IGameController {
           this.lastThermalTextTime = this.simTime;
           this.spawnFloatingText(enemy.x, enemy.y + 2.45, enemy.z, '热能蒸爆!', '#fb923c', 1.15);
         }
+      }
+      if (synergyKind) {
+        audioEngine.playSynergyReaction(synergyKind);
       }
     }
 
@@ -8455,6 +8482,16 @@ export class GameEngine implements IGameController {
     }
 
     if (enemy.hp <= 0) {
+      if (synergyKind) {
+        this.vfx.spawnBurst(
+          new THREE.Vector3(enemy.x, enemy.y + 1.0, enemy.z),
+          synergyKind === 'brittle' ? '#7dd3fc' : '#fb923c',
+          10,
+          9,
+          0.24
+        );
+        this.triggerHitStop(0.022);
+      }
       this.handleEnemyKilled(enemy, source, sourceTower, sourceKey);
     }
   }
@@ -9080,6 +9117,8 @@ export class GameEngine implements IGameController {
       if (!this.combatArt) continue;
       const rig = this.combatArt.createResourceNodeMesh('field_log');
       rig.group.position.set(lx, 0, lz);
+      rig.group.visible =
+        distSq2D(lx, lz, this.cameraTarget.x, this.cameraTarget.z) <= RESOURCE_NODE_CULL_DIST_SQ;
       this.entitiesRoot.add(rig.group);
       this.resourceNodes.push({
         uid: this.uidCounter++,
@@ -9154,6 +9193,8 @@ export class GameEngine implements IGameController {
             if (o instanceof THREE.Mesh) o.castShadow = false;
           });
         }
+        rig.group.visible =
+          distSq2D(x, z, this.cameraTarget.x, this.cameraTarget.z) <= RESOURCE_NODE_CULL_DIST_SQ;
         this.entitiesRoot.add(rig.group);
 
         const hazardScale = 1 + (biome.hazardLevel - 1) * 0.2;
@@ -9269,8 +9310,16 @@ export class GameEngine implements IGameController {
   }
 
   private updateResourceNodes(dt: number): void {
+    const camX = this.cameraTarget.x;
+    const camZ = this.cameraTarget.z;
     for (let i = this.resourceNodes.length - 1; i >= 0; i--) {
       const node = this.resourceNodes[i];
+      if (distSq2D(node.x, node.z, camX, camZ) > RESOURCE_NODE_CULL_DIST_SQ) {
+        node.rig.group.visible = false;
+        continue;
+      }
+      node.rig.group.visible = true;
+
       if (node.hitFlash > 0) {
         node.hitFlash = Math.max(0, node.hitFlash - dt * 5.0);
         node.rig.setHitFlash(node.hitFlash);
@@ -9358,6 +9407,8 @@ export class GameEngine implements IGameController {
   private updatePickups(dt: number): void {
     const stats = this.upgradeSystem.getStats();
     const pickupRadius = stats.playerPickupRadius * (this.feverTimer > 0 ? 2.2 : 1.0);
+    const camX = this.cameraTarget.x;
+    const camZ = this.cameraTarget.z;
 
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
@@ -9387,14 +9438,19 @@ export class GameEngine implements IGameController {
         }
       }
 
-      p.mesh.position.set(p.x, p.y + Math.sin(this.simTime * 5 + p.uid) * 0.08, p.z);
-      p.mesh.rotation.y += dt * 3.0;
-
       if (d <= 1.25 || p.age > 35) {
         this.entitiesRoot.remove(p.mesh);
         disposeObject3D(p.mesh);
         this.pickups.splice(i, 1);
         this.collectPickupValue(p.kind, p.amount, this.playerX, this.playerZ);
+        continue;
+      }
+
+      const visible = distSq2D(p.x, p.z, camX, camZ) <= PICKUP_CULL_DIST_SQ;
+      p.mesh.visible = visible;
+      if (visible) {
+        p.mesh.position.set(p.x, p.y + Math.sin(this.simTime * 5 + p.uid) * 0.08, p.z);
+        p.mesh.rotation.y += dt * 3.0;
       }
     }
   }
@@ -11512,6 +11568,7 @@ export class GameEngine implements IGameController {
       prepTimeRemaining: Math.max(0, this.prepTimeRemaining),
       prepTimeTotal: this.prepTimeTotal,
       earlyLaunchScrapBonus: this.computeEarlyLaunchBonus(),
+      earlyLaunchCrystalBonus: this.computeEarlyLaunchCrystalBonus(),
       enemiesRemaining,
       enemiesTotalInWave: this.enemiesTotalInWave,
       spawnDirections: this.currentWaveConfig.directions,

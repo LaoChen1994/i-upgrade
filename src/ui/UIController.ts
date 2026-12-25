@@ -86,6 +86,29 @@ const TOWER_SHORT_NAMES: Record<TowerId, string> = {
   drone_hub: '无人机',
 };
 
+const TOWER_SYNERGY_HINTS: Partial<Record<TowerId, { tone: 'cyan' | 'amber'; text: string }>> = {
+  cryo_pylon: {
+    tone: 'cyan',
+    text: '联动：附近闪电/轨道炮触发「脆裂过载 +35%」· 迫击炮触发「热能蒸爆 +30%」',
+  },
+  arc_tesla: {
+    tone: 'cyan',
+    text: '联动：攻击冰霜塔减速目标触发「脆裂过载 +35% 暴击」',
+  },
+  railgun_spire: {
+    tone: 'cyan',
+    text: '联动：狙击冰霜塔减速目标触发「脆裂过载 +35% 暴击」',
+  },
+  plasma_mortar: {
+    tone: 'amber',
+    text: '联动：轰击冰霜塔减速目标触发「热能蒸爆 +30% 范围伤」',
+  },
+  solar_collector: {
+    tone: 'amber',
+    text: '联动：提供「日耀光环」周边攻速加成与维修，供电≥120%全图超载 +15%',
+  },
+};
+
 type TitleDrawer = 'armory' | 'trials' | 'hangar' | 'codex' | 'settings' | null;
 
 interface TowerSlotRefs {
@@ -165,6 +188,7 @@ export class UIController {
   private guideOpen = false;
   private guidePausedRun = false;
   private lastOnboardingKey = '';
+  private copyReportResetTimer: number | null = null;
 
   // Floating text pool keyed by event id
   private readonly floatingNodes = new Map<number, HTMLDivElement>();
@@ -461,6 +485,10 @@ export class UIController {
 
   public dispose(): void {
     this.disposed = true;
+    if (this.copyReportResetTimer !== null) {
+      window.clearTimeout(this.copyReportResetTimer);
+      this.copyReportResetTimer = null;
+    }
     this.setArmoryPreviewState(false);
     this.resetTouchStick();
     if (this.unsubscribe) {
@@ -2310,7 +2338,62 @@ export class UIController {
         this.controller.returnToTitle();
         this.syncTitleDrawer();
         break;
+
+      case 'copy-run-report': {
+        const snap = this.lastSnapshot;
+        if (!snap) break;
+        const text = this.modalsMod?.formatRunShareReport(snap);
+        if (!text) break;
+        this.copyTextSilently(text);
+        if (this.copyReportResetTimer !== null) {
+          window.clearTimeout(this.copyReportResetTimer);
+          this.copyReportResetTimer = null;
+        }
+        actionEl.textContent = '已复制战报 ✓';
+        actionEl.classList.add('is-copied');
+        this.copyReportResetTimer = window.setTimeout(() => {
+          this.copyReportResetTimer = null;
+          if (!this.disposed && actionEl.isConnected) {
+            actionEl.textContent = '复制战报';
+            actionEl.classList.remove('is-copied');
+          }
+        }, 2800);
+        break;
+      }
     }
+  }
+
+  private copyTextSilently(text: string): void {
+    const fallbackCopy = (): void => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Silent fallback when clipboard API and execCommand are unavailable
+      }
+    };
+
+    try {
+      const clip = navigator.clipboard;
+      if (clip && typeof clip.writeText === 'function') {
+        void clip.writeText(text).catch(() => {
+          fallbackCopy();
+        });
+        return;
+      }
+    } catch {
+      // Clipboard API unavailable in headless / non-HTTPS context
+    }
+    fallbackCopy();
   }
 
   private handleRootInput(e: Event): void {
@@ -3000,7 +3083,12 @@ export class UIController {
       this.waveStatusText.textContent = `准备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
       this.launchWaveBtn.classList.remove('hidden');
       this.launchWaveBtn.classList.toggle('is-urgent', snapshot.prepTimeRemaining <= 10);
-      this.launchWaveBonusEl.textContent = `+${Math.round(snapshot.earlyLaunchScrapBonus)}废料`;
+      const earlyScrap = Math.round(snapshot.earlyLaunchScrapBonus);
+      const earlyCrystal = Math.round(snapshot.earlyLaunchCrystalBonus ?? 0);
+      this.launchWaveBonusEl.textContent =
+        (snapshot.earlyLaunchCrystalBonus ?? 0) > 0 && earlyCrystal > 0
+          ? `+${earlyScrap}废 +${earlyCrystal}晶`
+          : `+${earlyScrap}废料`;
       this.wavePreviewEl.classList.remove('hidden');
       this.wavePreviewEl.textContent = snapshot.waveEnemyPreview;
       this.wavePreviewEl.classList.toggle('is-boss', snapshot.waveEnemyPreview.includes('BOSS'));
@@ -3382,6 +3470,11 @@ export class UIController {
           ? `<span class="tt-power is-draw mono">${lv1.powerMw} MW 耗电</span>`
           : `<span class="tt-power is-neutral mono">0 MW 零耗电</span>`;
 
+    const synergyHint = TOWER_SYNERGY_HINTS[this.hoveredTowerId];
+    const synergyHtml = synergyHint
+      ? `<div class="tt-synergy is-${synergyHint.tone}"><span class="tt-synergy-pip" aria-hidden="true"></span><span>${highlightCopyNumbers(synergyHint.text)}</span></div>`
+      : '';
+
     this.towerTooltipEl.innerHTML = `
       <div class="tt-head">
         <span class="tt-name" style="color: ${cfg.accentColor}">${escapeHtml(cfg.name)}</span>
@@ -3392,6 +3485,7 @@ export class UIController {
       <div class="tt-desc">${highlightCopyNumbers(cfg.description)}</div>
       <div class="tt-stats mono">${statBits.join(' · ')}</div>
       <div class="tt-note">${highlightCopyNumbers(lv1.tierNote)}</div>
+      ${synergyHtml}
     `;
     this.towerTooltipEl.classList.remove('hidden');
   }

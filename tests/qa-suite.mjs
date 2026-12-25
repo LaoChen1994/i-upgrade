@@ -2277,6 +2277,10 @@ async function main() {
       await saveShot(page, '43-v12.1-golden-loot-hunt.png');
 
       await page.evaluate(() => {
+        if (!window.__GAME_DEBUG__.getSnapshot().activeGoldenLoot) {
+          window.__GAME_DEBUG__.movePlayerTo(0, 8);
+          window.__GAME_DEBUG__.spawnGoldenLootTest?.();
+        }
         window.__GAME_DEBUG__.movePlayerTo(-36, 36);
       });
       await waitForFrames(page, 6);

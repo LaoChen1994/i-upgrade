@@ -137,6 +137,7 @@ export class AudioEngine {
   public playForgeUpgrade(rank: number): void { this.withCore((c) => c.playForgeUpgrade(rank)); }
   public playSolarLance(): void { this.withCore((c) => c.playSolarLance()); }
   public playDysonMatrix(): void { this.withCore((c) => c.playDysonMatrix()); }
+  public playSuperlaserLockon(): void { this.withCore((c) => c.playSuperlaserLockon()); }
   public playSuperlaserFire(): void { this.withCore((c) => c.playSuperlaserFire()); }
   public playBastionFire(): void { this.withCore((c) => c.playBastionFire()); }
   public playVaultAwaken(): void { this.withCore((c) => c.playVaultAwaken()); }
@@ -147,6 +148,7 @@ export class AudioEngine {
   public playGoldenLootSpawn(): void { this.withCore((c) => c.playGoldenLootSpawn()); }
   public playJackpotFanfare(): void { this.withCore((c) => c.playJackpotFanfare()); }
   public playBountyComplete(): void { this.withCore((c) => c.playBountyComplete()); }
+  public playSynergyReaction(kind: 'brittle' | 'thermal'): void { this.withCore((c) => c.playSynergyReaction(kind)); }
 
   public dispose(): void {
     this.disposed = true;

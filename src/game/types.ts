@@ -439,6 +439,7 @@ export interface GameStateSnapshot {
   prepTimeRemaining: number;
   prepTimeTotal: number;
   earlyLaunchScrapBonus: number;
+  earlyLaunchCrystalBonus?: number;
   enemiesRemaining: number;
   enemiesTotalInWave: number;
   spawnDirections: readonly SpawnDirection[];

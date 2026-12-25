@@ -2172,6 +2172,156 @@ export class AudioEngine {
   }
 
   // --------------------------------------------------------------------------
+  // V15.2 Signature Combat Audio — Elemental Synergies & Orbital Lock-On
+  // --------------------------------------------------------------------------
+
+  public playSynergyReaction(kind: 'brittle' | 'thermal'): void {
+    const ctx = this.canPlay('synergy_reaction', 110);
+    if (!ctx) return;
+
+    const j = 0.96 + Math.random() * 0.08;
+
+    if (kind === 'brittle') {
+      // 脆裂过载: Crisp icy-electric crystalline shatter chime + glass-crack transient
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 1480 * j,
+        endFreq: 1590 * j,
+        duration: 0.18,
+        volume: 0.15,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 5600,
+      });
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 2217 * j * 1.006,
+        endFreq: 2385 * j * 1.006,
+        duration: 0.175,
+        volume: 0.125,
+        delay: 0.006,
+        attack: 0.002,
+      });
+      // High icy-electric harmonic glint
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 3136 * j,
+        endFreq: 2960 * j,
+        duration: 0.11,
+        volume: 0.055,
+        delay: 0.012,
+        attack: 0.002,
+      });
+      // Short band-passed white-noise glass-crack transient
+      this.playNoise(ctx, {
+        duration: 0.07,
+        volume: 0.16,
+        filterType: 'bandpass',
+        startFreq: 5400 * j,
+        endFreq: 2600,
+        q: 2.6,
+      });
+      return;
+    }
+
+    // 热能蒸爆: Punchy steam-vapor detonation — warm low-mid resonant sine drop + filtered hiss burst
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 190 * j,
+      endFreq: 58,
+      duration: 0.22,
+      volume: 0.28,
+      attack: 0.003,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 285 * j,
+      endFreq: 92,
+      duration: 0.14,
+      volume: 0.11,
+      attack: 0.002,
+      filterType: 'lowpass',
+      filterFreq: 780,
+    });
+    this.playNoise(ctx, {
+      duration: 0.2,
+      volume: 0.19,
+      delay: 0.008,
+      filterType: 'bandpass',
+      startFreq: 1800 * j,
+      endFreq: 600,
+      q: 1.5,
+    });
+  }
+
+  public playSuperlaserLockon(): void {
+    const ctx = this.canPlay('superlaser_lockon', 450);
+    if (!ctx) return;
+
+    // 1. Rising dual-oscillator orbital capacitor harmonic sweep (0.48s swell, cleanly ending by 0.50s)
+    this.playTone(ctx, {
+      type: 'sawtooth',
+      startFreq: 220,
+      endFreq: 880,
+      duration: 0.48,
+      volume: 0.16,
+      attack: 0.43,
+      filterType: 'lowpass',
+      filterFreq: 2200,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 330,
+      endFreq: 1320,
+      duration: 0.48,
+      volume: 0.13,
+      attack: 0.43,
+      filterType: 'lowpass',
+      filterFreq: 3400,
+    });
+    // Low-end capacitor charge foundation leading seamlessly into playSuperlaserFire()
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 110,
+      endFreq: 220,
+      duration: 0.48,
+      volume: 0.15,
+      attack: 0.42,
+    });
+
+    // 2. Crisp 2-pulse orbital telemetry lock chirps at ~0.18s and ~0.36s
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 1760,
+      endFreq: 1975.53,
+      duration: 0.055,
+      volume: 0.13,
+      delay: 0.18,
+      attack: 0.003,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 2217.46,
+      endFreq: 2637.02,
+      duration: 0.075,
+      volume: 0.16,
+      delay: 0.36,
+      attack: 0.003,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 1318.51,
+      endFreq: 1760,
+      duration: 0.065,
+      volume: 0.07,
+      delay: 0.36,
+      attack: 0.003,
+      filterType: 'lowpass',
+      filterFreq: 4200,
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Clean Shutdown / Disposal
   // --------------------------------------------------------------------------
 
