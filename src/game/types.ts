@@ -425,6 +425,9 @@ export interface RunStats {
   chronoShardsEarned: number;
   damageBySource?: Partial<Record<DamageSourceKey, { damage: number; kills: number }>>;
   synergyTriggers?: number;
+  earlyLaunchCount?: number;
+  vaultsOpened?: number;
+  perfectWaves?: number;
 }
 
 export interface GameStateSnapshot {
@@ -504,6 +507,8 @@ export interface GameStateSnapshot {
   waveLaneIntel?: WaveLaneIntel[];
   poiLocators?: PoiLocatorSnapshot[];
   buildPreviewHint?: BuildPreviewHintSnapshot | null;
+  /** V15.3: Directional crimson hurt arc when Echo-7 takes damage */
+  hurtArc?: { angleDeg: number; intensity: number } | null;
 
   // V8: Tactical Mutators, Daily Protocol & Ancient Vault Challenges
   activeMutators: MutatorId[];

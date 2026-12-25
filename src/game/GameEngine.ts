@@ -169,6 +169,7 @@ const SUPERWEAPON_CAM_BIAS_MAX = 26.0;
 const TOWER_SPAWN_ANIM_DURATION = 0.28;
 const RESOURCE_NODE_CULL_DIST_SQ = 44 * 44;
 const PICKUP_CULL_DIST_SQ = 48 * 48;
+const HURT_ARC_DURATION = 0.55;
 
 const WAVE_ENEMY_SHORT_LABELS: Partial<Record<EnemyId, string>> = {
   skitterling: '虫群',
@@ -253,6 +254,9 @@ function createEmptyRunStats(): RunStats {
     chronoShardsEarned: 0,
     damageBySource: {},
     synergyTriggers: 0,
+    earlyLaunchCount: 0,
+    vaultsOpened: 0,
+    perfectWaves: 0,
   };
 }
 
@@ -376,6 +380,9 @@ export class GameEngine implements IGameController {
   private currentWaveConfig: WaveConfig = getWaveConfig(1);
   private isEndless = false;
   private prepTimeRemaining = 35;
+  private lastPrepTickSec = 6;
+  private hurtArcTimer = 0;
+  private hurtArcAngleDeg = 0;
   private prepTimeTotal = 35;
   private activeSpawnGroups: ActiveSpawnGroup[] = [];
   private enemiesTotalInWave = 0;
@@ -1098,6 +1105,9 @@ export class GameEngine implements IGameController {
     this.currentWaveConfig = getWaveConfig(1);
     this.prepTimeTotal = this.computePrepDuration(this.currentWaveConfig);
     this.prepTimeRemaining = this.prepTimeTotal;
+    this.lastPrepTickSec = 6;
+    this.hurtArcTimer = 0;
+    this.hurtArcAngleDeg = 0;
     this.activeSpawnGroups = [];
     this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
     this.waveSpawnElapsed = 0;
@@ -1139,6 +1149,8 @@ export class GameEngine implements IGameController {
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
     this.superweaponLockTimer = 0;
+    this.hurtArcTimer = 0;
+    this.lastPrepTickSec = 6;
     this.superweaponActiveTimer = 0;
     this.superweaponTargetX = 0;
     this.superweaponTargetZ = 0;
@@ -1331,6 +1343,8 @@ export class GameEngine implements IGameController {
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
     this.superweaponLockTimer = 0;
+    this.hurtArcTimer = 0;
+    this.lastPrepTickSec = 6;
     this.superweaponActiveTimer = 0;
     this.superweaponTargetX = 0;
     this.superweaponTargetZ = 0;
@@ -1530,6 +1544,7 @@ export class GameEngine implements IGameController {
     newRig.setHealthRatio(tower.hp / tower.maxHp);
     this.entitiesRoot.add(newRig.group);
     tower.rig = newRig;
+    tower.spawnAnimTimer = TOWER_SPAWN_ANIM_DURATION;
 
     this.updateSelectedRangeRing(tower);
     this.refreshUpgradePreviewRing(tower);
@@ -1539,6 +1554,7 @@ export class GameEngine implements IGameController {
     audioEngine.playUpgrade();
     this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.2, tower.z), 3.6, cfg.accentColor, 0.45);
     this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.4, tower.z), cfg.accentColor, 14, 7, 0.24);
+    this.vfx.spawnBurst(TEMP_VEC3.set(tower.x, 1.35, tower.z), '#fde047', 14, 8, 0.24);
     this.spawnFloatingText(tower.x, 2.5, tower.z, `LV.${tower.level} 升级!`, '#fde047', 1.15);
     if (tower.level === 3) {
       this.tryUnlockAchievement('ach_master_engineer');
@@ -1701,6 +1717,7 @@ export class GameEngine implements IGameController {
   public launchWaveEarly(): void {
     if (this.screen !== 'playing' || this.phase !== 'day') return;
 
+    this.runStats.earlyLaunchCount = (this.runStats.earlyLaunchCount ?? 0) + 1;
     const bonus = this.computeEarlyLaunchBonus();
     const crystalBonus = this.computeEarlyLaunchCrystalBonus();
     if (bonus > 0 || crystalBonus > 0) {
@@ -3226,6 +3243,9 @@ export class GameEngine implements IGameController {
         this.activeWaveGrade = null;
       }
     }
+    if (this.hurtArcTimer > 0) {
+      this.hurtArcTimer = Math.max(0, this.hurtArcTimer - dt);
+    }
     if (this.bountyToastTimer > 0) {
       this.bountyToastTimer -= dt;
       if (this.bountyToastTimer <= 0) {
@@ -3674,6 +3694,7 @@ export class GameEngine implements IGameController {
   private startNightWave(): void {
     this.phase = 'night';
     this.prepTimeRemaining = 0;
+    this.lastPrepTickSec = 6;
     this.waveSpawnElapsed = 0;
     this.waveBeaconDamageTaken = 0;
     this.goldenLootSpawnedThisWave = false;
@@ -3708,6 +3729,13 @@ export class GameEngine implements IGameController {
   private updateWaveDirector(dt: number): void {
     if (this.phase === 'day') {
       this.prepTimeRemaining -= dt;
+      if (this.prepTimeRemaining > 0 && this.prepTimeRemaining <= 5.05) {
+        const ceilSec = Math.ceil(this.prepTimeRemaining);
+        if (ceilSec >= 1 && ceilSec <= 5 && ceilSec < this.lastPrepTickSec) {
+          this.lastPrepTickSec = ceilSec;
+          audioEngine.playPrepCountdownTick(ceilSec);
+        }
+      }
       if (this.prepTimeRemaining <= 0) {
         this.startNightWave();
       }
@@ -3870,6 +3898,7 @@ export class GameEngine implements IGameController {
     };
     this.waveGradeTimer = 3.4;
     if (grade === 'S') {
+      this.runStats.perfectWaves = (this.runStats.perfectWaves ?? 0) + 1;
       this.reportBountyProgress('s_grades_2', 1, 'add');
     }
 
@@ -3945,6 +3974,7 @@ export class GameEngine implements IGameController {
     this.phase = 'day';
     this.prepTimeTotal = this.computePrepDuration(this.currentWaveConfig);
     this.prepTimeRemaining = this.prepTimeTotal;
+    this.lastPrepTickSec = 6;
     this.activeSpawnGroups = [];
     this.enemiesTotalInWave = this.countWaveGroupEnemies(this.currentWaveConfig);
 
@@ -4747,13 +4777,17 @@ export class GameEngine implements IGameController {
     }
   }
 
-  private damagePlayer(rawAmount: number): void {
+  private damagePlayer(rawAmount: number, srcX?: number, srcZ?: number): void {
     if (this.playerInvulnTimer > 0 || this.bossIntroTimer > 0 || this.screen !== 'playing') return;
     const amount = Math.max(1, Math.round(rawAmount));
     this.playerLastDamagedTime = this.simTime;
     this.playerHitFlash = 1.0;
     this.survivorRig.setHitFlash(1.0);
     this.addCameraShake(0.32);
+    if (srcX !== undefined && srcZ !== undefined) {
+      this.hurtArcAngleDeg = Math.atan2(srcZ - this.playerZ, srcX - this.playerX) * (180 / Math.PI);
+      this.hurtArcTimer = HURT_ARC_DURATION;
+    }
 
     let remaining = amount;
     if (this.playerShield > 0) {
@@ -7870,7 +7904,7 @@ export class GameEngine implements IGameController {
 
     // Melee strike
     if (target.kind === 'player') {
-      this.damagePlayer(enemy.damage);
+      this.damagePlayer(enemy.damage, enemy.x, enemy.z);
     } else if (target.kind === 'tower' && target.tower) {
       this.damageTower(target.tower, enemy.damage * cfg.structureDamageMult, enemy);
     } else {
@@ -7903,7 +7937,7 @@ export class GameEngine implements IGameController {
             audioEngine.playExplosion(true);
             this.addCameraShake(0.95);
             if (dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= sk.radius) {
-              this.damagePlayer(skillDmg);
+              this.damagePlayer(skillDmg, boss.x, boss.z);
               this.playerStunTimer = Math.max(this.playerStunTimer, 1.1);
             }
             for (let t = this.towers.length - 1; t >= 0; t--) {
@@ -7942,7 +7976,7 @@ export class GameEngine implements IGameController {
             for (const spot of act.barrageSpots) {
               this.vfx.spawnExplosion(new THREE.Vector3(spot.x, 0.4, spot.z), sk.radius, '#dc2626');
               if (dist2D(spot.x, spot.z, this.playerX, this.playerZ) <= sk.radius) {
-                this.damagePlayer(skillDmg);
+                this.damagePlayer(skillDmg, spot.x, spot.z);
               }
               for (let t = this.towers.length - 1; t >= 0; t--) {
                 if (dist2D(spot.x, spot.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
@@ -7993,7 +8027,7 @@ export class GameEngine implements IGameController {
               this.vfx.spawnExplosion(new THREE.Vector3(spot.x, 0.45, spot.z), sk.radius, '#c084fc');
               this.vfx.spawnShockwave(new THREE.Vector3(spot.x, 0.2, spot.z), sk.radius, '#f59e0b', 0.48);
               if (dist2D(spot.x, spot.z, this.playerX, this.playerZ) <= sk.radius) {
-                this.damagePlayer(skillDmg);
+                this.damagePlayer(skillDmg, spot.x, spot.z);
               }
               for (let t = this.towers.length - 1; t >= 0; t--) {
                 if (dist2D(spot.x, spot.z, this.towers[t].x, this.towers[t].z) <= sk.radius) {
@@ -8047,7 +8081,7 @@ export class GameEngine implements IGameController {
 
         if (!act.chargeHitPlayer && dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= sk.radius) {
           act.chargeHitPlayer = true;
-          this.damagePlayer(skillDmg);
+          this.damagePlayer(skillDmg, boss.x, boss.z);
         }
         for (let t = this.towers.length - 1; t >= 0; t--) {
           const tower = this.towers[t];
@@ -8082,7 +8116,7 @@ export class GameEngine implements IGameController {
           act.beamTickAccum -= 0.25;
           const dpsTick = 55 * 0.25 * enemyDmgMutMult;
           if (this.pointNearSegment2D(this.playerX, this.playerZ, boss.x, boss.z, endX, endZ, 1.8)) {
-            this.damagePlayer(dpsTick);
+            this.damagePlayer(dpsTick, boss.x, boss.z);
           }
           for (let t = this.towers.length - 1; t >= 0; t--) {
             const tw = this.towers[t];
@@ -8138,7 +8172,7 @@ export class GameEngine implements IGameController {
               this.pointNearSegment2D(this.playerX, this.playerZ, boss.x, boss.z, end.x, end.z, 1.75)
             ) {
               hitPlayer = true;
-              this.damagePlayer(tickDmg);
+              this.damagePlayer(tickDmg, boss.x, boss.z);
               this.vfx.spawnBurst(new THREE.Vector3(this.playerX, 1.2, this.playerZ), '#f59e0b', 6, 7, 0.18);
             }
             for (let t = this.towers.length - 1; t >= 0; t--) {
@@ -8517,7 +8551,7 @@ export class GameEngine implements IGameController {
     const burstRadius = 10.0;
     const burstDmg = Math.round(boss.damage * 0.65);
     if (dist2D(boss.x, boss.z, this.playerX, this.playerZ) <= burstRadius) {
-      this.damagePlayer(burstDmg);
+      this.damagePlayer(burstDmg, boss.x, boss.z);
     }
     for (let t = this.towers.length - 1; t >= 0; t--) {
       const tw = this.towers[t];
@@ -8958,7 +8992,7 @@ export class GameEngine implements IGameController {
         if (proj.owner === 'enemy') {
           // Check hit on Player
           if (dist2D(proj.x, proj.z, this.playerX, this.playerZ) <= PLAYER_RADIUS + 0.45) {
-            this.damagePlayer(proj.damage);
+            this.damagePlayer(proj.damage, proj.startX, proj.startZ);
             remove = true;
           }
           // Check hit on Towers
@@ -10659,6 +10693,7 @@ export class GameEngine implements IGameController {
     this.runStats.scrapHarvested += cfg.rewardScrap;
     this.runStats.crystalHarvested += cfg.rewardCrystal;
     this.runStats.chronoShardsEarned += chronoGain;
+    this.runStats.vaultsOpened = (this.runStats.vaultsOpened ?? 0) + 1;
     this.runStats.score += Math.round(900 * mutMult);
 
     this.spawnFloatingText(
@@ -11632,6 +11667,13 @@ export class GameEngine implements IGameController {
       waveLaneIntel: this.computeWaveLaneIntel(),
       poiLocators: this.computePoiLocators(),
       buildPreviewHint: this.buildPreviewHint ? { ...this.buildPreviewHint } : null,
+      hurtArc:
+        this.hurtArcTimer > 0
+          ? {
+              angleDeg: this.hurtArcAngleDeg,
+              intensity: clamp(this.hurtArcTimer / HURT_ARC_DURATION, 0, 1),
+            }
+          : null,
 
       activeMutators: [...this.activeMutators],
       isDailyTrial: this.isDailyTrial,
@@ -11789,6 +11831,8 @@ export class GameEngine implements IGameController {
     this.orbitalArrayTimer = 1.6;
     this.voidNovaDepth = 0;
     this.superweaponLockTimer = 0;
+    this.hurtArcTimer = 0;
+    this.lastPrepTickSec = 6;
     this.superweaponActiveTimer = 0;
     this.superweaponElapsed = 0;
     this.superweaponBaseDamage = 0;
