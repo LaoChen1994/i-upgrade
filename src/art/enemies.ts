@@ -19,12 +19,14 @@ import {
 } from './rigTypes';
 import { getChitinPBR, getGlowSpriteTexture } from './textures';
 import { createEnergyCoreMaterial, createHoloShieldMaterial } from './shaders';
+import { mergeStaticMeshesInGroup } from './meshBatcher';
 
 // ============================================================================
 // Shared Geometry, Texture & Non-Flashable Material Caches (Zero GC Spikes)
 // ============================================================================
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
+const mirroredGeoCache = new Map<string, THREE.BufferGeometry>();
 const sharedMatCache = new Map<string, THREE.Material>();
 let contactShadowTex: THREE.CanvasTexture | null = null;
 let magmaGroundAuraTex: THREE.CanvasTexture | null = null;
@@ -33,6 +35,7 @@ function cachedGeo(key: string, factory: () => THREE.BufferGeometry): THREE.Buff
   const existing = geoCache.get(key);
   if (existing) return existing;
   const created = factory();
+  created.userData.shared = true;
   geoCache.set(key, created);
   return created;
 }
@@ -41,8 +44,97 @@ function cachedMat<T extends THREE.Material>(key: string, factory: () => T): T {
   const existing = sharedMatCache.get(key);
   if (existing) return existing as T;
   const created = factory();
+  created.userData.shared = true;
   sharedMatCache.set(key, created);
   return created;
+}
+
+/**
+ * Returns a cached X-mirrored non-indexed copy with flipped triangle winding
+ * so negatively scaled left-side parts batch cleanly without inverted faces.
+ */
+function getMirroredXGeo(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const existing = mirroredGeoCache.get(src.uuid);
+  if (existing) return existing;
+
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setX(i, -pos.getX(i));
+  }
+  const nrm = g.attributes.normal;
+  if (nrm) {
+    for (let i = 0; i < nrm.count; i++) {
+      nrm.setX(i, -nrm.getX(i));
+    }
+  }
+
+  const attrs = Object.values(g.attributes);
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    const i1 = i + 1;
+    const i2 = i + 2;
+    for (let a = 0; a < attrs.length; a++) {
+      const attr = attrs[a];
+      if (!(attr instanceof THREE.BufferAttribute)) continue;
+      const itemSize = attr.itemSize;
+      const arr = attr.array as Float32Array;
+      const o1 = i1 * itemSize;
+      const o2 = i2 * itemSize;
+      for (let k = 0; k < itemSize; k++) {
+        const tmp = arr[o1 + k];
+        arr[o1 + k] = arr[o2 + k];
+        arr[o2 + k] = tmp;
+      }
+    }
+  }
+  for (let a = 0; a < attrs.length; a++) {
+    const attr = attrs[a];
+    if (attr instanceof THREE.BufferAttribute) attr.needsUpdate = true;
+  }
+  if (!nrm) g.computeVertexNormals();
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  g.userData.shared = true;
+  mirroredGeoCache.set(src.uuid, g);
+  return g;
+}
+
+/** Converts leaf meshes with negative X scale to positive scale + winding-corrected geometry */
+function normalizeMirroredMeshes(
+  root: THREE.Object3D,
+  skip?: Iterable<THREE.Object3D | null | undefined>
+): void {
+  const skipSet = new Set<THREE.Object3D>();
+  if (skip) {
+    for (const obj of skip) {
+      if (obj) skipSet.add(obj);
+    }
+  }
+  const walk = (obj: THREE.Object3D, insideSkipped: boolean): void => {
+    if (!obj.visible) return;
+    const skipped = insideSkipped || skipSet.has(obj);
+    if (
+      !skipped &&
+      obj instanceof THREE.Mesh &&
+      !(obj instanceof THREE.InstancedMesh) &&
+      !(obj instanceof THREE.SkinnedMesh) &&
+      !Array.isArray(obj.material) &&
+      !(obj.material instanceof THREE.ShaderMaterial) &&
+      obj.geometry &&
+      obj.geometry.attributes.position &&
+      obj.scale.x < 0 &&
+      obj.scale.y > 0 &&
+      obj.scale.z > 0
+    ) {
+      obj.geometry = getMirroredXGeo(obj.geometry);
+      obj.scale.x = -obj.scale.x;
+    }
+    const children = obj.children;
+    for (let i = 0; i < children.length; i++) {
+      walk(children[i], skipped);
+    }
+  };
+  walk(root, false);
 }
 
 /** Soft radial dark contact shadow disc texture grounded beneath every unit (y = 0.03) */
@@ -736,6 +828,7 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
   const flashables: FlashableMatEntry[] = [];
   const shaderMaterials: THREE.ShaderMaterial[] = [];
   const noShadowMeshes: THREE.Object3D[] = [];
+  const batchJobs: Array<{ root: THREE.Object3D; skip?: THREE.Object3D[] }> = [];
   const animators: Array<(time: number, dt: number, moveSpeed: number) => void> = [];
 
   // Grounded radial contact shadow disc beneath EVERY enemy and boss (y = 0.03)
@@ -974,6 +1067,14 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       bodyRoot.scale.setScalar(cfg.visualScale);
       hpBarY = 1.48;
       hpBarWidth = 1.4;
+
+      batchJobs.push(
+        { root: abdGroup },
+        {
+          root: torsoGroup,
+          skip: [abdGroup, ...mandibles, ...legs.map((l) => l.hip)],
+        }
+      );
 
       animators.push((time, _dt, moveSpeed) => {
         const freq = 14.2 + moveSpeed * 1.65;
@@ -1229,6 +1330,12 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       bodyRoot.scale.setScalar(cfg.visualScale);
       hpBarY = 3.45;
       hpBarWidth = 2.15;
+
+      batchJobs.push(
+        ...bruteLegs.map((l) => ({ root: l.knee })),
+        { root: prowGroup },
+        { root: chassisPivot, skip: [prowGroup] }
+      );
 
       animators.push((time, _dt, moveSpeed) => {
         const stomp = time * (4.6 + moveSpeed * 0.65);
@@ -1523,6 +1630,14 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarY = 2.55;
       hpBarWidth = 1.65;
 
+      batchJobs.push(
+        { root: muzzleGroup },
+        {
+          root: chassis,
+          skip: [sacGroup, muzzleGroup, ...legs.map((l) => l.hip)],
+        }
+      );
+
       animators.push((time, _dt, moveSpeed) => {
         const pulse = 1 + Math.sin(time * 4.4) * 0.1 + Math.sin(time * 9.2) * 0.03;
         sacGroup.scale.set(pulse, 1 / Math.sqrt(pulse), pulse * 1.04);
@@ -1810,6 +1925,14 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarY = 2.65;
       hpBarWidth = 1.6;
 
+      batchJobs.push(
+        { root: phaseRingGroup },
+        {
+          root: torsoRoot,
+          skip: [phaseRingGroup, ...scytheArms.map((a) => a.shoulder)],
+        }
+      );
+
       animators.push((time, _dt, moveSpeed) => {
         const sprint = time * (10.5 + moveSpeed * 1.15);
         const s = Math.sin(sprint);
@@ -2086,6 +2209,18 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarY = 4.45;
       hpBarWidth = 2.35;
 
+      batchJobs.push(
+        ...broodPods.map((pod) => ({ root: pod })),
+        {
+          root: bodyRoot,
+          skip: [
+            ...wingPivots.map((w) => w.pivot),
+            ...broodPods,
+            ...tendrils,
+          ],
+        }
+      );
+
       animators.push((time) => {
         const hoverOffset = Math.sin(time * 2.15) * 0.26;
         bodyRoot.position.y = 2.45 + hoverOffset;
@@ -2244,6 +2379,11 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       bodyRoot.scale.setScalar(cfg.visualScale);
       hpBarY = 2.55;
       hpBarWidth = 1.1;
+
+      batchJobs.push({
+        root: bodyRoot,
+        skip: wings.map((w) => w.pivot),
+      });
 
       animators.push((time) => {
         const hover = Math.sin(time * 8.4) * 0.18;
@@ -2801,6 +2941,23 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 4.8;
       hpBarHeight = 0.34;
 
+      batchJobs.push(
+        ...titanLegs.map((l) => ({ root: l.knee })),
+        { root: tailPivot },
+        ...titanArms.map((a) => ({ root: a.elbow })),
+        ...titanArms.map((a) => ({ root: a.shoulder, skip: [a.elbow] })),
+        { root: jawPivot },
+        {
+          root: titanUpper,
+          skip: [
+            magmaHeart,
+            jawPivot,
+            tailPivot,
+            ...titanArms.map((a) => a.shoulder),
+          ],
+        }
+      );
+
       animators.push((time, _dt, moveSpeed) => {
         const stride = time * (3.2 + moveSpeed * 0.45);
         const s = Math.sin(stride);
@@ -3333,6 +3490,26 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarY = 11.4;
       hpBarWidth = 5.6;
       hpBarHeight = 0.36;
+
+      batchJobs.push(
+        { root: aperturePivot },
+        ...leviWings.map((w) => ({ root: w.pivot })),
+        { root: haloPivot, skip: haloShards },
+        {
+          root: bodyRoot,
+          skip: [
+            singularityHeart,
+            gyroRing1,
+            gyroRing2,
+            aperturePivot,
+            crownSigil,
+            ...leviMandibles,
+            ...leviWings.map((w) => w.pivot),
+            haloPivot,
+            ...tentacleChains.map((c) => c[0]),
+          ],
+        }
+      );
 
       animators.push((time) => {
         const hover = Math.sin(time * 1.75) * 0.4;
@@ -3972,6 +4149,30 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
       hpBarWidth = 5.8;
       hpBarHeight = 0.38;
 
+      batchJobs.push(
+        { root: crownPivot, skip: [crownApexCrystal] },
+        { root: eclipseRing1 },
+        { root: eclipseRing2 },
+        { root: eclipseRing3 },
+        ...warArms.map((a) => ({ root: a.weapon })),
+        ...obeliskShields.map((s) => ({ root: s })),
+        {
+          root: bodyRoot,
+          skip: [
+            solarSphere,
+            coreGoldBezel,
+            coreCoronaRing,
+            crownPivot,
+            eclipseRing1,
+            eclipseRing2,
+            eclipseRing3,
+            ...warArms.map((a) => a.shoulder),
+            tassetsGroup,
+            obeliskOrbitGroup,
+          ],
+        }
+      );
+
       animators.push((time, _dt, moveSpeed) => {
         const hover = Math.sin(time * 1.65) * 0.28;
         bodyRoot.position.y = 3.0 + hover;
@@ -4028,6 +4229,12 @@ export function createEnemyMesh(id: EnemyId): EnemyVisualRig {
   for (const fx of noShadowMeshes) {
     fx.castShadow = false;
     fx.receiveShadow = false;
+  }
+
+  // Batch static sub-meshes bottom-up after shadow flags are finalized (preserves shared materials for hit-flash!)
+  for (const job of batchJobs) {
+    normalizeMirroredMeshes(job.root, job.skip);
+    mergeStaticMeshesInGroup(job.root, { skip: job.skip });
   }
 
   // Floating diegetic HP Bar

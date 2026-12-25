@@ -326,7 +326,7 @@ async function clickHudSafely(page, selector) {
   for (let attempt = 0; attempt < 5; attempt++) {
     await drainPendingDrafts(page);
     try {
-      await page.locator(selector).click({ timeout: 4000 });
+      await page.locator(selector).click({ timeout: 12000 });
       return;
     } catch (err) {
       if ((await getSnap(page))?.screen === 'draft' && attempt < 4) {

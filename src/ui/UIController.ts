@@ -1073,7 +1073,7 @@ export class UIController {
                 <kbd>E</kbd>
               </button>
 
-              <button type="button" class="skill-chip skill-superweapon" id="btn-skill-superweapon" data-action="trigger-superweapon" data-testid="btn-superweapon" title="天基裁决 (R)：蓄能至 100% 后召唤方舟轨道净空光束（未选中炮塔时按 R 释放）">
+              <button type="button" class="skill-chip skill-superweapon" id="btn-skill-superweapon" data-action="trigger-superweapon" data-testid="btn-superweapon" title="天基裁决 (R)：蓄能至 100% 后召唤方舟轨道净空光束（单塔维修已迁至 H 键，互不冲突）">
                 <div class="superweapon-fill" id="skill-superweapon-fill"></div>
                 <span class="skill-icon superweapon-icon">${(UI_ICONS as Record<string, string>).superweapon ?? UI_ICONS.orbital}</span>
                 <span class="skill-name">天基裁决</span>
@@ -1773,6 +1773,20 @@ export class UIController {
         }
       });
     }
+
+    // Hover / focus post-upgrade golden range preview ring
+    this.inspUpgradeBtn.addEventListener('mouseenter', () => {
+      this.controller.setUpgradeRangePreview(true);
+    });
+    this.inspUpgradeBtn.addEventListener('mouseleave', () => {
+      this.controller.setUpgradeRangePreview(false);
+    });
+    this.inspUpgradeBtn.addEventListener('focus', () => {
+      this.controller.setUpgradeRangePreview(true);
+    });
+    this.inspUpgradeBtn.addEventListener('blur', () => {
+      this.controller.setUpgradeRangePreview(false);
+    });
 
     // Virtual Thumbstick Pointer Controls (Touch / Mobile)
     const updateStickFromEvent = (e: PointerEvent): void => {
