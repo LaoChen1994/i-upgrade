@@ -407,6 +407,7 @@ export class UIController {
   private buildPreviewHintEl!: HTMLElement;
   private bphPowerEl!: HTMLElement;
   private bphTagsEl!: HTMLElement;
+  private hurtArcEl!: HTMLElement;
   private floatingLayerEl!: HTMLElement;
 
   // Draft refs
@@ -1289,6 +1290,14 @@ export class UIController {
           <span class="golden-loot-locator-text mono" id="golden-loot-locator-text">💰 黄金宝藏虫 42m · 15s</span>
         </div>
 
+        <!-- V15.3 DIRECTIONAL CRIMSON HURT ARC (Pure GPU transform/opacity) -->
+        <div class="hurt-arc-indicator hidden" id="hurt-arc-indicator" data-testid="hurt-arc-indicator" aria-hidden="true">
+          <svg viewBox="0 0 280 280" width="280" height="280" fill="none">
+            <path d="M 244 82 A 118 118 0 0 1 244 198" stroke="#ef4444" stroke-width="6" stroke-linecap="round" />
+            <path d="M 237 94 A 108 108 0 0 1 237 186" stroke="#fca5a5" stroke-width="2" stroke-linecap="round" opacity="0.72" />
+          </svg>
+        </div>
+
         <!-- V7 CINEMA / PHOTO MODE HINT PILL -->
         <button
           type="button"
@@ -1690,6 +1699,7 @@ export class UIController {
     this.buildPreviewHintEl = q('#build-preview-hint');
     this.bphPowerEl = q('#bph-power');
     this.bphTagsEl = q('#bph-tags');
+    this.hurtArcEl = q('#hurt-arc-indicator');
     this.floatingLayerEl = q('#floating-layer');
 
     // Pre-allocate pooled tactical overlay DOM nodes (zero per-frame allocations)
@@ -3345,10 +3355,11 @@ export class UIController {
     // 8. Floating Damage & Pickup Numbers
     this.renderFloatingTexts(snapshot);
 
-    // 8b. V15 Pooled Tactical Overlays (Wave Lanes, Build Preview Chip, POI Compasses)
+    // 8b. V15 Pooled Tactical Overlays (Wave Lanes, Build Preview Chip, POI Compasses, Hurt Arc)
     this.renderWaveLaneIntel(snapshot);
     this.renderBuildPreviewHint(snapshot);
     this.renderPoiLocators(snapshot);
+    this.renderHurtArc(snapshot);
 
     // 9. Live Tactical Telemetry Drawer (Smart-diffed only when open)
     this.syncTelemetryDrawer();
@@ -3883,6 +3894,20 @@ export class UIController {
     if (this.buildPreviewHintEl) {
       this.buildPreviewHintEl.classList.add('hidden');
     }
+    if (this.hurtArcEl) {
+      this.hurtArcEl.classList.add('hidden');
+    }
+  }
+
+  private renderHurtArc(snapshot: GameStateSnapshot): void {
+    const arc = snapshot.screen === 'playing' ? snapshot.hurtArc : null;
+    if (!arc || arc.intensity <= 0.02) {
+      this.hurtArcEl.classList.add('hidden');
+      return;
+    }
+    this.hurtArcEl.style.transform = `translate3d(-50%, -50%, 0) rotate(${arc.angleDeg.toFixed(1)}deg)`;
+    this.hurtArcEl.style.opacity = (arc.intensity * 0.88).toFixed(3);
+    this.hurtArcEl.classList.remove('hidden');
   }
 
   private renderWaveLaneIntel(snapshot: GameStateSnapshot): void {
@@ -4184,7 +4209,7 @@ export class UIController {
           .map(([k, v]) => `${k}:${Math.round(v?.damage ?? 0)}:${v?.kills ?? 0}`)
           .join(',')
       : '';
-    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}|${metaLevelsSig}|${dmgSourceSig}|${snapshot.stats.synergyTriggers ?? 0}`;
+    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}|${metaLevelsSig}|${dmgSourceSig}|${snapshot.stats.synergyTriggers ?? 0}|${snapshot.stats.earlyLaunchCount ?? 0}|${snapshot.stats.vaultsOpened ?? 0}|${snapshot.stats.perfectWaves ?? 0}`;
     if (key === this.lastSummaryKey) return;
     const modals = this.modalsMod;
     if (!modals) {

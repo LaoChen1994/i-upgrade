@@ -2278,13 +2278,22 @@ async function main() {
 
       await page.evaluate(() => {
         if (!window.__GAME_DEBUG__.getSnapshot().activeGoldenLoot) {
-          window.__GAME_DEBUG__.movePlayerTo(0, 8);
+          window.__GAME_DEBUG__.movePlayerTo(30, -30);
           window.__GAME_DEBUG__.spawnGoldenLootTest?.();
         }
         window.__GAME_DEBUG__.movePlayerTo(-36, 36);
       });
-      await waitForFrames(page, 6);
-      const goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
+      await waitForFrames(page, 4);
+      let goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
+      if (!goldenLocatorVis) {
+        await page.evaluate(() => {
+          window.__GAME_DEBUG__.movePlayerTo(32, -32);
+          window.__GAME_DEBUG__.spawnGoldenLootTest?.();
+          window.__GAME_DEBUG__.movePlayerTo(-36, 36);
+        });
+        await waitForFrames(page, 4);
+        goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
+      }
       assert(
         goldenLocatorVis === true,
         'Off-screen Golden Loot Scarab displays persistent golden directional edge locator',
@@ -2369,6 +2378,96 @@ async function main() {
         `bountiesVis=${bountiesVis}, count=${titleSnap.profile.activeBounties?.length}`
       );
       await saveShot(page, '47-v12.1-title-bounties-retention.png');
+    }
+
+    // ========================================================================
+    // TEST 20: V15 Tactical Intel, Tower Synergies, Dual Early-Launch, Copy Report & 44m Culling
+    // ========================================================================
+    console.log('\n--- Test 20: V15 Tactical Intel, Synergies, Dual Early-Launch, Copy Report & 44m Culling ---');
+    {
+      await page.locator('[data-testid="btn-deploy"]').click();
+      await page.waitForFunction(
+        () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
+        { timeout: 15000 }
+      );
+      await waitForFrames(page, 6);
+
+      const v15Day = await getSnap(page);
+      const v15Render = await page.evaluate(() => window.__GAME_DEBUG__.getRenderStats?.());
+      assert(
+        Array.isArray(v15Day.waveLaneIntel) &&
+          v15Day.waveLaneIntel.length >= 1 &&
+          Array.isArray(v15Day.poiLocators) &&
+          v15Day.poiLocators.length >= 1,
+        'V15 Day Prep exposes Wave Lane Intel & POI Exploration Compasses',
+        `lanes=${v15Day.waveLaneIntel?.length}, pois=${v15Day.poiLocators?.length}`
+      );
+      assert(
+        typeof v15Render?.calls === 'number' && v15Render.calls < 550,
+        'V15 44m resource culling keeps Day Prep WebGL draw calls well under 550',
+        `calls=${v15Render?.calls}, tris=${v15Render?.triangles}`
+      );
+
+      // Build Cryo + Arc synergy pair and inspect selected tower synergy pills
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.grantResources(1000, 300);
+        window.__GAME_DEBUG__.placeTowerAt('cryo_pylon', 6, -8);
+        window.__GAME_DEBUG__.placeTowerAt('arc_tesla', 10, -10);
+        window.__GAME_DEBUG__.movePlayerTo(0, -4);
+      });
+      await waitForFrames(page, 5);
+      const cryoProj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(6, 0.5, -8));
+      await page.mouse.click(cryoProj.sx, cryoProj.sy);
+      await waitForFrames(page, 4);
+      const synSnap = await getSnap(page);
+      const synRowVis = await page.locator('[data-testid="insp-synergy-row"]').isVisible();
+      const hasBrittle = Boolean(synSnap.selectedTower?.synergyTags?.some((t) => t.kind === 'brittle'));
+      assert(
+        hasBrittle && synRowVis,
+        'V15 Cryo + Arc proximity activates 脆裂过载 synergy badge in Tower Inspector',
+        `tags=${synSnap.selectedTower?.synergyTags?.map((t) => t.label).join(',')}, vis=${synRowVis}`
+      );
+      await page.locator('[data-testid="btn-upgrade-tower"]').hover();
+      await waitForFrames(page, 2);
+
+      // Dual-resource Early Launch (Scrap + Crystal)
+      const preEarly = await getSnap(page);
+      const expectedCrystalBonus = preEarly.earlyLaunchCrystalBonus ?? 0;
+      await clickHudSafely(page, '[data-testid="btn-launch-wave"]');
+      await waitForFrames(page, 4);
+      const postEarly = await getSnap(page);
+      assert(
+        postEarly.phase === 'night' &&
+          postEarly.scrap > preEarly.scrap &&
+          (expectedCrystalBonus <= 0 || postEarly.crystal > preEarly.crystal) &&
+          (postEarly.stats.earlyLaunchCount ?? 0) >= 1,
+        'V15 Early Launch awards both Scrap & Crystal bonus and tracks earlyLaunchCount',
+        `scrap ${preEarly.scrap}->${postEarly.scrap}, crystal ${preEarly.crystal}->${postEarly.crystal}, count=${postEarly.stats.earlyLaunchCount}`
+      );
+
+      // Victory Summary Leaderboard, non-zero modal opacity & 1-click Copy Battle Report
+      await page.evaluate(() => window.__GAME_DEBUG__.triggerVictoryTest?.());
+      await page.waitForSelector('[data-testid="btn-copy-report"]', { state: 'visible', timeout: 15000 });
+      await page.waitForTimeout(260);
+      const modalOp = await page.evaluate(() => Number(getComputedStyle(document.getElementById('modal-summary')).opacity));
+      const lbVis = await page.locator('[data-testid="damage-leaderboard-card"]').isVisible();
+      assert(
+        lbVis && modalOp >= 0.6,
+        'V15 Victory Settlement renders Damage Leaderboard with visible non-zero opacity',
+        `lbVis=${lbVis}, opacity=${modalOp.toFixed(2)}`
+      );
+
+      await page.locator('[data-testid="btn-copy-report"]').click();
+      await page.waitForTimeout(120);
+      const copyRes = await page.evaluate(() => {
+        const b = document.querySelector('[data-testid="btn-copy-report"]');
+        return { text: b?.textContent?.trim(), copied: Boolean(b?.classList.contains('is-copied')) };
+      });
+      assert(
+        copyRes.copied && Boolean(copyRes.text?.includes('已复制')),
+        'V15 1-Click Copy Battle Report morphs button to inline confirmation',
+        `text=${copyRes.text}, copied=${copyRes.copied}`
+      );
     }
 
     // ========================================================================

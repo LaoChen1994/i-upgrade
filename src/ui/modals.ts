@@ -871,6 +871,46 @@ function buildDamageLeaderboard(snapshot: GameStateSnapshot): {
   };
 }
 
+function computeRunHighlightBadges(
+  snapshot: GameStateSnapshot,
+  leaderboard: { totalDmg: number; rows: Array<{ label: string; pct: number }> }
+): Array<{ label: string; accent: string }> {
+  const st = snapshot.stats;
+  const badges: Array<{ label: string; accent: string }> = [];
+  const synergyTriggers = Math.round(st.synergyTriggers ?? 0);
+  const perfectWaves = Math.round(st.perfectWaves ?? 0);
+  const earlyLaunchCount = Math.round(st.earlyLaunchCount ?? 0);
+  const vaultsOpened = Math.round(st.vaultsOpened ?? 0);
+  const mvp = leaderboard.rows[0];
+  const mechLabel = MECH_SHORT_NAMES[snapshot.selectedMechId] ?? '指挥官机甲';
+
+  if (snapshot.screen === 'victory' && snapshot.beaconHp >= snapshot.beaconMaxHp) {
+    badges.push({ label: '铁壁零伤', accent: '#4ade80' });
+  }
+  if (synergyTriggers >= 8) {
+    badges.push({ label: '元素协同大师', accent: '#c084fc' });
+  }
+  if (perfectWaves >= 3) {
+    badges.push({ label: `完美守波 ×${perfectWaves}`, accent: '#facc15' });
+  }
+  if (earlyLaunchCount >= 2) {
+    badges.push({ label: '速攻先锋', accent: '#fb923c' });
+  }
+  if (vaultsOpened >= 1) {
+    badges.push({ label: '密室掠夺者', accent: '#a855f7' });
+  }
+  if (mvp?.label === '天基裁决') {
+    badges.push({ label: '天基裁决者', accent: '#fde047' });
+  } else if (mvp?.label === mechLabel && leaderboard.totalDmg >= 500) {
+    badges.push({ label: '机甲战神', accent: '#38bdf8' });
+  }
+  if (st.bossesKilled >= 2) {
+    badges.push({ label: '泰坦猎手', accent: '#f87171' });
+  }
+
+  return badges.slice(0, 4);
+}
+
 export function formatRunShareReport(snapshot: GameStateSnapshot): string {
   const isVictory = snapshot.screen === 'victory';
   const st = snapshot.stats;
@@ -883,6 +923,7 @@ export function formatRunShareReport(snapshot: GameStateSnapshot): string {
   const leaderboard = buildDamageLeaderboard(snapshot);
   const mvp = leaderboard.rows[0];
   const synergyTriggers = Math.round(st.synergyTriggers ?? 0);
+  const badges = computeRunHighlightBadges(snapshot, leaderboard);
 
   const lines: string[] = [
     `《最后信标：地球余烬》${isVictory ? '守城胜利' : '战报复盘'}`,
@@ -900,6 +941,9 @@ export function formatRunShareReport(snapshot: GameStateSnapshot): string {
   if (highlights.length > 0) {
     lines.push(highlights.join(' · '));
   }
+  if (badges.length > 0) {
+    lines.push(`高光称号：${badges.slice(0, 3).map((b) => b.label).join(' · ')}`);
+  }
 
   lines.push('立即迎战：https://game.pidanzz.com/wasteland-survival/');
   return lines.join('\n');
@@ -910,6 +954,16 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
   const st = snapshot.stats;
   const leaderboard = buildDamageLeaderboard(snapshot);
   const synergyTriggers = Math.round(st.synergyTriggers ?? 0);
+  const highlightBadges = computeRunHighlightBadges(snapshot, leaderboard);
+  const badgesHtml =
+    highlightBadges.length > 0
+      ? `<div class="run-highlight-badges" data-testid="run-highlight-badges">${highlightBadges
+          .map(
+            (b) =>
+              `<span class="run-highlight-pill"><i style="background: ${b.accent}"></i><span>${escapeHtml(b.label)}</span></span>`
+          )
+          .join('')}</div>`
+      : '';
 
   const overviewBarHtml = leaderboard.rows
     .map((r) => `<div style="width: ${Math.max(1, r.pct)}%; background: ${r.color}"></div>`)
@@ -980,6 +1034,7 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
         </div>
       </div>
 
+      ${badgesHtml}
       <div class="damage-split-card damage-leaderboard-card" data-testid="damage-leaderboard-card">
         <div class="damage-split-head">
           <span class="dmg-lb-heading">火力贡献总榜</span>

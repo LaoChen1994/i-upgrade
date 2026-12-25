@@ -11309,3 +11309,43 @@ kbd {
   background: rgba(52, 211, 153, 0.08);
   color: #86efac;
 }
+
+/* --- V15.3 Directional Crimson Hurt Arc & Run Highlight Badges --- */
+.hurt-arc-indicator {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 280px;
+  height: 280px;
+  pointer-events: none;
+  z-index: 26;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.65));
+}
+
+.run-highlight-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+
+.run-highlight-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e5e7eb;
+}
+
+.run-highlight-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}

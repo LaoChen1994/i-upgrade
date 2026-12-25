@@ -2321,6 +2321,92 @@ export class AudioEngine {
     });
   }
 
+  public playPrepCountdownTick(secondsLeft: number): void {
+    const ctx = this.canPlay('prep_countdown_tick', 400);
+    if (!ctx) return;
+
+    if (secondsLeft >= 4) {
+      // Soft crisp single sonar ping (D5 = 587.33 Hz)
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 587.33,
+        duration: 0.08,
+        volume: 0.085,
+        attack: 0.002,
+      });
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 587.33,
+        duration: 0.055,
+        volume: 0.024,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 1800,
+      });
+      return;
+    }
+
+    if (secondsLeft >= 2) {
+      // Tighter, elevated tactical radar pulse (G5 784 Hz -> A5 880 Hz)
+      const vol = secondsLeft <= 2 ? 0.12 : 0.11;
+      this.playTone(ctx, {
+        type: 'sine',
+        startFreq: 784,
+        endFreq: 880,
+        duration: 0.09,
+        volume: vol,
+        attack: 0.002,
+      });
+      this.playTone(ctx, {
+        type: 'triangle',
+        startFreq: 1174.66,
+        endFreq: 1318.51,
+        duration: 0.065,
+        volume: 0.03,
+        attack: 0.002,
+        filterType: 'lowpass',
+        filterFreq: 2600,
+      });
+      return;
+    }
+
+    // Imminent wave breach (secondsLeft <= 1): crisp double-pip warning chirp (C6 1046.5 Hz + fifth G6 1568 Hz)
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 1046.5,
+      duration: 0.065,
+      volume: 0.125,
+      attack: 0.002,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 1046.5,
+      duration: 0.045,
+      volume: 0.032,
+      attack: 0.002,
+      filterType: 'lowpass',
+      filterFreq: 3000,
+    });
+    this.playTone(ctx, {
+      type: 'sine',
+      startFreq: 1046.5,
+      duration: 0.13,
+      volume: 0.145,
+      delay: 0.075,
+      attack: 0.002,
+    });
+    this.playTone(ctx, {
+      type: 'triangle',
+      startFreq: 1568,
+      duration: 0.13,
+      volume: 0.072,
+      delay: 0.075,
+      attack: 0.002,
+      filterType: 'lowpass',
+      filterFreq: 3800,
+    });
+  }
+
   // --------------------------------------------------------------------------
   // Clean Shutdown / Disposal
   // --------------------------------------------------------------------------

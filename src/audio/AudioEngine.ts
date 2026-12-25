@@ -149,6 +149,7 @@ export class AudioEngine {
   public playJackpotFanfare(): void { this.withCore((c) => c.playJackpotFanfare()); }
   public playBountyComplete(): void { this.withCore((c) => c.playBountyComplete()); }
   public playSynergyReaction(kind: 'brittle' | 'thermal'): void { this.withCore((c) => c.playSynergyReaction(kind)); }
+  public playPrepCountdownTick(secondsLeft: number): void { this.withCore((c) => c.playPrepCountdownTick(secondsLeft)); }
 
   public dispose(): void {
     this.disposed = true;
