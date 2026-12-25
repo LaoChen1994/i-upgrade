@@ -1,3 +1,4 @@
+const CACHE_VERSION = '2';
 const COMPRESSIBLE_RE = /^(text\/|application\/(?:javascript|json)|image\/svg\+xml)/i;
 const HASHED_ASSET_RE = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/i;
 const MEDIA_ASSET_RE = /\.(png|webp|jpg|jpeg|svg|mp3|ogg|woff2)$/i;
@@ -20,6 +21,7 @@ function makeCacheKey(url) {
       keyUrl.searchParams.delete(key);
     }
   }
+  keyUrl.searchParams.set('__cv', CACHE_VERSION);
   return new Request(keyUrl.toString(), { method: 'GET' });
 }
 
