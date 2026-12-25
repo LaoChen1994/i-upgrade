@@ -871,6 +871,40 @@ function buildDamageLeaderboard(snapshot: GameStateSnapshot): {
   };
 }
 
+export function formatRunShareReport(snapshot: GameStateSnapshot): string {
+  const isVictory = snapshot.screen === 'victory';
+  const st = snapshot.stats;
+  const diffLabel = DIFFICULTY_BADGES[snapshot.difficulty] ?? snapshot.difficulty;
+  const mechName =
+    MECH_SHORT_NAMES[snapshot.selectedMechId] ?? MECHS[snapshot.selectedMechId]?.name ?? '指挥官机甲';
+  const waveText = snapshot.isEndless
+    ? `无尽 WAVE ${snapshot.waveNumber}`
+    : `WAVE ${snapshot.waveNumber}/10`;
+  const leaderboard = buildDamageLeaderboard(snapshot);
+  const mvp = leaderboard.rows[0];
+  const synergyTriggers = Math.round(st.synergyTriggers ?? 0);
+
+  const lines: string[] = [
+    `《最后信标：地球余烬》${isVictory ? '守城胜利' : '战报复盘'}`,
+    `波次：${waveText} · 难度：${diffLabel} · 机甲：${mechName}`,
+    `积分：${formatNum(st.score)} · 用时：${formatTime(st.elapsedSeconds)} · 歼敌：${formatNum(st.enemiesKilled)}${st.bossesKilled > 0 ? `（领主 ${st.bossesKilled}）` : ''}`,
+  ];
+
+  const highlights: string[] = [];
+  if (mvp) {
+    highlights.push(`MVP 火力：${mvp.label}（${mvp.pct}%）`);
+  }
+  if (synergyTriggers > 0) {
+    highlights.push(`联动触发：${formatNum(synergyTriggers)} 次`);
+  }
+  if (highlights.length > 0) {
+    lines.push(highlights.join(' · '));
+  }
+
+  lines.push('立即迎战：https://game.pidanzz.com/wasteland-survival/');
+  return lines.join('\n');
+}
+
 export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
   const isVictory = snapshot.screen === 'victory';
   const st = snapshot.stats;
@@ -970,6 +1004,7 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
         <button type="button" class="btn btn-amber" data-action="goto-hangar" data-testid="btn-goto-hangar">
           返回机库升级
         </button>
+        <button type="button" class="btn btn-ghost btn-copy-report" data-action="copy-run-report" data-testid="btn-copy-report">复制战报</button>
         <button type="button" class="btn btn-ghost" data-action="restart-run" data-testid="btn-restart">
           重新部署
         </button>
@@ -984,6 +1019,7 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
         <button type="button" class="btn btn-primary" data-action="restart-run" data-testid="btn-restart">
           立即重新部署
         </button>
+        <button type="button" class="btn btn-ghost btn-copy-report" data-action="copy-run-report" data-testid="btn-copy-report">复制战报</button>
         <button type="button" class="btn btn-ghost" data-action="return-title" data-testid="btn-return-title">
           返回主菜单
         </button>

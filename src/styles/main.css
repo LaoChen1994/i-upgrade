@@ -9454,6 +9454,8 @@ button.skill-chip:active {
   color: #0b0d11;
   font-size: 11px;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: transform 140ms var(--ease-out), background-color 140ms ease;
 }
 
@@ -11243,4 +11245,67 @@ kbd {
   .skill-superweapon.is-locking {
     padding: 0 6px;
   }
+}
+
+/* ============================================================================
+   V15.2 BUILD TOOLTIP SYNERGY DISCOVERY & SHAREABLE BATTLE REPORT BUTTON
+   ============================================================================ */
+
+.tt-synergy {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+.tt-synergy-pip {
+  width: 3px;
+  min-width: 3px;
+  height: 12px;
+  margin-top: 2px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.tt-synergy.is-cyan {
+  color: #7dd3fc;
+}
+
+.tt-synergy.is-cyan .tt-synergy-pip {
+  background: #38bdf8;
+}
+
+.tt-synergy.is-amber {
+  color: #fcd34d;
+}
+
+.tt-synergy.is-amber .tt-synergy-pip {
+  background: #f59e0b;
+}
+
+.tt-synergy .copy-num {
+  color: #f8fafc;
+}
+
+.btn-copy-report {
+  transition:
+    color 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.btn-copy-report:active {
+  transform: scale(0.97);
+}
+
+.btn-copy-report.is-copied {
+  border-color: rgba(52, 211, 153, 0.48);
+  background: rgba(52, 211, 153, 0.08);
+  color: #86efac;
 }
