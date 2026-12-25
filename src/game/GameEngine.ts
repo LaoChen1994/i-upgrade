@@ -66,6 +66,7 @@ import type { ArkBeaconRig, BuildPreviewRig, SurvivorRig } from '../art/rigTypes
 import { createHoloShieldMaterial, createTacticalAuraMaterial } from '../art/shaders';
 import { getGlowSpriteTexture } from '../art/textures';
 import { createTowerMesh } from '../art/towers';
+import { TacticalTelegraphSystem } from '../art/tacticalTelegraph';
 import { VFXSystem } from '../art/vfx';
 
 type CombatArtModule = typeof import('../art/combatArt');
@@ -76,6 +77,7 @@ import type {
   IWastelandWeatherSystem,
   OrbitalArkRingRig,
   PowerLinkEndpoint,
+  SynergyLinkEndpoint,
   WeatherState,
 } from '../art/dysonTypes';
 import { audioEngine } from '../audio/AudioEngine';
@@ -91,7 +93,10 @@ import type {
   BossLocatorSnapshot,
   BountyCompletionToast,
   BountyType,
+  BuildPreviewHintSnapshot,
   ComputedStats,
+  DamageContributionEntry,
+  DamageSourceKey,
   DraftState,
   FeverStateSnapshot,
   FloatingTextEvent,
@@ -101,12 +106,16 @@ import type {
   GraphicsQuality,
   MinimapBlip,
   OnboardingProgressSnapshot,
+  PoiLocatorSnapshot,
   RunStats,
   SelectedTowerSnapshot,
   TelemetrySnapshot,
   TopTowerRecord,
+  TowerSynergyTag,
   WaveClearGrade,
   WaveGradeBannerSnapshot,
+  WaveLaneEnemySummary,
+  WaveLaneIntel,
   WavePhase,
 } from './types';
 import type {
@@ -149,6 +158,37 @@ const GUARDIAN_SAFE_RADIUS = 34;
 const GUARDIAN_AGGRO_RADIUS = 16;
 const GUARDIAN_LEASH_RADIUS = 38;
 const WAVE_WARNING_RADIUS = 25.5;
+const WAVE_LANE_MARKER_RADIUS = 28.0;
+const SYNERGY_BRITTLE_RANGE = 15.5;
+const SYNERGY_THERMAL_RANGE = 17.0;
+const SYNERGY_BRITTLE_RANGE_SQ = SYNERGY_BRITTLE_RANGE * SYNERGY_BRITTLE_RANGE;
+const SYNERGY_THERMAL_RANGE_SQ = SYNERGY_THERMAL_RANGE * SYNERGY_THERMAL_RANGE;
+const SYNERGY_TEXT_COOLDOWN_SEC = 1.2;
+const SUPERWEAPON_LOCK_DURATION = 0.5;
+const SUPERWEAPON_CAM_BIAS_MAX = 26.0;
+const TOWER_SPAWN_ANIM_DURATION = 0.28;
+
+const WAVE_ENEMY_SHORT_LABELS: Partial<Record<EnemyId, string>> = {
+  skitterling: '虫群',
+  spore_spitter: '吐酸',
+  carapace_brute: '重甲',
+  phase_stalker: '刺客',
+  void_carrier: '母巢',
+  rift_behemoth: '巨兽BOSS',
+  overlord_leviathan: '主宰BOSS',
+  void_sovereign: '君主BOSS',
+};
+
+const SPAWN_DIRECTION_LABELS: Record<SpawnDirection, string> = {
+  north: '正北',
+  south: '正南',
+  east: '正东',
+  west: '正西',
+  northeast: '东北',
+  northwest: '西北',
+  southeast: '东南',
+  southwest: '西南',
+};
 
 const QUICK_BLUEPRINT_SLOTS: ReadonlyArray<{ towerId: TowerId; x: number; z: number }> = [
   { towerId: 'pulse_turret', x: 0, z: -11 },
@@ -209,6 +249,8 @@ function createEmptyRunStats(): RunStats {
     damageDealtTowers: 0,
     elapsedSeconds: 0,
     chronoShardsEarned: 0,
+    damageBySource: {},
+    synergyTriggers: 0,
   };
 }
 
@@ -233,6 +275,7 @@ export class GameEngine implements IGameController {
   private skyDome!: CosmicSkyDomeRig;
   private orbitalArkRing!: OrbitalArkRingRig;
   private powerGridVisuals!: IPowerGridVisuals;
+  private tacticalTelegraph!: TacticalTelegraphSystem;
   private orbitalRocketSystem!: IOrbitalRocketSystem;
   private weatherSystem: IWastelandWeatherSystem | null = null;
   private combatArt: CombatArtModule | null = null;
@@ -269,6 +312,10 @@ export class GameEngine implements IGameController {
   // Tactical Selection & Aiming Visuals
   private buildPreview: BuildPreviewRig | null = null;
   private buildPreviewTowerId: TowerId | null = null;
+  private buildPreviewHint: BuildPreviewHintSnapshot | null = null;
+  private lastBuildPreviewSig = '';
+  private lastBrittleTextTime = -10;
+  private lastThermalTextTime = -10;
   private selectedRangeRing: THREE.Mesh | null = null;
   private orbitalAimReticle!: THREE.Mesh;
   private titanDomeMesh!: THREE.Mesh;
@@ -490,15 +537,20 @@ export class GameEngine implements IGameController {
 
   // V7.0 Orbital Ark Superweapon, Elite Variants & Live Tactical Telemetry
   private superweaponCharge = 0;
+  private superweaponLockTimer = 0;
+  private readonly superweaponLockDuration = SUPERWEAPON_LOCK_DURATION;
   private superweaponActiveTimer = 0;
   private superweaponTargetX = 0;
   private superweaponTargetZ = 0;
   private superweaponElapsed = 0;
   private superweaponBaseDamage = 0;
   private superweaponPulseStage = 0;
+  private isSuperweaponDamage = false;
   private elitesKilledThisRun = 0;
   private playerDmgSamples: Array<{ t: number; dmg: number }> = [];
   private towerDmgSamples: Array<{ t: number; dmg: number }> = [];
+  private runDamageBySource: Partial<Record<DamageSourceKey, { damage: number; kills: number }>> = {};
+  private waveDamageBySource: Partial<Record<DamageSourceKey, { damage: number; kills: number }>> = {};
 
   // V8.0 Tactical Mutators, Daily Seeded Protocol & Ancient Star-Vaults
   private activeMutators: MutatorId[] = [];
@@ -870,6 +922,9 @@ export class GameEngine implements IGameController {
     this.powerGridVisuals = new PowerGridVisuals();
     this.scene.add(this.powerGridVisuals.group);
 
+    this.tacticalTelegraph = new TacticalTelegraphSystem();
+    this.scene.add(this.tacticalTelegraph.group);
+
     this.orbitalRocketSystem = new OrbitalRocketSystem();
     this.scene.add(this.orbitalRocketSystem.group);
 
@@ -1077,15 +1132,23 @@ export class GameEngine implements IGameController {
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
+    this.superweaponLockTimer = 0;
     this.superweaponActiveTimer = 0;
     this.superweaponTargetX = 0;
     this.superweaponTargetZ = 0;
     this.superweaponElapsed = 0;
     this.superweaponBaseDamage = 0;
     this.superweaponPulseStage = 0;
+    this.isSuperweaponDamage = false;
     this.elitesKilledThisRun = 0;
     this.playerDmgSamples = [];
     this.towerDmgSamples = [];
+    this.runDamageBySource = {};
+    this.waveDamageBySource = {};
+    this.lastBrittleTextTime = -10;
+    this.lastThermalTextTime = -10;
+    this.buildPreviewHint = null;
+    this.lastBuildPreviewSig = '';
     this.touchMoveX = 0;
     this.touchMoveZ = 0;
     this.achievementToastQueue = [];
@@ -1253,15 +1316,23 @@ export class GameEngine implements IGameController {
     this.earlyLaunchScrapEarnedThisRun = 0;
     this.lastOrbitalStrikeKills = 0;
     this.superweaponCharge = 0;
+    this.superweaponLockTimer = 0;
     this.superweaponActiveTimer = 0;
     this.superweaponTargetX = 0;
     this.superweaponTargetZ = 0;
     this.superweaponElapsed = 0;
     this.superweaponBaseDamage = 0;
     this.superweaponPulseStage = 0;
+    this.isSuperweaponDamage = false;
     this.elitesKilledThisRun = 0;
     this.playerDmgSamples = [];
     this.towerDmgSamples = [];
+    this.runDamageBySource = {};
+    this.waveDamageBySource = {};
+    this.lastBrittleTextTime = -10;
+    this.lastThermalTextTime = -10;
+    this.buildPreviewHint = null;
+    this.lastBuildPreviewSig = '';
     this.touchMoveX = 0;
     this.touchMoveZ = 0;
     this.achievementToastQueue = [];
@@ -1829,12 +1900,18 @@ export class GameEngine implements IGameController {
   }
 
   public triggerSuperweapon(): boolean {
-    if (this.screen !== 'playing' || this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge) {
+    if (
+      this.screen !== 'playing' ||
+      this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge ||
+      this.superweaponLockTimer > 0 ||
+      this.superweaponActiveTimer > 0
+    ) {
       return false;
     }
 
     this.superweaponCharge = 0;
-    this.superweaponActiveTimer = SUPERWEAPON_CONSTANTS.durationSec;
+    this.superweaponLockTimer = this.superweaponLockDuration;
+    this.superweaponActiveTimer = 0;
     this.superweaponElapsed = 0;
     this.superweaponPulseStage = 0;
 
@@ -1847,23 +1924,20 @@ export class GameEngine implements IGameController {
       SUPERWEAPON_CONSTANTS.baseDamage * (1 + this.waveNumber * 0.14)
     );
 
-    this.vfx.spawnSuperlaserStrike(
+    this.vfx.spawnSuperlaserLockon(
       new THREE.Vector3(tx, 0, tz),
       SUPERWEAPON_CONSTANTS.beamRadius,
-      SUPERWEAPON_CONSTANTS.durationSec
+      this.superweaponLockDuration
     );
-    audioEngine.playSuperlaserFire();
-    this.addCameraShake(1.15);
-    this.triggerHitStop(0.04);
+    audioEngine.playUiClick();
+    this.addCameraShake(0.24);
     this.showBanner(
-      '天基恒星裂解炮 · 轨道裁决',
-      '毁灭级恒星光束贯通地表',
+      '天基恒星裂解炮 · 轨道锁定',
+      '0.5秒后降下毁灭级恒星光束',
       '#fde047',
-      3.2
+      2.6
     );
     this.tryUnlockAchievement('ach_ark_superlaser');
-
-    this.executeSuperweaponImpact(this.superweaponBaseDamage, true);
     this.broadcastSnapshot();
     return true;
   }
@@ -1962,7 +2036,12 @@ export class GameEngine implements IGameController {
           enemy.shield = 0;
         }
         this.applyBurnToEnemy(enemy, burnDps, 5.0);
-        this.damageEnemy(enemy, damage, 'player', true, undefined, '#fde047', false, 0.5);
+        this.isSuperweaponDamage = true;
+        try {
+          this.damageEnemy(enemy, damage, 'player', true, undefined, '#fde047', false, 0.5);
+        } finally {
+          this.isSuperweaponDamage = false;
+        }
       }
     }
   }
@@ -1973,11 +2052,44 @@ export class GameEngine implements IGameController {
       (SUPERWEAPON_CONSTANTS.passiveChargePerSec +
         (this.powerOverdrive ? SUPERWEAPON_CONSTANTS.overdriveBonusChargePerSec : 0)) *
       chargeMult;
-    if (this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge) {
+    if (
+      this.superweaponCharge < SUPERWEAPON_CONSTANTS.maxCharge &&
+      this.superweaponLockTimer <= 0 &&
+      this.superweaponActiveTimer <= 0
+    ) {
       this.superweaponCharge = Math.min(
         SUPERWEAPON_CONSTANTS.maxCharge,
         this.superweaponCharge + chargeRate * dt
       );
+    }
+
+    if (this.superweaponLockTimer > 0) {
+      this.superweaponLockTimer = Math.max(0, this.superweaponLockTimer - dt);
+      if (this.superweaponLockTimer <= 0) {
+        this.superweaponActiveTimer = SUPERWEAPON_CONSTANTS.durationSec;
+        this.superweaponElapsed = 0;
+        this.superweaponPulseStage = 0;
+
+        this.vfx.spawnSuperlaserStrike(
+          new THREE.Vector3(this.superweaponTargetX, 0, this.superweaponTargetZ),
+          SUPERWEAPON_CONSTANTS.beamRadius,
+          SUPERWEAPON_CONSTANTS.durationSec
+        );
+        audioEngine.playSuperlaserFire();
+        this.addCameraShake(1.35);
+        this.triggerHitStop(0.05);
+        this.showBanner(
+          '天基恒星裂解炮 · 轨道裁决',
+          '毁灭级恒星光束贯通地表',
+          '#fde047',
+          3.2
+        );
+        this.tryUnlockAchievement('ach_ark_superlaser');
+
+        this.executeSuperweaponImpact(this.superweaponBaseDamage, true);
+        this.broadcastSnapshot();
+      }
+      return;
     }
 
     if (this.superweaponActiveTimer > 0) {
@@ -2028,7 +2140,12 @@ export class GameEngine implements IGameController {
     const towerDps = Math.round(towerSum / windowSec);
     const totalDps = playerDps + towerDps;
 
-    const topTowers: TopTowerRecord[] = [...this.towers]
+    const topTowers: TopTowerRecord[] = this.towers
+      .filter(
+        (t) =>
+          t.towerId !== 'solar_collector' &&
+          !(t.towerId === 'alloy_wall' && t.totalDamage === 0)
+      )
       .sort((a, b) => b.totalDamage - a.totalDamage || b.kills - a.kills)
       .slice(0, 5)
       .map((t) => ({
@@ -2885,6 +3002,7 @@ export class GameEngine implements IGameController {
     this.skyDome.dispose();
     this.orbitalArkRing.dispose();
     this.powerGridVisuals.dispose();
+    this.tacticalTelegraph.dispose();
     this.orbitalRocketSystem.dispose();
     this.weatherSystem?.dispose();
     disposeObject3D(this.beaconRig.group);
@@ -3092,6 +3210,11 @@ export class GameEngine implements IGameController {
       this.playerZ
     );
     this.updateWaveWarningChevrons();
+    const prepRatio =
+      this.phase === 'day'
+        ? clamp(this.prepTimeRemaining / Math.max(1, this.prepTimeTotal), 0, 1)
+        : 0;
+    this.tacticalTelegraph.update(this.simTime, dt, this.phase === 'day', prepRatio);
     this.environment.update(this.simTime, dt, this.nightFactor);
     this.beaconRig.update(
       this.simTime,
@@ -3425,9 +3548,20 @@ export class GameEngine implements IGameController {
         }
       }
     } else {
+      let finalDesiredX = desiredX;
+      let finalDesiredZ = desiredZ;
+      if (this.superweaponLockTimer > 0 || this.superweaponActiveTimer > 0) {
+        const rawBiasX = (this.superweaponTargetX - this.playerX) * 0.68;
+        const rawBiasZ = (this.superweaponTargetZ - this.playerZ) * 0.68;
+        const biasLen = Math.hypot(rawBiasX, rawBiasZ);
+        const biasScale =
+          biasLen > SUPERWEAPON_CAM_BIAS_MAX ? SUPERWEAPON_CAM_BIAS_MAX / biasLen : 1;
+        finalDesiredX = this.playerX + rawBiasX * biasScale;
+        finalDesiredZ = this.playerZ + rawBiasZ * biasScale;
+      }
       const smooth = 1 - Math.exp(-8.5 * dt);
-      this.cameraTarget.x = lerp(this.cameraTarget.x, desiredX, smooth);
-      this.cameraTarget.z = lerp(this.cameraTarget.z, desiredZ, smooth);
+      this.cameraTarget.x = lerp(this.cameraTarget.x, finalDesiredX, smooth);
+      this.cameraTarget.z = lerp(this.cameraTarget.z, finalDesiredZ, smooth);
     }
 
     // Camera Shake
@@ -3496,8 +3630,10 @@ export class GameEngine implements IGameController {
     this.waveSpawnElapsed = 0;
     this.waveBeaconDamageTaken = 0;
     this.goldenLootSpawnedThisWave = false;
+    this.waveDamageBySource = {};
 
     const cfg = this.currentWaveConfig;
+    this.tacticalTelegraph.setWaveDirections(cfg.directions, cfg.isBossWave);
     this.enemiesTotalInWave = this.countWaveGroupEnemies(cfg);
     this.activeSpawnGroups = cfg.groups.map((g) => ({
       enemyId: g.enemyId,
@@ -3683,6 +3819,7 @@ export class GameEngine implements IGameController {
       bonusChrono,
       beaconDamageTaken: Math.round(this.waveBeaconDamageTaken),
       vacuumedPickups,
+      topContributors: this.computeTopContributors(this.waveDamageBySource),
     };
     this.waveGradeTimer = 3.4;
     if (grade === 'S') {
@@ -3785,6 +3922,11 @@ export class GameEngine implements IGameController {
     this.bossIntroTimer = 0;
     this.bossIntroBossUid = null;
     this.bossIntroMeta = null;
+    this.superweaponLockTimer = 0;
+    this.tacticalTelegraph.setWaveDirections([], false);
+    this.tacticalTelegraph.setPreviewLinks([]);
+    this.buildPreviewHint = null;
+    this.lastBuildPreviewSig = '';
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -3810,6 +3952,11 @@ export class GameEngine implements IGameController {
     this.bossIntroTimer = 0;
     this.bossIntroBossUid = null;
     this.bossIntroMeta = null;
+    this.superweaponLockTimer = 0;
+    this.tacticalTelegraph.setWaveDirections([], false);
+    this.tacticalTelegraph.setPreviewLinks([]);
+    this.buildPreviewHint = null;
+    this.lastBuildPreviewSig = '';
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -5697,14 +5844,68 @@ export class GameEngine implements IGameController {
       if (this.combatArt) {
         this.buildPreview = this.combatArt.createBuildPreview(this.buildModeTowerId, effectiveRange);
         this.buildPreviewTowerId = this.buildModeTowerId;
+        this.lastBuildPreviewSig = '';
         this.scene.add(this.buildPreview.group);
         this.updateBuildPreview();
       }
+    } else {
+      this.tacticalTelegraph?.setPreviewLinks([]);
+      this.buildPreviewHint = null;
+      this.lastBuildPreviewSig = '';
     }
   }
 
+  private findNearestExistingPowerSource(
+    x: number,
+    z: number
+  ): { x: number; y: number; z: number } | null {
+    const linkRangeSq = POWER_CONSTANTS.powerLinkRange * POWER_CONSTANTS.powerLinkRange;
+    const beaconFallbackSq = 28 * 28;
+    let bestSrc: { x: number; y: number; z: number } | null = null;
+    let bestDistSq = linkRangeSq;
+
+    const beaconDistSq = distSq2D(x, z, 0, 0);
+    if (beaconDistSq <= bestDistSq) {
+      bestDistSq = beaconDistSq;
+      bestSrc = { x: 0, y: 4.2, z: 0 };
+    }
+
+    for (const t of this.towers) {
+      if (t.towerId !== 'solar_collector') continue;
+      const dSq = distSq2D(x, z, t.x, t.z);
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestSrc = { x: t.x, y: 2.6, z: t.z };
+      }
+    }
+
+    for (const relay of this.worldRelays) {
+      if (!relay.captured) continue;
+      const anchor = relay.rig.getBeamAnchor();
+      const dSq = distSq2D(x, z, anchor.x, anchor.z);
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        bestSrc = { x: anchor.x, y: anchor.y, z: anchor.z };
+      }
+    }
+
+    if (!bestSrc && beaconDistSq <= beaconFallbackSq) {
+      bestSrc = { x: 0, y: 4.2, z: 0 };
+    }
+    return bestSrc;
+  }
+
   private updateBuildPreview(): void {
-    if (!this.buildPreview || !this.buildPreviewTowerId) return;
+    if (!this.buildPreview || !this.buildPreviewTowerId) {
+      if (this.buildPreviewHint !== null || this.lastBuildPreviewSig !== '') {
+        this.tacticalTelegraph?.setPreviewLinks([]);
+        this.buildPreviewHint = null;
+        this.lastBuildPreviewSig = '';
+      }
+      return;
+    }
+
+    const towerId = this.buildPreviewTowerId;
     const snapped = snapToBuildGrid(
       this.mouseWorld.x,
       this.mouseWorld.z,
@@ -5712,8 +5913,206 @@ export class GameEngine implements IGameController {
     );
     this.buildPreview.group.position.set(snapped.x, 0, snapped.z);
 
-    const valid = this.canPlaceTowerAt(this.buildPreviewTowerId, snapped.x, snapped.z);
+    const valid = this.canPlaceTowerAt(towerId, snapped.x, snapped.z);
     this.buildPreview.setValid(valid);
+
+    const lv1 = TOWERS[towerId].levels[0];
+    const sig = `${towerId}|${snapped.x}|${snapped.z}|${valid ? 1 : 0}|${this.towers.length}|${this.getCapturedRelayIds().length}|${this.powerProducedMw}|${this.powerConsumedMw}`;
+    if (sig !== this.lastBuildPreviewSig) {
+      this.lastBuildPreviewSig = sig;
+      const previewLinks: SynergyLinkEndpoint[] = [];
+      const synergyTagSet = new Set<string>();
+      const stats = this.upgradeSystem.getStats();
+      const solarOverchargeStacks = this.upgradeSystem.getOwnedStacks('solar_overcharge');
+
+      // 1. Power connectivity preview
+      let isPowered = true;
+      let powerLabel = '已接入电网';
+      const nearestSrc = this.findNearestExistingPowerSource(snapped.x, snapped.z);
+      if (towerId === 'solar_collector') {
+        isPowered = true;
+        powerLabel = `供电节点 +${lv1.powerMw}MW`;
+        const src = nearestSrc ?? { x: 0, y: 4.2, z: 0 };
+        previewLinks.push({
+          fromX: src.x,
+          fromY: src.y,
+          fromZ: src.z,
+          toX: snapped.x,
+          toY: 2.3,
+          toZ: snapped.z,
+          kind: 'power_preview',
+        });
+      } else if (lv1.powerMw < 0) {
+        if (nearestSrc) {
+          isPowered = true;
+          const projConsumed = this.powerConsumedMw + Math.abs(lv1.powerMw);
+          if (this.powerProducedMw >= projConsumed * POWER_CONSTANTS.surplusOverdriveRatio) {
+            powerLabel = '超载电网 +15%';
+          } else if (this.powerProducedMw >= projConsumed) {
+            powerLabel = '已接入电网';
+          } else {
+            powerLabel = '电网负荷高!';
+          }
+          previewLinks.push({
+            fromX: nearestSrc.x,
+            fromY: nearestSrc.y,
+            fromZ: nearestSrc.z,
+            toX: snapped.x,
+            toY: 1.8,
+            toZ: snapped.z,
+            kind: 'power_preview',
+          });
+        } else {
+          isPowered = false;
+          powerLabel = '未供电! 55%射速';
+          previewLinks.push({
+            fromX: 0,
+            fromY: 4.2,
+            fromZ: 0,
+            toX: snapped.x,
+            toY: 1.8,
+            toZ: snapped.z,
+            kind: 'unpowered_preview',
+          });
+        }
+      } else {
+        isPowered = true;
+        powerLabel = '无需供电';
+      }
+
+      // 2. Synergy zone previews
+      if (towerId === 'cryo_pylon') {
+        for (const other of this.towers) {
+          const dSq = distSq2D(snapped.x, snapped.z, other.x, other.z);
+          if (
+            (other.towerId === 'arc_tesla' || other.towerId === 'railgun_spire') &&
+            dSq <= SYNERGY_BRITTLE_RANGE_SQ
+          ) {
+            previewLinks.push({
+              fromX: snapped.x,
+              fromY: 2.0,
+              fromZ: snapped.z,
+              toX: other.x,
+              toY: 2.0,
+              toZ: other.z,
+              kind: 'brittle',
+            });
+            synergyTagSet.add('脆裂过载 +35%');
+          } else if (other.towerId === 'plasma_mortar' && dSq <= SYNERGY_THERMAL_RANGE_SQ) {
+            previewLinks.push({
+              fromX: snapped.x,
+              fromY: 2.0,
+              fromZ: snapped.z,
+              toX: other.x,
+              toY: 1.9,
+              toZ: other.z,
+              kind: 'thermal',
+            });
+            synergyTagSet.add('热能蒸爆 +30%');
+          }
+        }
+      } else if (towerId === 'arc_tesla' || towerId === 'railgun_spire') {
+        for (const other of this.towers) {
+          if (other.towerId !== 'cryo_pylon') continue;
+          if (distSq2D(snapped.x, snapped.z, other.x, other.z) <= SYNERGY_BRITTLE_RANGE_SQ) {
+            previewLinks.push({
+              fromX: other.x,
+              fromY: 2.0,
+              fromZ: other.z,
+              toX: snapped.x,
+              toY: 2.0,
+              toZ: snapped.z,
+              kind: 'brittle',
+            });
+            synergyTagSet.add('脆裂过载 +35%');
+          }
+        }
+      } else if (towerId === 'plasma_mortar') {
+        for (const other of this.towers) {
+          if (other.towerId !== 'cryo_pylon') continue;
+          if (distSq2D(snapped.x, snapped.z, other.x, other.z) <= SYNERGY_THERMAL_RANGE_SQ) {
+            previewLinks.push({
+              fromX: other.x,
+              fromY: 2.0,
+              fromZ: other.z,
+              toX: snapped.x,
+              toY: 1.9,
+              toZ: snapped.z,
+              kind: 'thermal',
+            });
+            synergyTagSet.add('热能蒸爆 +30%');
+          }
+        }
+      }
+
+      if (towerId === 'solar_collector') {
+        const auraRange =
+          lv1.range * stats.towerRangeMult * (stats.perTowerRangeMult.solar_collector ?? 1);
+        const auraRangeSq = auraRange * auraRange;
+        const pct = Math.round(((lv1.auraFireRateBonus ?? 0) + solarOverchargeStacks * 0.08) * 100);
+        for (const other of this.towers) {
+          if (other.towerId === 'solar_collector' || other.towerId === 'alloy_wall') continue;
+          if (distSq2D(snapped.x, snapped.z, other.x, other.z) <= auraRangeSq) {
+            previewLinks.push({
+              fromX: snapped.x,
+              fromY: 2.3,
+              fromZ: snapped.z,
+              toX: other.x,
+              toY: 1.8,
+              toZ: other.z,
+              kind: 'solar',
+            });
+            synergyTagSet.add(`日耀增幅 +${pct}%`);
+          }
+        }
+      } else if (towerId !== 'alloy_wall') {
+        for (const solar of this.towers) {
+          if (solar.towerId !== 'solar_collector') continue;
+          const sLv = TOWERS.solar_collector.levels[solar.level - 1];
+          const auraRange =
+            sLv.range * stats.towerRangeMult * (stats.perTowerRangeMult.solar_collector ?? 1);
+          if (distSq2D(solar.x, solar.z, snapped.x, snapped.z) <= auraRange * auraRange) {
+            const pct = Math.round(
+              ((sLv.auraFireRateBonus ?? 0) + solarOverchargeStacks * 0.08) * 100
+            );
+            previewLinks.push({
+              fromX: solar.x,
+              fromY: 2.3,
+              fromZ: solar.z,
+              toX: snapped.x,
+              toY: 1.8,
+              toZ: snapped.z,
+              kind: 'solar',
+            });
+            synergyTagSet.add(`日耀增幅 +${pct}%`);
+          }
+        }
+      }
+
+      this.tacticalTelegraph.setPreviewLinks(previewLinks);
+      this.buildPreviewHint = {
+        towerId,
+        valid,
+        isPowered,
+        powerLabel,
+        synergyTags: Array.from(synergyTagSet),
+        screenX: 0.5,
+        screenY: 0.5,
+        visible: false,
+      };
+    }
+
+    if (this.buildPreviewHint) {
+      this.tempBossProjVec.set(snapped.x, 2.8, snapped.z).project(this.camera);
+      this.buildPreviewHint.valid = valid;
+      this.buildPreviewHint.screenX = this.tempBossProjVec.x * 0.5 + 0.5;
+      this.buildPreviewHint.screenY = -this.tempBossProjVec.y * 0.5 + 0.5;
+      this.buildPreviewHint.visible =
+        this.tempBossProjVec.z >= -1 &&
+        this.tempBossProjVec.z <= 1 &&
+        Math.abs(this.tempBossProjVec.x) <= 1.15 &&
+        Math.abs(this.tempBossProjVec.y) <= 1.15;
+    }
   }
 
   private canPlaceTowerAt(towerId: TowerId, x: number, z: number): boolean {
@@ -5755,6 +6154,7 @@ export class GameEngine implements IGameController {
     const maxHp = Math.round(lv1.maxHp * stats.towerMaxHpMult);
     const rig = createTowerMesh(towerId, 1);
     rig.group.position.set(x, 0, z);
+    rig.group.scale.set(1.22, 0.72, 1.22);
     rig.setHealthRatio(1);
     this.entitiesRoot.add(rig.group);
 
@@ -5783,6 +6183,8 @@ export class GameEngine implements IGameController {
       pulseCount: 0,
       targetPriority: 'nearest',
       isPowered: true,
+      synergyTriggers: 0,
+      spawnAnimTimer: TOWER_SPAWN_ANIM_DURATION,
       rig,
     };
 
@@ -5790,6 +6192,7 @@ export class GameEngine implements IGameController {
     this.runStats.towersBuilt += 1;
     this.syncDroneHubDrones(entity);
     this.vfx.spawnShockwave(new THREE.Vector3(x, 0.15, z), 2.8, cfg.accentColor, 0.4);
+    this.vfx.spawnShockwave(new THREE.Vector3(x, 0.1, z), 2.1, '#d6b28e', 0.34);
     this.vfx.spawnBurst(new THREE.Vector3(x, 1.0, z), cfg.accentColor, 12, 6, 0.22);
     if (this.towers.length >= 8) {
       this.tryUnlockAchievement('ach_iron_perimeter');
@@ -5963,6 +6366,27 @@ export class GameEngine implements IGameController {
 
       tower.recoil = Math.max(0, tower.recoil - dt * 5.0);
       tower.overclockTimer = Math.max(0, tower.overclockTimer - dt);
+
+      if (tower.spawnAnimTimer && tower.spawnAnimTimer > 0) {
+        tower.spawnAnimTimer = Math.max(0, tower.spawnAnimTimer - dt);
+        if (tower.spawnAnimTimer <= 0) {
+          tower.rig.group.scale.set(1, 1, 1);
+        } else {
+          const p = 1 - tower.spawnAnimTimer / TOWER_SPAWN_ANIM_DURATION;
+          let sx: number;
+          let sy: number;
+          if (p < 0.45) {
+            const t = p / 0.45;
+            sx = lerp(1.22, 0.94, t);
+            sy = lerp(0.72, 1.12, t);
+          } else {
+            const t = (p - 0.45) / 0.55;
+            sx = lerp(0.94, 1.0, t);
+            sy = lerp(1.12, 1.0, t);
+          }
+          tower.rig.group.scale.set(sx, sy, sx);
+        }
+      }
 
       if (tower.hitFlash > 0) {
         tower.hitFlash = Math.max(0, tower.hitFlash - dt * 5.0);
@@ -7725,6 +8149,36 @@ export class GameEngine implements IGameController {
     enemy.burnStacks = Math.min(maxStacks, enemy.burnStacks + 1);
   }
 
+  private recordDamageForSource(sourceKey: DamageSourceKey, roundedDmg: number): void {
+    const runRec = this.runDamageBySource[sourceKey];
+    if (runRec) {
+      runRec.damage += roundedDmg;
+    } else {
+      this.runDamageBySource[sourceKey] = { damage: roundedDmg, kills: 0 };
+    }
+    const waveRec = this.waveDamageBySource[sourceKey];
+    if (waveRec) {
+      waveRec.damage += roundedDmg;
+    } else {
+      this.waveDamageBySource[sourceKey] = { damage: roundedDmg, kills: 0 };
+    }
+  }
+
+  private recordKillForSource(sourceKey: DamageSourceKey): void {
+    const runRec = this.runDamageBySource[sourceKey];
+    if (runRec) {
+      runRec.kills += 1;
+    } else {
+      this.runDamageBySource[sourceKey] = { damage: 0, kills: 1 };
+    }
+    const waveRec = this.waveDamageBySource[sourceKey];
+    if (waveRec) {
+      waveRec.kills += 1;
+    } else {
+      this.waveDamageBySource[sourceKey] = { damage: 0, kills: 1 };
+    }
+  }
+
   private damageEnemy(
     enemy: EnemyEntity,
     rawDamage: number,
@@ -7735,6 +8189,17 @@ export class GameEngine implements IGameController {
     silentDot = false,
     armorIgnore = 0
   ): void {
+    // Capture & immediately clear superweapon tag so nested chain kills never inherit it
+    let sourceKey: DamageSourceKey | null = null;
+    if (this.isSuperweaponDamage) {
+      sourceKey = 'superweapon';
+      this.isSuperweaponDamage = false;
+    } else if (source === 'player') {
+      sourceKey = 'player';
+    } else if (sourceTower) {
+      sourceKey = sourceTower.towerId;
+    }
+
     if (enemy.hp <= 0) return;
 
     // Taking any damage immediately awakens a dormant Wasteland Guardian
@@ -7749,10 +8214,51 @@ export class GameEngine implements IGameController {
     const baseArmor = clamp(enemy.armor - stats.armorShred - enemy.tempArmorShred, 0, 0.75);
     const effArmor = baseArmor * (1 - clamp(armorIgnore, 0, 1));
     let dmg = rawDamage * (1 - effArmor);
+    let effectiveCrit = isCrit;
 
     // Chilled / Brittle bonus damage
-    if (enemy.chillTimer > 0 || enemy.freezeTimer > 0) {
+    const isChilledOrFrozen = enemy.chillTimer > 0 || enemy.freezeTimer > 0;
+    if (isChilledOrFrozen) {
       dmg *= 1 + stats.chillBonusDamage + (enemy.brittleTimer > 0 ? 0.12 : 0);
+    }
+
+    // Factorio / Riftbreaker real tower crossfire synergies
+    if (!silentDot && !this.isDebugKill && source === 'tower' && sourceTower) {
+      if (
+        (sourceTower.towerId === 'arc_tesla' || sourceTower.towerId === 'railgun_spire') &&
+        (isChilledOrFrozen || enemy.brittleTimer > 0)
+      ) {
+        dmg *= 1.35;
+        effectiveCrit = true;
+        sourceTower.synergyTriggers += 1;
+        this.runStats.synergyTriggers = (this.runStats.synergyTriggers ?? 0) + 1;
+        this.vfx.spawnBurst(
+          new THREE.Vector3(enemy.x, enemy.y + 0.9, enemy.z),
+          '#c084fc',
+          5,
+          7,
+          0.18
+        );
+        if (this.simTime - this.lastBrittleTextTime >= SYNERGY_TEXT_COOLDOWN_SEC) {
+          this.lastBrittleTextTime = this.simTime;
+          this.spawnFloatingText(enemy.x, enemy.y + 2.45, enemy.z, '脆裂过载!', '#c084fc', 1.15);
+        }
+      } else if (sourceTower.towerId === 'plasma_mortar' && isChilledOrFrozen) {
+        dmg *= 1.3;
+        effectiveCrit = true;
+        sourceTower.synergyTriggers += 1;
+        this.runStats.synergyTriggers = (this.runStats.synergyTriggers ?? 0) + 1;
+        this.vfx.spawnShockwave(
+          new THREE.Vector3(enemy.x, 0.28, enemy.z),
+          3.4,
+          '#fb923c',
+          0.34
+        );
+        if (this.simTime - this.lastThermalTextTime >= SYNERGY_TEXT_COOLDOWN_SEC) {
+          this.lastThermalTextTime = this.simTime;
+          this.spawnFloatingText(enemy.x, enemy.y + 2.45, enemy.z, '热能蒸爆!', '#fb923c', 1.15);
+        }
+      }
     }
 
     // Executioner Optics bonus vs low HP or Bosses
@@ -7780,6 +8286,9 @@ export class GameEngine implements IGameController {
     enemy.hp -= remaining;
 
     const roundedDmg = Math.round(finalDamage);
+    if (!this.isDebugKill && sourceKey) {
+      this.recordDamageForSource(sourceKey, roundedDmg);
+    }
     if (source === 'player') {
       this.runStats.damageDealtPlayer += roundedDmg;
       if (!this.isDebugKill) {
@@ -7798,21 +8307,21 @@ export class GameEngine implements IGameController {
     if (!silentDot) {
       enemy.hitFlash = 1.0;
       enemy.rig.setHitFlash(1.0);
-      audioEngine.playHit(isCrit);
+      audioEngine.playHit(effectiveCrit);
 
       const displayDmg = Math.round(finalDamage);
       if (displayDmg >= 2) {
-        const col = isCrit ? '#fde047' : textColor ?? '#f8fafc';
+        const col = effectiveCrit ? '#fde047' : textColor ?? '#f8fafc';
         this.spawnFloatingText(
           enemy.x + (Math.random() - 0.5) * 1.1,
           enemy.y + (cfg.isBoss ? 3.2 : 1.5),
           enemy.z + (Math.random() - 0.5) * 1.1,
-          isCrit ? `${displayDmg}!` : `${displayDmg}`,
+          effectiveCrit ? `${displayDmg}!` : `${displayDmg}`,
           col,
-          isCrit ? (cfg.isBoss ? 1.38 : 1.28) : 0.92
+          effectiveCrit ? (cfg.isBoss ? 1.38 : 1.28) : 0.92
         );
       }
-      if (isCrit && !this.isDebugKill) {
+      if (effectiveCrit && !this.isDebugKill) {
         if (source === 'player') {
           this.addCameraShake(cfg.isBoss ? 0.16 : 0.075);
         }
@@ -7836,7 +8345,7 @@ export class GameEngine implements IGameController {
     }
 
     if (enemy.hp <= 0) {
-      this.handleEnemyKilled(enemy, source, sourceTower);
+      this.handleEnemyKilled(enemy, source, sourceTower, sourceKey);
     }
   }
 
@@ -7883,7 +8392,8 @@ export class GameEngine implements IGameController {
   private handleEnemyKilled(
     enemy: EnemyEntity,
     source: 'player' | 'tower',
-    sourceTower?: TowerEntity
+    sourceTower?: TowerEntity,
+    sourceKey?: DamageSourceKey | null
   ): void {
     const idx = this.enemies.indexOf(enemy);
     if (idx < 0) return;
@@ -7968,6 +8478,9 @@ export class GameEngine implements IGameController {
     }
     if (sourceTower) {
       sourceTower.kills += 1;
+    }
+    if (!this.isDebugKill && sourceKey) {
+      this.recordKillForSource(sourceKey);
     }
 
     // Lifesteal on kill
@@ -9232,6 +9745,10 @@ export class GameEngine implements IGameController {
     }
 
     baseGeo.dispose();
+    this.tacticalTelegraph.setWaveDirections(
+      this.currentWaveConfig.directions,
+      this.currentWaveConfig.isBossWave
+    );
     this.updateWaveWarningChevrons();
   }
 
@@ -9341,14 +9858,6 @@ export class GameEngine implements IGameController {
       this.achievementToastTimer = 4.5;
     }
 
-    this.spawnFloatingText(
-      this.playerX,
-      3.3,
-      this.playerZ,
-      `勋章解锁 · ${cfg.name} (+${rewardShards}碎片)`,
-      '#fde047',
-      1.35
-    );
     this.broadcastSnapshot();
   }
 
@@ -9590,6 +10099,66 @@ export class GameEngine implements IGameController {
     }
 
     this.powerGridVisuals.rebuildLinks(links);
+
+    // Recompute tactical tower synergy links (solar aura, brittle crossfire, thermal blast)
+    const synergyLinks: SynergyLinkEndpoint[] = [];
+    const solarRangeMult =
+      stats.towerRangeMult * (stats.perTowerRangeMult.solar_collector ?? 1);
+    for (const solar of solarTowers) {
+      const auraRange = TOWERS.solar_collector.levels[solar.level - 1].range * solarRangeMult;
+      const auraRangeSq = auraRange * auraRange;
+      for (const other of this.towers) {
+        if (other.uid === solar.uid) continue;
+        if (other.towerId === 'solar_collector' || other.towerId === 'alloy_wall') continue;
+        if (distSq2D(solar.x, solar.z, other.x, other.z) <= auraRangeSq) {
+          synergyLinks.push({
+            fromX: solar.x,
+            fromY: 2.3,
+            fromZ: solar.z,
+            toX: other.x,
+            toY: 1.8,
+            toZ: other.z,
+            kind: 'solar',
+          });
+        }
+      }
+    }
+
+    for (const cryo of this.towers) {
+      if (cryo.towerId !== 'cryo_pylon') continue;
+      for (const other of this.towers) {
+        if (other.uid === cryo.uid) continue;
+        const dSq = distSq2D(cryo.x, cryo.z, other.x, other.z);
+        if (
+          (other.towerId === 'arc_tesla' || other.towerId === 'railgun_spire') &&
+          dSq <= SYNERGY_BRITTLE_RANGE_SQ
+        ) {
+          synergyLinks.push({
+            fromX: cryo.x,
+            fromY: 2.0,
+            fromZ: cryo.z,
+            toX: other.x,
+            toY: 2.0,
+            toZ: other.z,
+            kind: 'brittle',
+          });
+        } else if (other.towerId === 'plasma_mortar' && dSq <= SYNERGY_THERMAL_RANGE_SQ) {
+          synergyLinks.push({
+            fromX: cryo.x,
+            fromY: 2.0,
+            fromZ: cryo.z,
+            toX: other.x,
+            toY: 1.9,
+            toZ: other.z,
+            kind: 'thermal',
+          });
+        }
+      }
+    }
+
+    this.tacticalTelegraph.setSynergyLinks(synergyLinks);
+    // Force build preview links to re-evaluate after grid topology changes
+    this.lastBuildPreviewSig = '';
   }
 
   private spawnWorldRelays(): void {
@@ -10287,6 +10856,291 @@ export class GameEngine implements IGameController {
   // Snapshot Generation & Broadcast
   // ==========================================================================
 
+  private projectWorldToEdgeClamped(
+    wx: number,
+    wy: number,
+    wz: number
+  ): { screenX: number; screenY: number; angleDeg: number; offscreen: boolean } {
+    this.tempBossProjVec.set(wx, wy, wz).project(this.camera);
+    let nx = this.tempBossProjVec.x;
+    let ny = this.tempBossProjVec.y;
+    const behind = this.tempBossProjVec.z > 1;
+    if (behind) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const offscreen = behind || Math.abs(nx) > 0.88 || Math.abs(ny) > 0.82;
+    const sxRaw = nx * 0.5 + 0.5;
+    const syRaw = -ny * 0.5 + 0.5;
+    const dxScreen = sxRaw - 0.5;
+    const dyScreen = syRaw - 0.5;
+    const angleDeg = (Math.atan2(dyScreen, dxScreen) * 180) / Math.PI;
+    const halfW = 0.43;
+    const halfH = 0.34;
+    const scaleEdge = Math.max(
+      Math.abs(dxScreen) / halfW,
+      Math.abs(dyScreen) / halfH,
+      1
+    );
+    const clampedX = clamp(0.5 + dxScreen / scaleEdge, 0.08, 0.92);
+    const topFloor = Math.abs(clampedX - 0.5) < 0.24 ? 0.23 : 0.14;
+    const clampedY = clamp(0.5 + dyScreen / scaleEdge, topFloor, 0.8);
+    return { screenX: clampedX, screenY: clampedY, angleDeg, offscreen };
+  }
+
+  private computeTopContributors(
+    map: Partial<Record<DamageSourceKey, { damage: number; kills: number }>>
+  ): DamageContributionEntry[] {
+    const entries = (Object.keys(map) as DamageSourceKey[])
+      .map((k) => ({ key: k, damage: map[k]?.damage ?? 0, kills: map[k]?.kills ?? 0 }))
+      .filter((e) => e.damage > 0)
+      .sort((a, b) => b.damage - a.damage)
+      .slice(0, 5);
+    if (entries.length === 0) return [];
+
+    const total = entries.reduce((acc, e) => acc + e.damage, 0);
+    const rawPcts = entries.map((e) => (e.damage / Math.max(1, total)) * 100);
+    const roundedPcts = rawPcts.map((p) => Math.floor(p));
+    let rem = 100 - roundedPcts.reduce((acc, p) => acc + p, 0);
+    const order = rawPcts
+      .map((p, i) => ({ i, frac: p - roundedPcts[i] }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < order.length && rem > 0; k++) {
+      roundedPcts[order[k].i] += 1;
+      rem--;
+    }
+
+    return entries.map((e, i) => {
+      const meta =
+        e.key === 'player'
+          ? { label: '主控机甲', color: '#38bdf8' }
+          : e.key === 'superweapon'
+            ? { label: '天基裁决', color: '#fde047' }
+            : { label: TOWERS[e.key].name, color: TOWERS[e.key].accentColor };
+      return {
+        source: e.key,
+        label: meta.label,
+        color: meta.color,
+        damage: Math.round(e.damage),
+        kills: e.kills,
+        pct: roundedPcts[i],
+      };
+    });
+  }
+
+  private computeTowerSynergyTags(t: TowerEntity): TowerSynergyTag[] {
+    const tags: TowerSynergyTag[] = [];
+    const lvStats = TOWERS[t.towerId].levels[t.level - 1];
+    if (!t.isPowered) {
+      tags.push({ kind: 'power', label: '未供电 · 55%射速', color: '#f97316' });
+    } else if (this.powerOverdrive && lvStats.powerMw < 0) {
+      tags.push({ kind: 'power', label: '超载供电 +15%', color: '#38bdf8' });
+    }
+
+    if (t.towerId === 'solar_collector') {
+      const stats = this.upgradeSystem.getStats();
+      const auraRange =
+        lvStats.range * stats.towerRangeMult * (stats.perTowerRangeMult.solar_collector ?? 1);
+      const auraRangeSq = auraRange * auraRange;
+      const buffsAny = this.towers.some(
+        (other) =>
+          other.uid !== t.uid &&
+          other.towerId !== 'solar_collector' &&
+          other.towerId !== 'alloy_wall' &&
+          distSq2D(t.x, t.z, other.x, other.z) <= auraRangeSq
+      );
+      if (buffsAny) {
+        tags.push({ kind: 'solar', label: '日耀供能 · 增益中', color: '#facc15' });
+      }
+    } else if (t.towerId !== 'alloy_wall' && t.auraFireRateBonus > 0) {
+      tags.push({
+        kind: 'solar',
+        label: `日耀增幅 +${Math.round(t.auraFireRateBonus * 100)}%`,
+        color: '#facc15',
+      });
+    }
+
+    if (t.towerId === 'arc_tesla' || t.towerId === 'railgun_spire') {
+      if (
+        this.towers.some(
+          (other) =>
+            other.towerId === 'cryo_pylon' &&
+            distSq2D(t.x, t.z, other.x, other.z) <= SYNERGY_BRITTLE_RANGE_SQ
+        )
+      ) {
+        tags.push({ kind: 'brittle', label: '脆裂过载 +35%', color: '#c084fc' });
+      }
+    } else if (t.towerId === 'plasma_mortar') {
+      if (
+        this.towers.some(
+          (other) =>
+            other.towerId === 'cryo_pylon' &&
+            distSq2D(t.x, t.z, other.x, other.z) <= SYNERGY_THERMAL_RANGE_SQ
+        )
+      ) {
+        tags.push({ kind: 'thermal', label: '热能蒸爆 +30%', color: '#fb923c' });
+      }
+    } else if (t.towerId === 'cryo_pylon') {
+      if (
+        this.towers.some(
+          (other) =>
+            (other.towerId === 'arc_tesla' || other.towerId === 'railgun_spire') &&
+            distSq2D(t.x, t.z, other.x, other.z) <= SYNERGY_BRITTLE_RANGE_SQ
+        )
+      ) {
+        tags.push({ kind: 'brittle', label: '脆裂过载 +35%', color: '#c084fc' });
+      }
+      if (
+        this.towers.some(
+          (other) =>
+            other.towerId === 'plasma_mortar' &&
+            distSq2D(t.x, t.z, other.x, other.z) <= SYNERGY_THERMAL_RANGE_SQ
+        )
+      ) {
+        tags.push({ kind: 'thermal', label: '热能蒸爆 +30%', color: '#fb923c' });
+      }
+    }
+
+    return tags;
+  }
+
+  private computeWaveLaneIntel(): WaveLaneIntel[] {
+    if (this.screen !== 'playing' || this.phase !== 'day') return [];
+
+    const laneMap = new Map<
+      SpawnDirection,
+      { totalCount: number; hasBoss: boolean; counts: Map<EnemyId, number> }
+    >();
+    for (const g of this.currentWaveConfig.groups) {
+      let lane = laneMap.get(g.direction);
+      if (!lane) {
+        lane = { totalCount: 0, hasBoss: false, counts: new Map<EnemyId, number>() };
+        laneMap.set(g.direction, lane);
+      }
+      const cnt = this.getMutatedGroupCount(g.enemyId, g.count);
+      lane.totalCount += cnt;
+      if (ENEMIES[g.enemyId].isBoss) lane.hasBoss = true;
+      lane.counts.set(g.enemyId, (lane.counts.get(g.enemyId) ?? 0) + cnt);
+    }
+
+    const result: WaveLaneIntel[] = [];
+    for (const [direction, lane] of laneMap.entries()) {
+      const enemies: WaveLaneEnemySummary[] = Array.from(lane.counts.entries())
+        .map(([enemyId, count]) => ({
+          enemyId,
+          label: WAVE_ENEMY_SHORT_LABELS[enemyId] ?? ENEMIES[enemyId].name,
+          count,
+          isBoss: ENEMIES[enemyId].isBoss,
+        }))
+        .sort((a, b) => (b.isBoss ? 1 : 0) - (a.isBoss ? 1 : 0) || b.count - a.count)
+        .slice(0, 3);
+
+      const dv = directionToVector(direction);
+      const worldX = dv.x * WAVE_LANE_MARKER_RADIUS;
+      const worldZ = dv.z * WAVE_LANE_MARKER_RADIUS;
+      const proj = this.projectWorldToEdgeClamped(worldX, 1.4, worldZ);
+
+      result.push({
+        direction,
+        directionLabel: SPAWN_DIRECTION_LABELS[direction],
+        hasBoss: lane.hasBoss,
+        totalCount: lane.totalCount,
+        enemies,
+        worldX,
+        worldZ,
+        screenX: proj.screenX,
+        screenY: proj.screenY,
+        angleDeg: proj.angleDeg,
+        offscreen: proj.offscreen,
+      });
+    }
+    return result;
+  }
+
+  private computePoiLocators(): PoiLocatorSnapshot[] {
+    if (this.screen !== 'playing' || this.phase !== 'day') return [];
+    const result: PoiLocatorSnapshot[] = [];
+
+    // Nearest sealed Ancient Star-Vault (>8m away)
+    let nearestVault: WorldVaultEntity | null = null;
+    let nearestVaultDist = Infinity;
+    for (const v of this.worldVaults) {
+      if (v.state !== 'sealed') continue;
+      const d = dist2D(this.playerX, this.playerZ, v.config.worldPos[0], v.config.worldPos[1]);
+      if (d < nearestVaultDist) {
+        nearestVaultDist = d;
+        nearestVault = v;
+      }
+    }
+    if (nearestVault && nearestVaultDist > 8) {
+      const [vx, vz] = nearestVault.config.worldPos;
+      const proj = this.projectWorldToEdgeClamped(vx, 2.2, vz);
+      result.push({
+        id: nearestVault.config.id,
+        kind: 'vault',
+        name: '星核密室',
+        directionLabel: this.getDirectionLabelFromOrigin(vx - this.playerX, vz - this.playerZ),
+        distanceMeters: Math.round(nearestVaultDist),
+        screenX: proj.screenX,
+        screenY: proj.screenY,
+        angleDeg: proj.angleDeg,
+        offscreen: proj.offscreen,
+        accentColor: '#c084fc',
+      });
+    }
+
+    // Nearest uncaptured World Relay (>8m away)
+    let nearestRelay: WorldRelayEntity | null = null;
+    let nearestRelayDist = Infinity;
+    for (const r of this.worldRelays) {
+      if (r.captured) continue;
+      const d = dist2D(this.playerX, this.playerZ, r.x, r.z);
+      if (d < nearestRelayDist) {
+        nearestRelayDist = d;
+        nearestRelay = r;
+      }
+    }
+    if (nearestRelay && nearestRelayDist > 8) {
+      const proj = this.projectWorldToEdgeClamped(nearestRelay.x, 3.0, nearestRelay.z);
+      result.push({
+        id: nearestRelay.config.id,
+        kind: 'relay',
+        name: nearestRelay.config.name,
+        directionLabel: this.getDirectionLabelFromOrigin(
+          nearestRelay.x - this.playerX,
+          nearestRelay.z - this.playerZ
+        ),
+        distanceMeters: Math.round(nearestRelayDist),
+        screenX: proj.screenX,
+        screenY: proj.screenY,
+        angleDeg: proj.angleDeg,
+        offscreen: proj.offscreen,
+        accentColor: '#f59e0b',
+      });
+    }
+
+    // Urgent return-to-Beacon indicator when <=10s prep remaining outside safe plateau
+    const distToBeacon = Math.hypot(this.playerX, this.playerZ);
+    if (this.prepTimeRemaining <= 10.0 && distToBeacon > GAME_CONSTANTS.beaconPlateauRadius) {
+      const proj = this.projectWorldToEdgeClamped(0, 4.0, 0);
+      result.push({
+        id: 'beacon_return',
+        kind: 'beacon_return',
+        name: '回防信标',
+        directionLabel: this.getDirectionLabelFromOrigin(-this.playerX, -this.playerZ),
+        distanceMeters: Math.round(distToBeacon),
+        screenX: proj.screenX,
+        screenY: proj.screenY,
+        angleDeg: proj.angleDeg,
+        offscreen: proj.offscreen,
+        accentColor: '#fbbf24',
+        urgent: true,
+      });
+    }
+
+    return result;
+  }
+
   private buildSnapshot(): GameStateSnapshot {
     const stats = this.upgradeSystem.getStats();
 
@@ -10347,6 +11201,8 @@ export class GameEngine implements IGameController {
           targetPriority: t.targetPriority,
           powerMw: cfg.levels[t.level - 1].powerMw,
           isPowered: t.isPowered,
+          synergyTags: this.computeTowerSynergyTags(t),
+          synergyTriggers: t.synergyTriggers,
         };
       }
     }
@@ -10387,40 +11243,16 @@ export class GameEngine implements IGameController {
       }
 
       // Project Boss world position to screen for persistent off-screen directional pointer
-      this.tempBossProjVec.set(boss.x, boss.y + 2.0, boss.z).project(this.camera);
-      let nx = this.tempBossProjVec.x;
-      let ny = this.tempBossProjVec.y;
-      const behind = this.tempBossProjVec.z > 1;
-      if (behind) {
-        nx = -nx;
-        ny = -ny;
-      }
-      const offscreen = behind || Math.abs(nx) > 0.88 || Math.abs(ny) > 0.82;
-      const sxRaw = nx * 0.5 + 0.5;
-      const syRaw = -ny * 0.5 + 0.5;
-      const dxScreen = sxRaw - 0.5;
-      const dyScreen = syRaw - 0.5;
-      const angleDeg = (Math.atan2(dyScreen, dxScreen) * 180) / Math.PI;
-      // Clamp onto clean viewport perimeter box
-      const halfW = 0.43;
-      const halfH = 0.34;
-      const scaleEdge = Math.max(
-        Math.abs(dxScreen) / halfW,
-        Math.abs(dyScreen) / halfH,
-        1
-      );
-      const clampedX = clamp(0.5 + dxScreen / scaleEdge, 0.08, 0.92);
-      const topFloor = Math.abs(clampedX - 0.5) < 0.24 ? 0.23 : 0.14;
-      const clampedY = clamp(0.5 + dyScreen / scaleEdge, topFloor, 0.80);
+      const bossProj = this.projectWorldToEdgeClamped(boss.x, boss.y + 2.0, boss.z);
 
       bossLocator = {
         name: bCfg.name,
         directionLabel,
         distanceMeters: distMeters,
-        screenX: clampedX,
-        screenY: clampedY,
-        angleDeg,
-        offscreen,
+        screenX: bossProj.screenX,
+        screenY: bossProj.screenY,
+        angleDeg: bossProj.angleDeg,
+        offscreen: bossProj.offscreen,
         accentColor: bCfg.accentColor || '#ef4444',
       };
     }
@@ -10435,30 +11267,11 @@ export class GameEngine implements IGameController {
         goldenLoot.z - this.playerZ
       );
 
-      this.tempBossProjVec.set(goldenLoot.x, goldenLoot.y + 1.4, goldenLoot.z).project(this.camera);
-      let nx = this.tempBossProjVec.x;
-      let ny = this.tempBossProjVec.y;
-      const behind = this.tempBossProjVec.z > 1;
-      if (behind) {
-        nx = -nx;
-        ny = -ny;
-      }
-      const offscreen = behind || Math.abs(nx) > 0.88 || Math.abs(ny) > 0.82;
-      const sxRaw = nx * 0.5 + 0.5;
-      const syRaw = -ny * 0.5 + 0.5;
-      const dxScreen = sxRaw - 0.5;
-      const dyScreen = syRaw - 0.5;
-      const angleDeg = (Math.atan2(dyScreen, dxScreen) * 180) / Math.PI;
-      const halfW = 0.43;
-      const halfH = 0.34;
-      const scaleEdge = Math.max(
-        Math.abs(dxScreen) / halfW,
-        Math.abs(dyScreen) / halfH,
-        1
+      const lootProj = this.projectWorldToEdgeClamped(
+        goldenLoot.x,
+        goldenLoot.y + 1.4,
+        goldenLoot.z
       );
-      const clampedX = clamp(0.5 + dxScreen / scaleEdge, 0.08, 0.92);
-      const topFloor = Math.abs(clampedX - 0.5) < 0.24 ? 0.23 : 0.14;
-      const clampedY = clamp(0.5 + dyScreen / scaleEdge, topFloor, 0.80);
 
       activeGoldenLoot = {
         name: '黄金宝藏虫',
@@ -10468,10 +11281,10 @@ export class GameEngine implements IGameController {
         durationSec: goldenLoot.goldenEscapeDuration ?? 20,
         directionLabel,
         distanceMeters: distMeters,
-        screenX: clampedX,
-        screenY: clampedY,
-        angleDeg,
-        offscreen,
+        screenX: lootProj.screenX,
+        screenY: lootProj.screenY,
+        angleDeg: lootProj.angleDeg,
+        offscreen: lootProj.offscreen,
       };
     }
 
@@ -10636,9 +11449,18 @@ export class GameEngine implements IGameController {
         clamp(this.superweaponCharge, 0, SUPERWEAPON_CONSTANTS.maxCharge).toFixed(1)
       ),
       superweaponReady: this.superweaponCharge >= SUPERWEAPON_CONSTANTS.maxCharge,
-      superweaponActive: this.superweaponActiveTimer > 0,
+      superweaponActive: this.superweaponActiveTimer > 0 || this.superweaponLockTimer > 0,
+      superweaponLocking: this.superweaponLockTimer > 0,
+      superweaponLockProgress:
+        this.superweaponLockTimer > 0
+          ? clamp(1 - this.superweaponLockTimer / this.superweaponLockDuration, 0, 1)
+          : 0,
       capturedBastionCount,
       telemetry,
+
+      waveLaneIntel: this.computeWaveLaneIntel(),
+      poiLocators: this.computePoiLocators(),
+      buildPreviewHint: this.buildPreviewHint ? { ...this.buildPreviewHint } : null,
 
       activeMutators: [...this.activeMutators],
       isDailyTrial: this.isDailyTrial,
@@ -10697,7 +11519,16 @@ export class GameEngine implements IGameController {
       bannerSubtext: this.bannerSubtext,
       bannerAccent: this.bannerAccent,
 
-      stats: { ...this.runStats },
+      stats: {
+        ...this.runStats,
+        damageBySource: Object.fromEntries(
+          (Object.keys(this.runDamageBySource) as DamageSourceKey[]).map((k) => {
+            const rec = this.runDamageBySource[k]!;
+            return [k, { damage: rec.damage, kills: rec.kills }];
+          })
+        ) as Partial<Record<DamageSourceKey, { damage: number; kills: number }>>,
+        synergyTriggers: this.runStats.synergyTriggers ?? 0,
+      },
       blips,
       floatingTexts: this.floatingTexts.map((ft) => ({ ...ft })),
       fps: Math.round(this.fpsSmoothed),
@@ -10786,16 +11617,23 @@ export class GameEngine implements IGameController {
     this.dysonAutoFlareTimer = 12.0;
     this.orbitalArrayTimer = 1.6;
     this.voidNovaDepth = 0;
+    this.superweaponLockTimer = 0;
     this.superweaponActiveTimer = 0;
     this.superweaponElapsed = 0;
     this.superweaponBaseDamage = 0;
     this.superweaponPulseStage = 0;
+    this.isSuperweaponDamage = false;
     this.playerDmgSamples = [];
     this.towerDmgSamples = [];
     this.floatingTexts = [];
     this.floatingTextSlotOffsets.clear();
     this.activeSpawnGroups = [];
+    this.buildPreviewHint = null;
+    this.lastBuildPreviewSig = '';
     this.powerGridVisuals.rebuildLinks([]);
+    this.tacticalTelegraph.setWaveDirections([], false);
+    this.tacticalTelegraph.setSynergyLinks([]);
+    this.tacticalTelegraph.setPreviewLinks([]);
     this.clearWaveWarningChevrons();
   }
 
@@ -11064,16 +11902,8 @@ export class GameEngine implements IGameController {
         this.upgradeSelectedTower();
         return;
       }
-      if (e.code === 'KeyR') {
-        const selTower = this.towers.find((t) => t.uid === this.selectedTowerUid);
-        if (selTower && selTower.hp < selTower.maxHp) {
-          this.repairSelectedTower();
-          return;
-        }
-        if (this.superweaponCharge >= SUPERWEAPON_CONSTANTS.maxCharge) {
-          this.triggerSuperweapon();
-          return;
-        }
+      if (e.code === 'KeyH') {
+        this.repairSelectedTower();
         return;
       }
       if (e.code === 'KeyX') {

@@ -195,6 +195,69 @@ export interface DraftState {
 // Live HUD Snapshot (Read-Only View for UI Layer)
 // ----------------------------------------------------------------------------
 
+export type DamageSourceKey = 'player' | 'superweapon' | TowerId;
+
+export interface DamageContributionEntry {
+  source: DamageSourceKey;
+  label: string;
+  color: string;
+  damage: number;
+  kills: number;
+  pct: number;
+}
+
+export interface WaveLaneEnemySummary {
+  enemyId: EnemyId;
+  label: string;
+  count: number;
+  isBoss: boolean;
+}
+
+export interface WaveLaneIntel {
+  direction: SpawnDirection;
+  directionLabel: string;
+  hasBoss: boolean;
+  totalCount: number;
+  enemies: WaveLaneEnemySummary[];
+  worldX: number;
+  worldZ: number;
+  screenX: number; // 0..1 normalized viewport
+  screenY: number; // 0..1 normalized viewport
+  angleDeg: number;
+  offscreen: boolean;
+}
+
+export interface PoiLocatorSnapshot {
+  id: string;
+  kind: 'vault' | 'relay' | 'beacon_return';
+  name: string;
+  directionLabel: string;
+  distanceMeters: number;
+  screenX: number;
+  screenY: number;
+  angleDeg: number;
+  offscreen: boolean;
+  accentColor: string;
+  urgent?: boolean;
+}
+
+export interface BuildPreviewHintSnapshot {
+  towerId: TowerId;
+  valid: boolean;
+  isPowered: boolean;
+  powerLabel: string;
+  synergyTags: string[];
+  screenX: number;
+  screenY: number;
+  visible: boolean;
+}
+
+export interface TowerSynergyTag {
+  kind: 'power' | 'solar' | 'brittle' | 'thermal';
+  label: string;
+  color: string;
+}
+
 export interface SelectedTowerSnapshot {
   uid: number;
   towerId: TowerId;
@@ -213,6 +276,8 @@ export interface SelectedTowerSnapshot {
   targetPriority: TowerTargetPriority;
   powerMw: number;
   isPowered: boolean;
+  synergyTags?: TowerSynergyTag[];
+  synergyTriggers?: number;
 }
 
 export interface BossHudSnapshot {
@@ -253,6 +318,7 @@ export interface WaveGradeBannerSnapshot {
   bonusChrono: number;
   beaconDamageTaken: number;
   vacuumedPickups: number;
+  topContributors?: DamageContributionEntry[];
 }
 
 export interface OnboardingProgressSnapshot {
@@ -357,6 +423,8 @@ export interface RunStats {
   damageDealtTowers: number;
   elapsedSeconds: number;
   chronoShardsEarned: number;
+  damageBySource?: Partial<Record<DamageSourceKey, { damage: number; kills: number }>>;
+  synergyTriggers?: number;
 }
 
 export interface GameStateSnapshot {
@@ -426,8 +494,15 @@ export interface GameStateSnapshot {
   superweaponCharge: number; // 0..100
   superweaponReady: boolean;
   superweaponActive: boolean;
+  superweaponLocking?: boolean;
+  superweaponLockProgress?: number; // 0..1
   capturedBastionCount: number;
   telemetry: TelemetrySnapshot;
+
+  // V15: Tactical Wave Lanes, POI Compasses & Build Synergy Preview
+  waveLaneIntel?: WaveLaneIntel[];
+  poiLocators?: PoiLocatorSnapshot[];
+  buildPreviewHint?: BuildPreviewHintSnapshot | null;
 
   // V8: Tactical Mutators, Daily Protocol & Ancient Vault Challenges
   activeMutators: MutatorId[];

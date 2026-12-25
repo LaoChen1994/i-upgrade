@@ -48,6 +48,17 @@ export interface PowerLinkEndpoint {
   toY: number;
   toZ: number;
   isRelay?: boolean;
+  tintHex?: string;
+}
+
+export interface SynergyLinkEndpoint {
+  fromX: number;
+  fromY: number;
+  fromZ: number;
+  toX: number;
+  toY: number;
+  toZ: number;
+  kind: 'solar' | 'brittle' | 'thermal' | 'power_preview' | 'unpowered_preview';
 }
 
 export interface IPowerGridVisuals {

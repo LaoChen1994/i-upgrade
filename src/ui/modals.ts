@@ -39,6 +39,7 @@ import {
 import type {
   ActiveGearSetStatus,
   ActiveSynergyStatus,
+  DamageSourceKey,
   DraftState,
   GameStateSnapshot,
   GraphicsQuality,
@@ -360,13 +361,13 @@ export function renderCodexModalContent(profile: SaveProfile, activeTab: CodexTa
         <div class="ctrl-item"><kbd>Space</kbd><span>相位冲刺（短暂无敌并穿越敌群）</span></div>
         <div class="ctrl-item"><kbd>Q</kbd><span>轨道打击（瞄准后左键轰炸高伤范围）</span></div>
         <div class="ctrl-item"><kbd>E</kbd><span>脉冲超频（治疗附近炮塔与信标 + 加速）</span></div>
-        <div class="ctrl-item"><kbd>R</kbd><span>天基裁决超级武器（蓄能 100% 后释放，选中炮塔时为维修）</span></div>
+        <div class="ctrl-item"><kbd>R</kbd><span>天基裁决超级武器（蓄能 100% 后释放）</span></div>
         <div class="ctrl-item"><kbd>1 - 8</kbd><span>快速选择 8 种战术防御塔蓝图（含轨道炮与无人机枢纽）</span></div>
         <div class="ctrl-item"><kbd>B</kbd><span>一键蓝图快建（围绕信标自动部署经典防御塔阵型）</span></div>
-        <div class="ctrl-item"><kbd>U / R / X</kbd><span>选中炮塔后快速升级 / 维修 / 拆除</span></div>
+        <div class="ctrl-item"><kbd>U / H / X</kbd><span>选中炮塔后快速升级 / 修复该塔 / 拆除</span></div>
         <div class="ctrl-item"><kbd>F</kbd><span>一键全体维修全部受损防御设施</span></div>
         <div class="ctrl-item"><kbd>G</kbd><span>白昼阶段提前迎战（获得额外废料奖励）</span></div>
-        <div class="ctrl-item"><kbd>I / T / H</kbd><span>机甲装备库 (I) · 实时战术战报 (T) · 电影纯净视野 (H)</span></div>
+        <div class="ctrl-item"><kbd>I / T / H</kbd><span>机甲装备库 (I) · 实时战术战报 (T) · 纯净视野 (H，未选塔时)</span></div>
         <div class="ctrl-item"><kbd>Tab</kbd><span>切换自动索敌射击辅助</span></div>
         <div class="ctrl-item"><kbd>滚轮 / ±</kbd><span>缩放俯视角战术视野距离</span></div>
       </div>
@@ -788,12 +789,119 @@ function renderSummaryInstantUpgradeHtml(profile: SaveProfile): string {
   `;
 }
 
+interface SummaryDmgRow {
+  label: string;
+  color: string;
+  damage: number;
+  kills: number;
+  pct: number;
+  barPct: number;
+}
+
+function buildDamageLeaderboard(snapshot: GameStateSnapshot): {
+  totalDmg: number;
+  rows: SummaryDmgRow[];
+} {
+  const st = snapshot.stats;
+  const bySource = st.damageBySource;
+  const raw: Array<{ label: string; color: string; damage: number; kills: number }> = [];
+
+  if (bySource) {
+    for (const [k, rec] of Object.entries(bySource) as Array<
+      [DamageSourceKey, { damage: number; kills: number } | undefined]
+    >) {
+      if (!rec || rec.damage <= 0.5) continue;
+      if (k === 'player') {
+        raw.push({
+          label: MECH_SHORT_NAMES[snapshot.selectedMechId] ?? '指挥官机甲',
+          color: '#38bdf8',
+          damage: rec.damage,
+          kills: rec.kills ?? 0,
+        });
+      } else if (k === 'superweapon') {
+        raw.push({
+          label: '天基裁决',
+          color: '#f59e0b',
+          damage: rec.damage,
+          kills: rec.kills ?? 0,
+        });
+      } else {
+        const cfg = TOWERS[k];
+        raw.push({
+          label: cfg?.name ?? k,
+          color: cfg?.accentColor ?? '#94a3b8',
+          damage: rec.damage,
+          kills: rec.kills ?? 0,
+        });
+      }
+    }
+  }
+
+  if (raw.length === 0) {
+    if (st.damageDealtPlayer > 0) {
+      raw.push({
+        label: MECH_SHORT_NAMES[snapshot.selectedMechId] ?? '指挥官机甲',
+        color: '#38bdf8',
+        damage: st.damageDealtPlayer,
+        kills: 0,
+      });
+    }
+    if (st.damageDealtTowers > 0) {
+      raw.push({
+        label: '防御塔阵',
+        color: '#f59e0b',
+        damage: st.damageDealtTowers,
+        kills: 0,
+      });
+    }
+  }
+
+  raw.sort((a, b) => b.damage - a.damage);
+  const sumDmg = raw.reduce((acc, r) => acc + r.damage, 0);
+  const denom = Math.max(1, sumDmg);
+  const maxDmg = Math.max(1, raw[0]?.damage ?? 1);
+
+  return {
+    totalDmg: sumDmg,
+    rows: raw.slice(0, 6).map((r) => ({
+      ...r,
+      pct: Math.round((r.damage / denom) * 100),
+      barPct: Math.max(3, Math.round((r.damage / maxDmg) * 100)),
+    })),
+  };
+}
+
 export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
   const isVictory = snapshot.screen === 'victory';
   const st = snapshot.stats;
-  const totalDmg = Math.max(1, st.damageDealtPlayer + st.damageDealtTowers);
-  const playerPct = Math.round((st.damageDealtPlayer / totalDmg) * 100);
-  const towerPct = 100 - playerPct;
+  const leaderboard = buildDamageLeaderboard(snapshot);
+  const synergyTriggers = Math.round(st.synergyTriggers ?? 0);
+
+  const overviewBarHtml = leaderboard.rows
+    .map((r) => `<div style="width: ${Math.max(1, r.pct)}%; background: ${r.color}"></div>`)
+    .join('');
+
+  const rowsHtml =
+    leaderboard.rows.length === 0
+      ? `<div class="dmg-lb-empty">本局暂无有效伤害记录</div>`
+      : leaderboard.rows
+          .map(
+            (r, idx) => `
+          <div class="dmg-lb-row ${idx === 0 ? 'is-mvp' : ''}">
+            <div class="dmg-lb-meta">
+              <span class="dmg-lb-rank mono">${idx === 0 ? '<em class="dmg-lb-mvp">MVP</em>' : `#${idx + 1}`}</span>
+              <span class="dmg-lb-dot" style="background: ${r.color}"></span>
+              <span class="dmg-lb-name">${escapeHtml(r.label)}</span>
+              ${r.kills > 0 ? `<span class="dmg-lb-kills mono">${formatNum(r.kills)}杀</span>` : ''}
+              <span class="dmg-lb-val mono">${formatNum(r.damage)}</span>
+              <span class="dmg-lb-pct mono">${r.pct}%</span>
+            </div>
+            <div class="dmg-lb-track">
+              <div class="dmg-lb-fill" style="width: ${r.barPct}%; background: ${r.color}"></div>
+            </div>
+          </div>`
+          )
+          .join('');
 
   return `
     <div class="summary-banner ${isVictory ? 'is-victory' : 'is-defeat'}">
@@ -838,15 +946,13 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
         </div>
       </div>
 
-      <div class="damage-split-card">
+      <div class="damage-split-card damage-leaderboard-card" data-testid="damage-leaderboard-card">
         <div class="damage-split-head">
-          <span>输出占比分析</span>
-          <span class="mono">${escapeHtml(MECH_SHORT_NAMES[snapshot.selectedMechId] ?? '回声七号')} ${formatNum(st.damageDealtPlayer)} (${playerPct}%) · 防御塔 ${formatNum(st.damageDealtTowers)} (${towerPct}%)</span>
+          <span class="dmg-lb-heading">火力贡献总榜</span>
+          <span class="dmg-lb-summary mono">总输出 ${formatNum(leaderboard.totalDmg)}${synergyTriggers > 0 ? ` · 协同反应触发：${formatNum(synergyTriggers)} 次` : ''}</span>
         </div>
-        <div class="damage-split-bar">
-          <div class="damage-split-player" style="width: ${playerPct}%"></div>
-          <div class="damage-split-tower" style="width: ${towerPct}%"></div>
-        </div>
+        ${leaderboard.rows.length > 0 ? `<div class="damage-split-bar">${overviewBarHtml}</div>` : ''}
+        <div class="dmg-lb-list">${rowsHtml}</div>
       </div>
 
       ${renderSummaryInstantUpgradeHtml(snapshot.profile)}

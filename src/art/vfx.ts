@@ -1108,6 +1108,181 @@ export class VFXSystem {
   }
 
   // --------------------------------------------------------------------------
+  // 7A. Orbital Ark Superlaser Lock-On Telegraph (0.5s Pre-Strike Sequence)
+  // --------------------------------------------------------------------------
+  public spawnSuperlaserLockon(
+    pos: THREE.Vector3,
+    radius: number,
+    duration = 0.5
+  ): void {
+    const safeDuration = Math.max(0.15, duration);
+    const clampedR = Math.max(2.0, radius);
+    const beamHeight = 44;
+
+    const group = new THREE.Group();
+    group.name = 'OrbitalArkSuperlaserLockon';
+    group.position.set(pos.x, 0.08, pos.z);
+
+    const azureColor = new THREE.Color('#38bdf8');
+    const goldColor = new THREE.Color('#fde047');
+    const whiteGoldColor = new THREE.Color('#fef9c3');
+
+    // 1. Converging outer ring shrinking from radius * 1.45 -> radius * 0.85 (#38bdf8 -> #fde047)
+    const outerMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: azureColor.clone().multiplyScalar(1.25),
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const outerRing = new THREE.Mesh(this.planeRingGeo, outerMat);
+    outerRing.position.y = 0.02;
+    outerRing.scale.set(clampedR * 1.45, 1, clampedR * 1.45);
+    outerRing.renderOrder = 6;
+    group.add(outerRing);
+
+    // 2. Inner crosshair reticle ring rotating rapidly + snapping bright right before impact (t > 0.78)
+    const reticleGroup = new THREE.Group();
+    reticleGroup.position.y = 0.04;
+    group.add(reticleGroup);
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: azureColor.clone().multiplyScalar(1.3),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const innerRing = new THREE.Mesh(this.planeRingGeo, innerMat);
+    innerRing.scale.set(clampedR * 0.72, 1, clampedR * 0.72);
+    innerRing.renderOrder = 6;
+    reticleGroup.add(innerRing);
+
+    const tickGeo = new THREE.BoxGeometry(0.14, 0.045, clampedR * 0.42);
+    const tickMat = new THREE.MeshBasicMaterial({
+      color: goldColor.clone().multiplyScalar(1.25),
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const tick = new THREE.Mesh(tickGeo, tickMat);
+      tick.position.set(
+        Math.sin(a) * clampedR * 0.62,
+        0.02,
+        Math.cos(a) * clampedR * 0.62
+      );
+      tick.rotation.y = a;
+      tick.renderOrder = 6;
+      reticleGroup.add(tick);
+    }
+
+    // 3. Thin sky-piercing vertical orbital targeting beam from y = 44m down to ground
+    const beamMat = createVolumetricBeamMaterial('#38bdf8', 0.52);
+    beamMat.fog = false;
+    const beamMesh = new THREE.Mesh(this.beamCylinderGeo, beamMat);
+    beamMesh.position.y = beamHeight * 0.5;
+    beamMesh.scale.set(0.28, beamHeight, 0.28);
+    beamMesh.renderOrder = 7;
+    group.add(beamMesh);
+
+    const beamCoreMat = new THREE.MeshBasicMaterial({
+      color: whiteGoldColor.clone().multiplyScalar(1.28),
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const beamCore = new THREE.Mesh(this.beamCylinderGeo, beamCoreMat);
+    beamCore.position.y = beamHeight * 0.5;
+    beamCore.scale.set(0.11, beamHeight, 0.11);
+    beamCore.renderOrder = 7;
+    group.add(beamCore);
+
+    // Subtle ground focal glint blooming right before impact
+    const glintMat = new THREE.SpriteMaterial({
+      map: getGlowSpriteTexture(),
+      color: goldColor.clone().multiplyScalar(1.28),
+      transparent: true,
+      opacity: 0.4,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const glintSprite = new THREE.Sprite(glintMat);
+    glintSprite.position.y = 0.55;
+    glintSprite.scale.setScalar(clampedR * 0.55);
+    glintSprite.renderOrder = 7;
+    group.add(glintSprite);
+
+    this.root.add(group);
+    let elapsed = 0;
+
+    this.effects.push({
+      object: group,
+      age: 0,
+      duration: safeDuration,
+      ownGeometries: [tickGeo],
+      ownMaterials: [outerMat, innerMat, tickMat, beamMat, beamCoreMat, glintMat],
+      update: (t, dt) => {
+        elapsed += dt;
+        const ease = 1 - Math.pow(1 - t, 2.2);
+        const snap = t > 0.78 ? (t - 0.78) / 0.22 : 0;
+
+        // Outer ring converges from 1.45r -> 0.85r and warms #38bdf8 -> #fde047
+        const outerR = clampedR * (1.45 - 0.6 * ease);
+        outerRing.scale.set(outerR, 1, outerR);
+        outerRing.rotation.y = -elapsed * 2.4;
+        outerMat.color
+          .copy(azureColor)
+          .lerp(goldColor, ease)
+          .multiplyScalar(1.2 + snap * 0.22);
+        outerMat.opacity = Math.min(1, 0.55 + t * 0.4 + snap * 0.15);
+
+        // Inner crosshair spins rapidly & snaps tight/bright when t > 0.78
+        reticleGroup.rotation.y += dt * (5.8 + t * t * 11.5);
+        const innerScale = 1.0 - ease * 0.24 - snap * 0.12;
+        reticleGroup.scale.set(innerScale, 1, innerScale);
+        innerMat.color
+          .copy(azureColor)
+          .lerp(whiteGoldColor, Math.min(1, t * 0.65 + snap * 0.65))
+          .multiplyScalar(1.2 + snap * 0.26);
+        innerMat.opacity = Math.min(1, 0.72 + t * 0.22 + snap * 0.16);
+        tickMat.color
+          .copy(goldColor)
+          .lerp(whiteGoldColor, snap)
+          .multiplyScalar(1.2 + snap * 0.28);
+        tickMat.opacity = Math.min(1, 0.68 + t * 0.26 + snap * 0.14);
+
+        // Thin vertical targeting beam flares from 0.28m -> 0.55m HDR white-gold
+        const beamR = 0.28 + Math.pow(t, 1.4) * 0.27;
+        beamMesh.scale.set(beamR, beamHeight, beamR);
+        beamMat.uniforms.uTime.value = elapsed * 4.2;
+        beamMat.uniforms.uOpacity.value = 0.42 + t * 0.36 + snap * 0.2;
+        (beamMat.uniforms.uColor.value as THREE.Color)
+          .copy(azureColor)
+          .lerp(goldColor, Math.min(1, t * 0.75 + snap * 0.35));
+
+        const coreR = beamR * 0.42 + snap * 0.08;
+        beamCore.scale.set(coreR, beamHeight, coreR);
+        beamCoreMat.opacity = 0.45 + t * 0.32 + snap * 0.23;
+
+        glintSprite.scale.setScalar(
+          clampedR * (0.45 + ease * 0.35 + snap * 0.45)
+        );
+        glintMat.opacity = 0.28 + t * 0.35 + snap * 0.34;
+      },
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // 7B. V7.0 Sky-to-Ground Orbital Ark Superlaser Strike (44m Column + Halo Rings)
   // --------------------------------------------------------------------------
   public spawnSuperlaserStrike(
@@ -1183,6 +1358,39 @@ export class VFXSystem {
         tiltZ: (i % 2 === 0 ? 1 : -1) * 0.11,
       });
     }
+
+    // 3B. Expanding ground ember heatwave shock ring (horizontal torus 0.5r -> 2.15r over 0.7s)
+    const heatwaveGeo = new THREE.TorusGeometry(1, 0.095, 10, 48);
+    heatwaveGeo.rotateX(Math.PI / 2);
+    const emberTint = new THREE.Color('#fb923c');
+    const heatwaveMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor('#fde047', 1.34),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const heatwaveRing = new THREE.Mesh(heatwaveGeo, heatwaveMat);
+    heatwaveRing.position.y = 0.24;
+    heatwaveRing.scale.set(clampedR * 0.5, 0.72, clampedR * 0.5);
+    heatwaveRing.renderOrder = 6;
+    group.add(heatwaveRing);
+
+    // 3C. Crisp ignition impact flash ring (0.45r -> 1.68r over first 0.38s, bounded HDR)
+    const flashRingMat = new THREE.MeshBasicMaterial({
+      map: getRingDecalTexture(),
+      color: makeHdrColor('#fef08a', 1.38),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const flashRing = new THREE.Mesh(this.planeRingGeo, flashRingMat);
+    flashRing.position.y = 0.14;
+    flashRing.scale.set(clampedR * 0.45, 1, clampedR * 0.45);
+    flashRing.renderOrder = 6;
+    group.add(flashRing);
 
     // 4. Blazing golden-cyan ground impact ring (radius) + counter-rotating cyan inner ring
     const impactGoldMat = new THREE.MeshBasicMaterial({
@@ -1269,11 +1477,13 @@ export class VFXSystem {
       object: group,
       age: 0,
       duration: safeDuration,
-      ownGeometries: [haloGeo],
+      ownGeometries: [haloGeo, heatwaveGeo],
       ownMaterials: [
         coreMat,
         sheathMat,
         haloMat,
+        heatwaveMat,
+        flashRingMat,
         impactGoldMat,
         impactCyanMat,
         sootMat,
@@ -1317,6 +1527,36 @@ export class VFXSystem {
         (sheathMat.uniforms.uColor.value as THREE.Color)
           .copy(azureTint)
           .lerp(goldTint, colorWave * 0.45);
+
+        // Expanding ground ember heatwave shock ring (first 0.7s)
+        const hwT = Math.min(1, elapsed / 0.7);
+        if (hwT < 1) {
+          heatwaveRing.visible = true;
+          const hwEase = 1 - Math.pow(1 - hwT, 2.6);
+          const hwR = clampedR * (0.5 + 1.65 * hwEase);
+          heatwaveRing.scale.set(hwR, Math.max(0.32, 0.72 * (1 - hwT * 0.45)), hwR);
+          heatwaveRing.position.y = 0.22 + hwEase * 0.35;
+          heatwaveMat.color
+            .copy(goldTint)
+            .lerp(emberTint, Math.min(1, hwT * 1.15))
+            .multiplyScalar(1.32);
+          heatwaveMat.opacity = Math.pow(1 - hwT, 1.35) * 0.9;
+        } else {
+          heatwaveRing.visible = false;
+        }
+
+        // Crisp initial impact flash ring (first 0.38s)
+        const frT = Math.min(1, elapsed / 0.38);
+        if (frT < 1) {
+          flashRing.visible = true;
+          const frEase = 1 - Math.pow(1 - frT, 3);
+          const frR = clampedR * (0.45 + 1.25 * frEase);
+          flashRing.scale.set(frR, 1, frR);
+          flashRing.rotation.y = elapsed * 3.8;
+          flashRingMat.opacity = Math.pow(1 - frT, 1.5) * 0.94;
+        } else {
+          flashRing.visible = false;
+        }
 
         // 3 golden compression halo rings spiraling along the 44m beam column
         haloMat.opacity = beamEnv * 0.88;

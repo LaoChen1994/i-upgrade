@@ -54,6 +54,8 @@ export interface TowerEntity {
   pulseCount: number;
   targetPriority: TowerTargetPriority;
   isPowered: boolean;
+  synergyTriggers: number;
+  spawnAnimTimer?: number;
   rig: TowerVisualRig;
 }
 
