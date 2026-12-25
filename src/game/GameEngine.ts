@@ -317,6 +317,8 @@ export class GameEngine implements IGameController {
   private lastBrittleTextTime = -10;
   private lastThermalTextTime = -10;
   private selectedRangeRing: THREE.Mesh | null = null;
+  private upgradePreviewRing: THREE.Mesh | null = null;
+  private upgradeRangePreviewActive = false;
   private orbitalAimReticle!: THREE.Mesh;
   private titanDomeMesh!: THREE.Mesh;
   private solarisMatrixGroup!: THREE.Group;
@@ -412,7 +414,9 @@ export class GameEngine implements IGameController {
   private playerInvulnTimer = 0;
   private playerStunTimer = 0;
   private dashTimer = 0;
-  private dashGhostTimer = 0;
+  private dashGhostAccum = 0;
+  private pendingLootReturnName: string | null = null;
+  private lootReturnBoostTimer = 0;
   private dashDirX = 0;
   private dashDirZ = 1;
   private dashCooldownRemaining = 0;
@@ -1180,6 +1184,9 @@ export class GameEngine implements IGameController {
     this.playerInvulnTimer = 0;
     this.playerStunTimer = 0;
     this.dashTimer = 0;
+    this.dashGhostAccum = 0;
+    this.pendingLootReturnName = null;
+    this.lootReturnBoostTimer = 0;
     this.dashCooldownRemaining = 0;
     this.orbitalCooldownRemaining = 0;
     this.orbitalAiming = false;
@@ -1289,6 +1296,11 @@ export class GameEngine implements IGameController {
     this.clearRunEntities();
     this.selectBuildTower(null);
     this.setSelectedTower(null);
+    this.upgradeRangePreviewActive = false;
+    this.clearUpgradePreviewRing();
+    this.pendingLootReturnName = null;
+    this.lootReturnBoostTimer = 0;
+    this.dashGhostAccum = 0;
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
     this.activeDraft = null;
@@ -1518,6 +1530,7 @@ export class GameEngine implements IGameController {
     tower.rig = newRig;
 
     this.updateSelectedRangeRing(tower);
+    this.refreshUpgradePreviewRing(tower);
     this.syncDroneHubDrones(tower);
     this.recomputePowerGrid();
     this.dispatchBuilderDrone(tower.x, 1.5, tower.z);
@@ -1530,6 +1543,16 @@ export class GameEngine implements IGameController {
     }
     this.broadcastSnapshot();
     return true;
+  }
+
+  public setUpgradeRangePreview(active: boolean): void {
+    this.upgradeRangePreviewActive = active;
+    if (!active || this.screen !== 'playing' || this.selectedTowerUid === null) {
+      this.clearUpgradePreviewRing();
+      return;
+    }
+    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid) ?? null;
+    this.refreshUpgradePreviewRing(tower);
   }
 
   public repairSelectedTower(): boolean {
@@ -2162,7 +2185,9 @@ export class GameEngine implements IGameController {
       (this.valkyrieOverdriveTimer > 0 ? 1.35 : 1.0) *
       (this.feverTimer > 0 ? 1.25 : 1.0);
     const liveMoveSpeed =
-      stats.playerMoveSpeed * (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0);
+      stats.playerMoveSpeed *
+      (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0) *
+      (this.lootReturnBoostTimer > 0 ? 1.18 : 1.0);
     const liveCritChance =
       this.feverTimer > 0
         ? Math.min(0.98, stats.playerCritChance + 0.25)
@@ -2996,6 +3021,7 @@ export class GameEngine implements IGameController {
     this.clearRunEntities();
     this.rebuildBuildPreviewMesh();
     this.setSelectedTower(null);
+    this.clearUpgradePreviewRing();
 
     this.vfx.dispose();
     this.environment.dispose();
@@ -3927,6 +3953,11 @@ export class GameEngine implements IGameController {
     this.tacticalTelegraph.setPreviewLinks([]);
     this.buildPreviewHint = null;
     this.lastBuildPreviewSig = '';
+    this.upgradeRangePreviewActive = false;
+    this.clearUpgradePreviewRing();
+    this.pendingLootReturnName = null;
+    this.lootReturnBoostTimer = 0;
+    this.dashGhostAccum = 0;
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -3957,6 +3988,11 @@ export class GameEngine implements IGameController {
     this.tacticalTelegraph.setPreviewLinks([]);
     this.buildPreviewHint = null;
     this.lastBuildPreviewSig = '';
+    this.upgradeRangePreviewActive = false;
+    this.clearUpgradePreviewRing();
+    this.pendingLootReturnName = null;
+    this.lootReturnBoostTimer = 0;
+    this.dashGhostAccum = 0;
     this.selectBuildTower(null);
     this.orbitalAiming = false;
     this.orbitalAimReticle.visible = false;
@@ -4072,6 +4108,37 @@ export class GameEngine implements IGameController {
     this.playerStunTimer = Math.max(0, this.playerStunTimer - dt);
     this.playerFireCooldown = Math.max(0, this.playerFireCooldown - dt);
     this.playerRecoil = Math.max(0, this.playerRecoil - dt * 5.5);
+    if (this.lootReturnBoostTimer > 0) {
+      this.lootReturnBoostTimer = Math.max(0, this.lootReturnBoostTimer - dt);
+    }
+
+    if (
+      this.pendingLootReturnName !== null &&
+      Math.hypot(this.playerX, this.playerZ) <= GAME_CONSTANTS.beaconPlateauRadius - 1.5
+    ) {
+      this.pendingLootReturnName = null;
+      this.playerShield = this.playerMaxShield;
+      const heal = Math.round(this.playerMaxHp * 0.15);
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + heal);
+      this.lootReturnBoostTimer = 2.0;
+      this.vfx.spawnShockwave(TEMP_VEC3.set(this.playerX, 0.25, this.playerZ), 5.8, '#fde047', 0.55);
+      this.vfx.spawnBurst(
+        TEMP_VEC3.set(this.playerX, 1.15, this.playerZ),
+        '#22d3ee',
+        16,
+        8.5,
+        0.24
+      );
+      this.spawnFloatingText(
+        this.playerX,
+        2.8,
+        this.playerZ,
+        '夺宝归来! 护盾满充',
+        '#fde047',
+        1.28
+      );
+      audioEngine.playPickup('crystal');
+    }
 
     if (this.playerHitFlash > 0) {
       this.playerHitFlash = Math.max(0, this.playerHitFlash - dt * 4.5);
@@ -4112,19 +4179,23 @@ export class GameEngine implements IGameController {
     }
 
     const effectiveMoveSpeed =
-      stats.playerMoveSpeed * (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0);
+      stats.playerMoveSpeed *
+      (this.valkyrieOverdriveTimer > 0 ? 1.3 : 1.0) *
+      (this.lootReturnBoostTimer > 0 ? 1.18 : 1.0);
     const isDashing = this.dashTimer > 0;
     if (isDashing) {
       this.dashTimer -= dt;
       this.playerVx = this.dashDirX * pCfg.dashSpeed;
       this.playerVz = this.dashDirZ * pCfg.dashSpeed;
 
-      this.dashGhostTimer -= dt;
-      if (this.dashGhostTimer <= 0) {
-        this.dashGhostTimer = 0.045;
+      this.dashGhostAccum += dt;
+      if (this.dashGhostAccum >= 0.045) {
+        this.dashGhostAccum -= 0.045;
+        const mechAccent = MECHS[this.upgradeSystem.getMechId()]?.accentColor ?? '#38bdf8';
         this.vfx.spawnDashGhost(
-          new THREE.Vector3(this.playerX, 0, this.playerZ),
-          this.playerAimAngle
+          TEMP_VEC3.set(this.playerX, 0.05, this.playerZ),
+          this.playerAimAngle,
+          mechAccent
         );
         // Cryo Vent Dash chills enemies along dash trail
         if ((stats.flags['dash_frost_nova'] ?? 0) > 0) {
@@ -4136,7 +4207,11 @@ export class GameEngine implements IGameController {
           }
         }
       }
+      if (this.dashTimer <= 0) {
+        this.dashGhostAccum = 0;
+      }
     } else {
+      this.dashGhostAccum = 0;
       const targetVx = inX * effectiveMoveSpeed;
       const targetVz = inZ * effectiveMoveSpeed;
       const accel = inLen > 0.01 ? 14 : 11;
@@ -4214,7 +4289,7 @@ export class GameEngine implements IGameController {
     }
 
     this.dashTimer = pCfg.dashDurationSec;
-    this.dashGhostTimer = 0;
+    this.dashGhostAccum = 0.045;
     this.markOnboardingStep('usedSkill');
     this.playerInvulnTimer = Math.max(this.playerInvulnTimer, pCfg.dashInvulnSec);
     this.dashCooldownRemaining = stats.dashCooldown;
@@ -4232,7 +4307,11 @@ export class GameEngine implements IGameController {
     ) {
       const decoyRadius = 6.5;
       const decoyDmg = Math.round(stats.playerDamage * 3.8);
-      this.vfx.spawnDashGhost(new THREE.Vector3(this.playerX, 0, this.playerZ), this.playerAimAngle);
+      this.vfx.spawnDashGhost(
+        TEMP_VEC3.set(this.playerX, 0.05, this.playerZ),
+        this.playerAimAngle,
+        MECHS[this.upgradeSystem.getMechId()]?.accentColor ?? '#38bdf8'
+      );
       this.vfx.spawnExplosion(new THREE.Vector3(this.playerX, 0.55, this.playerZ), decoyRadius, '#a855f7');
       this.vfx.spawnShockwave(new THREE.Vector3(this.playerX, 0.25, this.playerZ), decoyRadius, '#22d3ee', 0.5);
       audioEngine.playExplosion(false);
@@ -6262,6 +6341,8 @@ export class GameEngine implements IGameController {
 
   private setSelectedTower(uid: number | null): void {
     this.selectedTowerUid = uid;
+    this.upgradeRangePreviewActive = false;
+    this.clearUpgradePreviewRing();
     if (this.selectedRangeRing) {
       this.scene.remove(this.selectedRangeRing);
       disposeObject3D(this.selectedRangeRing);
@@ -6275,6 +6356,35 @@ export class GameEngine implements IGameController {
         this.selectedTowerUid = null;
       }
     }
+  }
+
+  private clearUpgradePreviewRing(): void {
+    if (this.upgradePreviewRing) {
+      this.scene.remove(this.upgradePreviewRing);
+      disposeObject3D(this.upgradePreviewRing);
+      this.upgradePreviewRing = null;
+    }
+  }
+
+  private refreshUpgradePreviewRing(tower: TowerEntity | null): void {
+    this.clearUpgradePreviewRing();
+    if (!this.upgradeRangePreviewActive || !tower || tower.level >= 3) return;
+    const nextIndex = tower.level === 1 ? 1 : 2;
+    const cfg = TOWERS[tower.towerId];
+    const nextLevelStats = cfg.levels[nextIndex];
+    const stats = this.upgradeSystem.getStats();
+    const nextRange = Math.max(
+      1.5,
+      nextLevelStats.range *
+        stats.towerRangeMult *
+        (stats.perTowerRangeMult[tower.towerId] ?? 1)
+    );
+    const ring = createRangeRingMesh(nextRange, '#facc15');
+    (ring.material as THREE.MeshBasicMaterial).opacity = 0.55;
+    ring.position.set(tower.x, 0.14, tower.z);
+    ring.renderOrder = 4;
+    this.upgradePreviewRing = ring;
+    this.scene.add(ring);
   }
 
   private updateSelectedRangeRing(tower: TowerEntity): void {
@@ -10324,6 +10434,9 @@ export class GameEngine implements IGameController {
     audioEngine.playRocketLaunch();
 
     this.recomputePowerGrid();
+    if (Math.hypot(relay.x, relay.z) > GAME_CONSTANTS.beaconPlateauRadius) {
+      this.pendingLootReturnName = relay.config.name;
+    }
 
     if (relay.config.isDefenseBastion) {
       this.tryUnlockAchievement('ach_bastion_commander');
@@ -10475,6 +10588,7 @@ export class GameEngine implements IGameController {
     const cfg = vault.config;
     const [vx, vz] = cfg.worldPos;
     vault.state = 'opened';
+    this.pendingLootReturnName = cfg.name;
 
     audioEngine.playVaultUnlock();
     this.vfx.spawnLevelUpPillar(new THREE.Vector3(vx, 0, vz));
@@ -11630,6 +11744,11 @@ export class GameEngine implements IGameController {
     this.activeSpawnGroups = [];
     this.buildPreviewHint = null;
     this.lastBuildPreviewSig = '';
+    this.upgradeRangePreviewActive = false;
+    this.clearUpgradePreviewRing();
+    this.pendingLootReturnName = null;
+    this.lootReturnBoostTimer = 0;
+    this.dashGhostAccum = 0;
     this.powerGridVisuals.rebuildLinks([]);
     this.tacticalTelegraph.setWaveDirections([], false);
     this.tacticalTelegraph.setSynergyLinks([]);

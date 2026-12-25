@@ -4,9 +4,9 @@
 // ============================================================================
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   createAscensionColumnMaterial,
-  createHoloShieldMaterial,
   createShockwaveRingMaterial,
   createTacticalAuraMaterial,
   createVolumetricBeamMaterial,
@@ -199,6 +199,127 @@ function createCrossedTracerGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+/** Builds a lean beveled vertical mech torso+shoulder chevron prism silhouette facing +Z */
+function createDashGhostSilhouetteGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const pushPart = (raw: THREE.BufferGeometry): void => {
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    raw.dispose();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (!g.attributes.uv) {
+      g.setAttribute(
+        'uv',
+        new THREE.Float32BufferAttribute(new Float32Array((g.attributes.position.count) * 2), 2)
+      );
+    }
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv') {
+        g.deleteAttribute(k);
+      }
+    }
+    parts.push(g);
+  };
+
+  // Primary vertical torso + flared shoulder chevron prism (facing +Z with forward dash lean)
+  const torsoShape = new THREE.Shape();
+  torsoShape.moveTo(0, 0.56);
+  torsoShape.lineTo(0.24, 0.88);
+  torsoShape.lineTo(0.56, 1.24);
+  torsoShape.lineTo(0.46, 1.44);
+  torsoShape.lineTo(0.18, 1.38);
+  torsoShape.lineTo(0, 1.46);
+  torsoShape.lineTo(-0.18, 1.38);
+  torsoShape.lineTo(-0.46, 1.44);
+  torsoShape.lineTo(-0.56, 1.24);
+  torsoShape.lineTo(-0.24, 0.88);
+  torsoShape.closePath();
+
+  const torso = new THREE.ExtrudeGeometry(torsoShape, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.035,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  torso.translate(0, 0, -0.12);
+  torso.rotateX(0.22);
+  pushPart(torso);
+
+  // Tapered armored visor crown prism
+  const helmShape = new THREE.Shape();
+  helmShape.moveTo(0, 1.48);
+  helmShape.lineTo(0.19, 1.56);
+  helmShape.lineTo(0.14, 1.76);
+  helmShape.lineTo(0, 1.82);
+  helmShape.lineTo(-0.14, 1.76);
+  helmShape.lineTo(-0.19, 1.56);
+  helmShape.closePath();
+
+  const helm = new THREE.ExtrudeGeometry(helmShape, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.045,
+    bevelSize: 0.025,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  helm.translate(0, 0, -0.06);
+  helm.rotateX(0.24);
+  pushPart(helm);
+
+  // Twin swept-back thruster fin chevrons trailing behind the shoulders
+  for (const side of [-1, 1]) {
+    const fin = new THREE.BoxGeometry(0.08, 0.34, 0.54);
+    fin.rotateX(-0.34);
+    fin.rotateY(side * 0.26);
+    fin.translate(side * 0.3, 1.24, -0.22);
+    pushPart(fin);
+  }
+
+  // Lean swept-back leg afterimage wedges
+  for (const side of [-1, 1]) {
+    const leg = new THREE.CylinderGeometry(0.095, 0.055, 0.68, 5);
+    leg.rotateX(-0.36);
+    leg.translate(side * 0.16, 0.38, -0.08 - (side > 0 ? 0.08 : -0.04));
+    pushPart(leg);
+  }
+
+  const merged = mergeGeometries(parts, false);
+  for (const g of parts) g.dispose();
+  if (!merged) {
+    return new THREE.OctahedronGeometry(0.6, 0);
+  }
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/** Builds a sleek flat ground streak chevron arc aligned along +Z (trailing wake toward -Z) */
+function createDashGroundStreakGeometry(): THREE.BufferGeometry {
+  const outer = new THREE.Shape();
+  outer.moveTo(0, 0.58);
+  outer.lineTo(0.68, -0.18);
+  outer.lineTo(0.46, -1.52);
+  outer.lineTo(0.24, -0.58);
+  outer.lineTo(0, -1.25);
+  outer.lineTo(-0.24, -0.58);
+  outer.lineTo(-0.46, -1.52);
+  outer.lineTo(-0.68, -0.18);
+  outer.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(outer, {
+    depth: 0.02,
+    bevelEnabled: false,
+    curveSegments: 1,
+  });
+  // Lay flat in XZ plane: shape +Y maps to +Z forward
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, 0.01, 0);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 export class VFXSystem {
   private readonly scene: THREE.Scene;
   private readonly root: THREE.Group;
@@ -218,11 +339,9 @@ export class VFXSystem {
   private readonly beamCylinderGeo: THREE.CylinderGeometry;
   private readonly ascensionRingGeo: THREE.TorusGeometry;
 
-  // Shared sculpted exo-suit silhouette geometries for Phase Dash holographic ghost
-  private readonly ghostTorsoGeo: THREE.CylinderGeometry;
-  private readonly ghostHeadGeo: THREE.SphereGeometry;
-  private readonly ghostShoulderGeo: THREE.BoxGeometry;
-  private readonly ghostLegGeo: THREE.CylinderGeometry;
+  // Shared sculpted holographic dash silhouette + ground streak arc (zero per-call geometry alloc)
+  private readonly ghostSilhouetteGeo: THREE.BufferGeometry;
+  private readonly ghostStreakArcGeo: THREE.BufferGeometry;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -273,11 +392,9 @@ export class VFXSystem {
     this.ascensionRingGeo = new THREE.TorusGeometry(1.0, 0.032, 8, 48);
     this.ascensionRingGeo.rotateX(Math.PI / 2);
 
-    // Sculpted holographic dash silhouette parts
-    this.ghostTorsoGeo = new THREE.CylinderGeometry(0.32, 0.23, 0.72, 8);
-    this.ghostHeadGeo = new THREE.SphereGeometry(0.22, 10, 8);
-    this.ghostShoulderGeo = new THREE.BoxGeometry(0.24, 0.22, 0.34);
-    this.ghostLegGeo = new THREE.CylinderGeometry(0.11, 0.09, 0.68, 6);
+    // Shared beveled holographic mech dash chevron prism + ground streak arc
+    this.ghostSilhouetteGeo = createDashGhostSilhouetteGeometry();
+    this.ghostStreakArcGeo = createDashGroundStreakGeometry();
   }
 
   // --------------------------------------------------------------------------
@@ -1796,67 +1913,84 @@ export class VFXSystem {
   }
 
   // --------------------------------------------------------------------------
-  // 9. Sleek Holographic Phase-Thruster Dash Exo-Silhouette + Thruster Sparks
+  // 9. Sleek Holographic Phase-Dash Chevron Afterimage + Ground Streak Arc
+  //    (2 Draw Calls, Shared Cached Geometries, Lightweight Owned Materials)
   // --------------------------------------------------------------------------
-  public spawnDashGhost(pos: THREE.Vector3, yaw: number): void {
+  public spawnDashGhost(
+    pos: THREE.Vector3,
+    yaw: number,
+    accentHex = '#38bdf8'
+  ): void {
     const group = new THREE.Group();
     group.position.set(pos.x, pos.y, pos.z);
     group.rotation.y = yaw;
 
-    const holoMat = createHoloShieldMaterial('#38bdf8', 0.62);
-    holoMat.uniforms.uHexScale.value = 6.0;
+    const bodyMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor(accentHex, 1.35),
+      transparent: true,
+      opacity: 0.54,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const silhouette = new THREE.Mesh(this.ghostSilhouetteGeo, bodyMat);
+    silhouette.renderOrder = 5;
+    group.add(silhouette);
 
-    // Sculpted exo-suit silhouette (torso, pauldrons, visor helmet, twin legs)
-    const torso = new THREE.Mesh(this.ghostTorsoGeo, holoMat);
-    torso.position.y = 1.05;
-    group.add(torso);
-
-    const head = new THREE.Mesh(this.ghostHeadGeo, holoMat);
-    head.position.set(0, 1.56, 0.04);
-    group.add(head);
-
-    const leftShoulder = new THREE.Mesh(this.ghostShoulderGeo, holoMat);
-    leftShoulder.position.set(-0.38, 1.28, 0);
-    leftShoulder.rotation.z = 0.22;
-    group.add(leftShoulder);
-
-    const rightShoulder = new THREE.Mesh(this.ghostShoulderGeo, holoMat);
-    rightShoulder.position.set(0.38, 1.28, 0);
-    rightShoulder.rotation.z = -0.22;
-    group.add(rightShoulder);
-
-    const leftLeg = new THREE.Mesh(this.ghostLegGeo, holoMat);
-    leftLeg.position.set(-0.16, 0.38, -0.06);
-    leftLeg.rotation.x = 0.22;
-    group.add(leftLeg);
-
-    const rightLeg = new THREE.Mesh(this.ghostLegGeo, holoMat);
-    rightLeg.position.set(0.16, 0.38, 0.08);
-    rightLeg.rotation.x = -0.22;
-    group.add(rightLeg);
+    const streakMat = new THREE.MeshBasicMaterial({
+      color: makeHdrColor(accentHex, 1.15),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const groundStreak = new THREE.Mesh(this.ghostStreakArcGeo, streakMat);
+    groundStreak.position.y = 0.09;
+    groundStreak.renderOrder = 4;
+    group.add(groundStreak);
 
     this.root.add(group);
-    let elapsed = 0;
+
+    const startX = pos.x;
+    const startY = pos.y;
+    const startZ = pos.z;
+    const backX = -Math.sin(yaw);
+    const backZ = -Math.cos(yaw);
 
     this.effects.push({
       object: group,
       age: 0,
-      duration: 0.28,
+      duration: 0.26,
       ownGeometries: [],
-      ownMaterials: [holoMat],
-      update: (t, dt) => {
-        elapsed += dt;
-        holoMat.uniforms.uTime.value = elapsed * 4.0;
-        const fade = Math.pow(1 - t, 1.4);
-        holoMat.uniforms.uOpacity.value = fade * 0.62;
-        group.scale.set(1 - t * 0.16, 1 + t * 0.1, 1 - t * 0.16);
+      ownMaterials: [bodyMat, streakMat],
+      update: (t) => {
+        const ease = 1 - Math.pow(1 - t, 2.2);
+        const fade = Math.pow(1 - t, 1.55);
+
+        // Slight upward & backward drift along yaw
+        const driftBack = ease * 0.52;
+        const driftUp = ease * 0.24;
+        group.position.set(
+          startX + backX * driftBack,
+          startY + driftUp,
+          startZ + backZ * driftBack
+        );
+
+        silhouette.scale.set(1 - t * 0.18, 1 + t * 0.08, 1 - t * 0.12);
+        bodyMat.opacity = fade * 0.54;
+
+        // Keep ground wake streak gliding along y = 0.09 while stretching backward
+        groundStreak.position.y = 0.09 - driftUp;
+        groundStreak.scale.set(1 + ease * 0.22, 1, 1 + ease * 0.38);
+        streakMat.opacity = Math.pow(1 - t, 1.8) * 0.42;
       },
     });
 
-    // Subtle cyan thruster sparks trailing behind dash
+    // Subtle thruster sparks matching mech accent (uses existing 1-draw-call InstancedMesh)
     this.spawnBurst(
       new THREE.Vector3(pos.x, pos.y + 0.95, pos.z),
-      '#38bdf8',
+      accentHex,
       4,
       4.2,
       0.13
@@ -2092,10 +2226,8 @@ export class VFXSystem {
     this.tracerCoreGeo.dispose();
     this.beamCylinderGeo.dispose();
     this.ascensionRingGeo.dispose();
-    this.ghostTorsoGeo.dispose();
-    this.ghostHeadGeo.dispose();
-    this.ghostShoulderGeo.dispose();
-    this.ghostLegGeo.dispose();
+    this.ghostSilhouetteGeo.dispose();
+    this.ghostStreakArcGeo.dispose();
 
     this.scene.remove(this.root);
   }

@@ -34,6 +34,7 @@ export interface IGameController {
   selectBuildTower(towerId: TowerId | null): void;
   cancelBuildOrSelection(): void;
   upgradeSelectedTower(): boolean;
+  setUpgradeRangePreview(active: boolean): void;
   repairSelectedTower(): boolean;
   repairAllTowers(): boolean;
   sellSelectedTower(): boolean;
