@@ -3,7 +3,7 @@
 // Live Tactical Radar Minimap Canvas Renderer (Zero Per-Frame DOM Allocation)
 // ============================================================================
 
-import { GAME_CONSTANTS, WORLD_RELAYS, type SpawnDirection } from '../data';
+import { GAME_CONSTANTS, WORLD_RELAYS, WORLD_VAULTS, type SpawnDirection } from '../data';
 import type { GameStateSnapshot } from '../game/types';
 
 const DIRECTION_ANGLES: Record<SpawnDirection, number> = {
@@ -129,21 +129,40 @@ export class MinimapRenderer {
     ctx.arc(half, half, outerR, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Incoming spawn-direction warning arcs on the outer rim (3px thick crimson night / amber day)
+    // Incoming spawn-direction warning arcs on the outer rim (crimson night / crisp amber day + inward chevrons)
     const pulse = 0.55 + 0.45 * Math.sin(now * 0.006);
     if (snapshot.spawnDirections.length > 0) {
+      ctx.save();
       ctx.strokeStyle = isNight
         ? `rgba(255, 59, 92, ${0.68 + 0.32 * pulse})`
-        : `rgba(245, 158, 11, ${0.58 + 0.34 * pulse})`;
-      ctx.lineWidth = 3;
+        : `rgba(245, 158, 11, ${0.76 + 0.24 * pulse})`;
+      ctx.lineWidth = isNight ? 3 : 3.6;
       ctx.lineCap = 'round';
       for (const dir of snapshot.spawnDirections) {
         const ang = DIRECTION_ANGLES[dir];
         ctx.beginPath();
-        ctx.arc(half, half, half - 3.5, ang - 0.25, ang + 0.25);
+        ctx.arc(half, half, half - 3.5, ang - (isNight ? 0.25 : 0.3), ang + (isNight ? 0.25 : 0.3));
         ctx.stroke();
+
+        // Day-phase inward directional chevron reinforcing 3D Thronefall wave lane badges
+        if (!isNight) {
+          const tipR = half - 11.5 - pulse * 1.4;
+          const baseR = half - 6.2 - pulse * 1.4;
+          ctx.fillStyle = `rgba(253, 224, 71, ${0.78 + 0.22 * pulse})`;
+          ctx.strokeStyle = '#05080f';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(half + Math.cos(ang) * tipR, half + Math.sin(ang) * tipR);
+          ctx.lineTo(half + Math.cos(ang - 0.09) * baseR, half + Math.sin(ang - 0.09) * baseR);
+          ctx.lineTo(half + Math.cos(ang + 0.09) * baseR, half + Math.sin(ang + 0.09) * baseR);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(245, 158, 11, ${0.76 + 0.24 * pulse})`;
+          ctx.lineWidth = 3.6;
+        }
       }
-      ctx.lineCap = 'butt';
+      ctx.restore();
     }
 
     const toX = (wx: number): number => Math.max(5, Math.min(size - 5, half + wx * scale));
@@ -249,6 +268,49 @@ export class MinimapRenderer {
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // Pass 2b: Ancient Star-Vault Monoliths (crisp violet/gold diamond icon for sealed vaults)
+    const openedVaultIds = snapshot.openedVaultIds ?? [];
+    for (let v = 0; v < WORLD_VAULTS.length; v++) {
+      const vault = WORLD_VAULTS[v];
+      if (openedVaultIds.includes(vault.id)) continue;
+      const x = toX(vault.worldPos[0]);
+      const y = toY(vault.worldPos[1]);
+      const dR = isNight ? 3.8 : 4.8;
+      ctx.save();
+      ctx.globalAlpha = isNight ? 0.5 : 0.96;
+
+      if (!isNight) {
+        ctx.strokeStyle = vault.accentColor === '#facc15'
+          ? `rgba(250, 204, 21, ${0.38 + 0.36 * pulse})`
+          : `rgba(192, 132, 252, ${0.42 + 0.36 * pulse})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(x, y, dR + 2.1 + pulse * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(x, y - dR);
+      ctx.lineTo(x + dR, y);
+      ctx.lineTo(x, y + dR);
+      ctx.lineTo(x - dR, y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(7, 11, 18, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = '#05080f';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+      ctx.strokeStyle = vault.accentColor;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = vault.accentColor;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // Pass 3: Outpost Dawn Defense Perimeter (drone, tower, beacon)

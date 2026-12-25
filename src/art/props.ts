@@ -1444,14 +1444,14 @@ export function createBuildPreview(
   const padMat = new THREE.MeshBasicMaterial({
     color: validColor,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.34,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const pad = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 1.94), padMat);
   pad.rotation.x = -Math.PI / 2;
-  pad.position.y = 0.08;
+  pad.position.y = 0.085;
   pad.renderOrder = 3;
   group.add(pad);
 
@@ -1460,11 +1460,62 @@ export function createBuildPreview(
   const borderMat = new THREE.LineBasicMaterial({
     color: validColor,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.94,
   });
   const borderLines = new THREE.LineSegments(borderEdges, borderMat);
-  borderLines.position.y = 0.1;
+  borderLines.position.y = 0.105;
   group.add(borderLines);
+
+  // Crisp holographic corner L-brackets (merged into 1 draw call for high plateau readability)
+  const bracketMat = new THREE.MeshBasicMaterial({
+    color: validColor,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const bracketsGroup = new THREE.Group();
+  bracketsGroup.name = 'BuildPreview_CornerBrackets';
+  const armLen = 0.46;
+  const armThick = 0.072;
+  const armHeight = 0.048;
+  const cornerOff = 0.99;
+  const armXGeo = new THREE.BoxGeometry(armLen, armHeight, armThick);
+  const armZGeo = new THREE.BoxGeometry(armThick, armHeight, armLen);
+  const postGeo = new THREE.BoxGeometry(0.085, 0.14, 0.085);
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const armX = new THREE.Mesh(armXGeo, bracketMat);
+      armX.position.set(
+        sx * (cornerOff - armLen * 0.5 + armThick * 0.5),
+        0.115,
+        sz * cornerOff
+      );
+      bracketsGroup.add(armX);
+
+      const armZ = new THREE.Mesh(armZGeo, bracketMat);
+      armZ.position.set(
+        sx * cornerOff,
+        0.115,
+        sz * (cornerOff - armLen * 0.5 + armThick * 0.5)
+      );
+      bracketsGroup.add(armZ);
+
+      const post = new THREE.Mesh(postGeo, bracketMat);
+      post.position.set(sx * cornerOff, 0.16, sz * cornerOff);
+      bracketsGroup.add(post);
+    }
+  }
+  mergeStaticMeshesInGroup(bracketsGroup);
+  bracketsGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      obj.renderOrder = 4;
+    }
+  });
+  group.add(bracketsGroup);
 
   // Crisp tactical range ring
   const rangeRing = createRangeRingMesh(Math.max(0.5, range), '#22d3ee');
@@ -1476,6 +1527,7 @@ export function createBuildPreview(
     holoMat.uniforms.uColor.value.copy(col);
     padMat.color.copy(col);
     borderMat.color.copy(col);
+    bracketMat.color.copy(col);
     (rangeRing.material as THREE.MeshBasicMaterial).color.copy(col);
   };
 

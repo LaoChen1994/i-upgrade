@@ -1094,10 +1094,13 @@ textarea:focus-visible {
   pointer-events: none;
 }
 
-/* Floating Damage / Pickup Numbers Layer (Strictly below .modal-backdrop z-index: 40) */
+/* Floating Damage / Pickup Numbers Layer (Strictly below .modal-backdrop z-index: 40; clears bottom build bar) */
 .floating-layer {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 152px;
   overflow: hidden;
   pointer-events: none;
   z-index: 18;
@@ -2486,6 +2489,8 @@ textarea:focus-visible {
   font-size: 12px;
   font-weight: 800;
   color: #fff;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .comms-sub {
@@ -4013,6 +4018,9 @@ button.skill-chip:active {
 .screen-hud > .wave-grade-banner,
 .screen-hud > .boss-locator,
 .screen-hud > .golden-loot-locator,
+.screen-hud > .wave-lane-intel-layer,
+.screen-hud > .poi-locator-layer,
+.screen-hud > .build-preview-hint,
 .screen-hud > .fever-vignette,
 .screen-hud > .floating-layer,
 .screen-hud > .touch-controls {
@@ -4030,6 +4038,9 @@ button.skill-chip:active {
 .screen-hud.hud-cinema-hidden > .wave-grade-banner,
 .screen-hud.hud-cinema-hidden > .boss-locator,
 .screen-hud.hud-cinema-hidden > .golden-loot-locator,
+.screen-hud.hud-cinema-hidden > .wave-lane-intel-layer,
+.screen-hud.hud-cinema-hidden > .poi-locator-layer,
+.screen-hud.hud-cinema-hidden > .build-preview-hint,
 .screen-hud.hud-cinema-hidden > .fever-vignette,
 .screen-hud.hud-cinema-hidden > .floating-layer,
 .screen-hud.hud-cinema-hidden > .touch-controls {
@@ -7429,7 +7440,8 @@ button.skill-chip:active {
   }
 
   .wave-grade-banner {
-    max-width: 384px;
+    top: 122px;
+    max-width: 404px;
     padding: 8px 14px 8px 11px;
     gap: 10px;
   }
@@ -7964,7 +7976,7 @@ button.skill-chip:active {
 
 .boss-intro-card {
   position: fixed;
-  bottom: 136px;
+  bottom: 186px;
   left: 50%;
   transform: translateX(-50%);
   min-width: 420px;
@@ -8443,7 +8455,7 @@ button.skill-chip:active {
   --grade-accent: #fbbf24;
   --grade-glow: rgba(251, 191, 36, 0.42);
   position: fixed;
-  top: 122px;
+  top: 136px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 34;
@@ -8453,7 +8465,7 @@ button.skill-chip:active {
   gap: 13px;
   width: max-content;
   min-width: 300px;
-  max-width: min(420px, calc(100vw - 40px));
+  max-width: min(444px, calc(100vw - 40px));
   padding: 10px 18px 10px 13px;
   clip-path: var(--chamfer-md);
   background:
@@ -9454,7 +9466,14 @@ button.skill-chip:active {
 }
 
 .btn-launch-wave:active {
-  transform: scale(0.96);
+  transform: scale(0.97);
+}
+
+.btn-launch-wave.is-urgent {
+  position: relative;
+  background: #f59e0b;
+  border-color: rgba(254, 249, 195, 0.72);
+  animation: v15UrgentPulse 0.95s var(--ease-in-out) infinite;
 }
 
 .btn-launch-wave kbd {
@@ -9463,12 +9482,23 @@ button.skill-chip:active {
   color: #fef3c7;
 }
 
-/* Push Center Banner well below Top-Center Wave Panel so zero visual collision */
+/* Push Center Banner above Beacon crystal center, cleanly below Top-Center Wave Panel */
 .center-banner {
-  top: 174px;
-  padding: 10px 40px;
+  top: 138px;
+  padding: 9px 38px;
   background: radial-gradient(ellipse at center, rgba(9, 11, 15, 0.72) 0%, rgba(9, 11, 15, 0.32) 55%, transparent 80%);
-  animation: v14FadeUp 260ms var(--ease-out) both;
+  animation: v14FadeUp 220ms var(--ease-out) forwards;
+}
+
+/* Drop Center Banner cleanly beneath the Boss HP Bar when a Boss is active */
+#screen-hud:has(#hud-boss-wrap:not(.hidden)) .center-banner {
+  top: 216px;
+}
+
+@media (max-height: 760px) {
+  #screen-hud:has(#hud-boss-wrap:not(.hidden)) .center-banner {
+    top: 196px;
+  }
 }
 
 .center-banner-line {
@@ -9994,7 +10024,7 @@ kbd {
   }
 
   .center-banner {
-    top: 148px;
+    top: 124px;
   }
 
   .hud-bottom-left {
@@ -10038,7 +10068,7 @@ kbd {
   background: rgba(6, 7, 10, 0.72);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  animation: v14BackdropIn 180ms var(--ease-out) both;
+  animation: v14BackdropIn 160ms var(--ease-out) forwards;
 }
 
 .modal-shell {
@@ -10050,7 +10080,7 @@ kbd {
     0 0 0 1px rgba(255, 255, 255, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   transform-origin: center;
-  animation: v14ModalIn 210ms var(--ease-out) both;
+  animation: v14ModalIn 190ms var(--ease-out) forwards;
 }
 
 .modal-header {
@@ -10597,10 +10627,10 @@ kbd {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-/* Smooth GPU-only Emil modal entrance (never scale(0)) */
+/* Smooth GPU-only Emil modal entrance (never traps modals at opacity: 0 under GPU load) */
 @keyframes v14BackdropIn {
   from {
-    opacity: 0;
+    opacity: 0.65;
   }
   to {
     opacity: 1;
@@ -10609,11 +10639,608 @@ kbd {
 
 @keyframes v14ModalIn {
   from {
-    opacity: 0;
+    opacity: 0.85;
     transform: scale(0.96) translateY(6px);
   }
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
+  }
+}
+
+/* ============================================================================
+   V15 — TACTICAL OVERLAYS, SYNERGY TAGS, SUPERWEAPON LOCK & DAMAGE LEADERBOARD
+   (Matte charcoal sci-fi craft, transform/opacity GPU motion, zero overlap)
+   ============================================================================ */
+
+@keyframes v15UrgentPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.76;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes v15LockFlash {
+  0%,
+  100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.48;
+  }
+}
+
+/* --- 1. Superweapon Amber/White Pulsing Lock State --- */
+.skill-superweapon.is-locking {
+  border-color: rgba(254, 243, 199, 0.9);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(20, 22, 29, 0.95));
+  transition: transform 140ms var(--ease-out), border-color 140ms ease, background-color 140ms ease;
+}
+
+.skill-superweapon.is-locking::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid rgba(255, 251, 235, 0.85);
+  pointer-events: none;
+  animation: v15LockFlash 0.65s var(--ease-in-out) infinite;
+}
+
+.skill-superweapon.is-locking .skill-name,
+.skill-superweapon.is-locking .skill-cd.ready {
+  color: #fffbeb;
+  font-weight: 800;
+  text-shadow: none;
+}
+
+.skill-superweapon.is-locking .superweapon-fill {
+  background: rgba(251, 191, 36, 0.34);
+  box-shadow: none;
+}
+
+.touch-btn.is-locking {
+  border-color: #fffbeb;
+  background: rgba(245, 158, 11, 0.42);
+  animation: v15LockFlash 0.65s var(--ease-in-out) infinite;
+}
+
+/* --- 2. Thronefall Wave Lane Threat Badges (#wave-lane-intel-layer) --- */
+.wave-lane-intel-layer,
+.poi-locator-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 14;
+}
+
+.lane-intel-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 236px;
+  padding: 4px 8px 4px 6px;
+  border-radius: 7px;
+  background: rgba(14, 16, 21, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(245, 158, 11, 0.46);
+  border-left: 3px solid #f59e0b;
+  box-shadow: 0 8px 22px -6px rgba(0, 0, 0, 0.62);
+  color: #f4f5f7;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  will-change: transform, opacity;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.lane-intel-badge.has-boss {
+  border-color: rgba(239, 68, 68, 0.68);
+  border-left-color: #ef4444;
+  background: rgba(24, 14, 17, 0.9);
+}
+
+.lane-intel-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  font-size: 10px;
+  line-height: 1;
+  color: #fbbf24;
+  flex-shrink: 0;
+  transform-origin: center;
+}
+
+.lane-intel-badge.has-boss .lane-intel-arrow {
+  color: #fca5a5;
+}
+
+.lane-intel-dir {
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.lane-intel-badge.has-boss .lane-intel-dir {
+  color: #fecaca;
+}
+
+.lane-intel-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lane-intel-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e5e7eb;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.lane-intel-chip.is-boss {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.58);
+  color: #fecaca;
+}
+
+/* --- 3. Dome Keeper POI & Return-to-Base Compass Pills (#poi-locator-layer) --- */
+.poi-locator-pill {
+  --poi-accent: #f59e0b;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px 4px 7px;
+  border-radius: 999px;
+  background: rgba(14, 16, 21, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--poi-accent) 56%, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.58);
+  color: #f4f5f7;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  will-change: transform, opacity;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.poi-locator-pill.kind-vault {
+  --poi-accent: #c084fc;
+}
+
+.poi-locator-pill.kind-relay {
+  --poi-accent: #f59e0b;
+}
+
+.poi-locator-pill.kind-beacon_return {
+  --poi-accent: #fbbf24;
+  z-index: 2;
+  background: rgba(26, 20, 11, 0.92);
+}
+
+.poi-locator-pill.is-urgent {
+  border-color: rgba(251, 191, 36, 0.92);
+  color: #fef3c7;
+  animation: v15UrgentPulse 0.85s var(--ease-in-out) infinite;
+}
+
+.poi-locator-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--poi-accent);
+  transform-origin: center;
+}
+
+.poi-locator-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--poi-accent);
+  flex-shrink: 0;
+}
+
+.poi-locator-pill.kind-vault .poi-locator-dot {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+
+.poi-locator-label {
+  letter-spacing: 0.01em;
+}
+
+/* --- 4. Build Preview Power & Synergy Chip (#build-preview-hint) --- */
+.build-preview-hint {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 16;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(14, 16, 21, 0.9);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.65);
+  will-change: transform, opacity;
+  transition: opacity 120ms var(--ease-out);
+}
+
+.bph-power {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.bph-power.is-powered {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+}
+
+.bph-power.is-overdrive {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.56);
+  color: #fde68a;
+}
+
+.bph-power.is-unpowered {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.56);
+  color: #fecaca;
+}
+
+.bph-tags {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: 240px;
+}
+
+.bph-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bph-tag.is-brittle {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+
+.bph-tag.is-thermal {
+  background: rgba(249, 115, 22, 0.16);
+  border-color: rgba(251, 146, 60, 0.46);
+  color: #fed7aa;
+}
+
+.bph-tag.is-solar {
+  background: rgba(234, 179, 8, 0.16);
+  border-color: rgba(250, 204, 21, 0.44);
+  color: #fef08a;
+}
+
+/* --- 5. Selected Tower Inspector Synergy Tags --- */
+.insp-synergy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.insp-synergy-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.insp-syn-pill {
+  --syn-accent: #38bdf8;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid color-mix(in srgb, var(--syn-accent) 46%, rgba(255, 255, 255, 0.08));
+  color: #e5e7eb;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.insp-syn-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--syn-accent);
+  flex-shrink: 0;
+}
+
+.insp-synergy-triggers {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fcd34d;
+  white-space: nowrap;
+}
+
+/* --- 6. Wave Clear Grade Card Top Contributors --- */
+.wg-contrib {
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.wg-contrib-bar {
+  display: flex;
+  height: 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.wg-contrib-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.wg-contrib-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(14, 16, 21, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #e5e7eb;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wg-contrib-pill i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* --- 7. Settlement Modal 「火力贡献总榜」 --- */
+.damage-leaderboard-card {
+  margin-bottom: 12px;
+}
+
+.dmg-lb-heading {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f4f5f7;
+}
+
+.dmg-lb-summary {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.dmg-lb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.dmg-lb-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dmg-lb-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: #d1d5db;
+}
+
+.dmg-lb-rank {
+  min-width: 30px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #6b7280;
+}
+
+.dmg-lb-mvp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.dmg-lb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dmg-lb-name {
+  font-weight: 600;
+  color: #f3f4f6;
+  margin-right: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dmg-lb-row.is-mvp .dmg-lb-name {
+  color: #ffffff;
+}
+
+.dmg-lb-kills {
+  font-size: 10.5px;
+  color: #9ca3af;
+  white-space: nowrap;
+}
+
+.dmg-lb-val {
+  min-width: 48px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  color: #e5e7eb;
+}
+
+.dmg-lb-pct {
+  min-width: 34px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ca3af;
+}
+
+.dmg-lb-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+
+.dmg-lb-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms var(--ease-out);
+}
+
+.dmg-lb-empty {
+  padding: 6px 0 2px;
+  font-size: 11.5px;
+  color: #6b7280;
+}
+
+/* --- 8. Strict 1280×720 Compact Height Polish (Zero Overlaps) --- */
+@media (max-height: 760px) {
+  .floating-layer {
+    bottom: 132px;
+  }
+
+  .boss-intro-card {
+    bottom: 162px;
+    padding: 11px 16px 10px;
+  }
+
+  .boss-intro-name {
+    font-size: 19px;
+  }
+
+  .boss-intro-tip {
+    margin-bottom: 8px;
+    font-size: 12px;
+  }
+
+  .inspector-panel {
+    padding: 8px 9px;
+    gap: 5px;
+  }
+
+  .insp-next-note {
+    padding: 4px 7px;
+  }
+
+  .insp-next-desc {
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+
+  .lane-intel-badge {
+    padding: 3px 6px 3px 5px;
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  .lane-intel-chip {
+    font-size: 9.5px;
+    padding: 1px 4px;
+  }
+
+  .poi-locator-pill {
+    padding: 3px 8px 3px 6px;
+    font-size: 10px;
+  }
+
+  .dmg-lb-list {
+    gap: 4px;
+    margin-top: 8px;
+  }
+
+  .dmg-lb-meta {
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 1360px), (max-height: 780px) {
+  .skill-superweapon.is-locking {
+    padding: 0 6px;
   }
 }

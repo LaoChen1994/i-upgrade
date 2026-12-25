@@ -6,6 +6,7 @@
 // ============================================================================
 
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type {
   CosmicSkyDomeRig,
   IOrbitalRocketSystem,
@@ -854,23 +855,22 @@ export function createCosmicSkyDome(): CosmicSkyDomeRig {
 
 
 // ============================================================================
-// 5. Industrial Power Grid Visuals (Catenary Lines + Gliding Energy Orbs)
+// 5. Industrial Power Grid Visuals (Batched Catenary Lines + Instanced Orbs)
 // ============================================================================
+
+const MAX_POWER_ORBS = 192;
 
 interface PowerLinkRuntime {
   curve: THREE.QuadraticBezierCurve3;
-  tubeMesh: THREE.Mesh;
-  orbs: Array<{
-    mesh: THREE.Mesh;
-    phase: number;
-  }>;
+  orbPhases: number[];
   isRelay: boolean;
+  tintColor: THREE.Color | null;
 }
 
 const COLOR_POWER_OVERDRIVE_LINE = new THREE.Color('#38bdf8');
-const COLOR_POWER_OVERDRIVE_ORB = new THREE.Color('#fde047');
-const COLOR_POWER_NOMINAL_LINE = new THREE.Color('#22d3ee');
-const COLOR_POWER_NOMINAL_ORB = new THREE.Color('#bae6fd');
+const COLOR_POWER_OVERDRIVE_ORB = new THREE.Color('#facc15');
+const COLOR_POWER_NOMINAL_LINE = new THREE.Color('#38bdf8');
+const COLOR_POWER_NOMINAL_ORB = new THREE.Color('#7dd3fc');
 const COLOR_POWER_LOW_LINE = new THREE.Color('#f59e0b');
 const COLOR_POWER_LOW_ORB = new THREE.Color('#fb923c');
 
@@ -878,11 +878,24 @@ export class PowerGridVisuals implements IPowerGridVisuals {
   public readonly group = new THREE.Group();
 
   private links: PowerLinkRuntime[] = [];
+  private linkMeshes: THREE.Mesh[] = [];
+  private readonly tintedLineMats = new Map<string, THREE.MeshBasicMaterial>();
   private readonly orbGeo = new THREE.SphereGeometry(0.16, 8, 6);
+  private readonly orbMat: THREE.MeshBasicMaterial;
+  private readonly orbMesh: THREE.InstancedMesh;
   private readonly lineMat: THREE.MeshBasicMaterial;
   private readonly relayLineMat: THREE.MeshBasicMaterial;
-  private readonly orbMat: THREE.MeshBasicMaterial;
+
+  // Scratch math objects (zero runtime GC)
+  private readonly tempStart = new THREE.Vector3();
+  private readonly tempMid = new THREE.Vector3();
+  private readonly tempEnd = new THREE.Vector3();
   private readonly tempPos = new THREE.Vector3();
+  private readonly tempScale = new THREE.Vector3();
+  private readonly tempQuat = new THREE.Quaternion();
+  private readonly tempMat4 = new THREE.Matrix4();
+  private readonly tempOrbBase = new THREE.Color();
+  private readonly tempOrbColor = new THREE.Color();
 
   constructor() {
     this.group.name = 'PowerGridVisuals';
@@ -903,33 +916,99 @@ export class PowerGridVisuals implements IPowerGridVisuals {
       depthWrite: false,
     });
 
+    // Base color stays #ffffff so instanceColor drives overdrive/nominal/brownout + optional tintHex cleanly
     this.orbMat = new THREE.MeshBasicMaterial({
-      color: COLOR_POWER_NOMINAL_ORB.clone(),
+      color: '#ffffff',
+      vertexColors: false,
       transparent: true,
       opacity: 0.95,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
+
+    this.orbMesh = new THREE.InstancedMesh(
+      this.orbGeo,
+      this.orbMat,
+      MAX_POWER_ORBS
+    );
+    this.orbMesh.name = 'PowerGridEnergyOrbs';
+    this.orbMesh.count = 0;
+    this.orbMesh.frustumCulled = false;
+    this.orbMesh.castShadow = false;
+    this.orbMesh.receiveShadow = false;
+
+    // Pre-initialize instanceColor buffer for WebGL/SwiftShader safety
+    for (let i = 0; i < MAX_POWER_ORBS; i++) {
+      this.orbMesh.setColorAt(i, COLOR_POWER_NOMINAL_ORB);
+    }
+    if (this.orbMesh.instanceColor) {
+      this.orbMesh.instanceColor.needsUpdate = true;
+    }
+    this.group.add(this.orbMesh);
+  }
+
+  private getOrCreateTintedLineMat(tintHex: string, isRelay: boolean): THREE.MeshBasicMaterial {
+    const key = `${isRelay ? 'R' : 'N'}:${tintHex}`;
+    let mat = this.tintedLineMats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(tintHex),
+        transparent: true,
+        opacity: isRelay ? 0.78 : 0.62,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.tintedLineMats.set(key, mat);
+    }
+    return mat;
   }
 
   private clearLinks(): void {
-    for (const item of this.links) {
-      this.group.remove(item.tubeMesh);
-      item.tubeMesh.geometry.dispose();
-      for (const orb of item.orbs) {
-        this.group.remove(orb.mesh);
-      }
+    for (const mesh of this.linkMeshes) {
+      this.group.remove(mesh);
+      mesh.geometry.dispose();
     }
-    this.links = [];
+    this.linkMeshes.length = 0;
+    this.links.length = 0;
+    this.orbMesh.count = 0;
+  }
+
+  private addMergedLinkBatch(
+    geos: THREE.BufferGeometry[],
+    mat: THREE.MeshBasicMaterial
+  ): void {
+    if (geos.length === 0) return;
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (geos.length > 1) {
+      for (const g of geos) g.dispose();
+    }
+    if (!merged) return;
+
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    this.linkMeshes.push(mesh);
   }
 
   public rebuildLinks(endpoints: readonly PowerLinkEndpoint[]): void {
     this.clearLinks();
+    if (endpoints.length === 0) return;
+
+    const regularGeos: THREE.BufferGeometry[] = [];
+    const relayGeos: THREE.BufferGeometry[] = [];
+    const tintedBuckets = new Map<
+      THREE.MeshBasicMaterial,
+      THREE.BufferGeometry[]
+    >();
+
+    let remainingOrbBudget = MAX_POWER_ORBS;
 
     for (const ep of endpoints) {
-      const start = new THREE.Vector3(ep.fromX, ep.fromY, ep.fromZ);
-      const end = new THREE.Vector3(ep.toX, ep.toY, ep.toZ);
-      const dist = start.distanceTo(end);
+      this.tempStart.set(ep.fromX, ep.fromY, ep.fromZ);
+      this.tempEnd.set(ep.toX, ep.toY, ep.toZ);
+      const dist = this.tempStart.distanceTo(this.tempEnd);
       if (dist < 0.25) continue;
 
       const isRelay = Boolean(ep.isRelay);
@@ -937,37 +1016,52 @@ export class PowerGridVisuals implements IPowerGridVisuals {
         ? Math.min(8.5, 2.2 + dist * 0.14)
         : Math.min(2.6, 0.55 + dist * 0.085);
 
-      const mid = new THREE.Vector3(
+      this.tempMid.set(
         (ep.fromX + ep.toX) * 0.5,
         Math.max(ep.fromY, ep.toY) + archLift,
         (ep.fromZ + ep.toZ) * 0.5
       );
 
-      const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+      const curve = new THREE.QuadraticBezierCurve3(
+        this.tempStart.clone(),
+        this.tempMid.clone(),
+        this.tempEnd.clone()
+      );
       const segments = isRelay ? 26 : 14;
       const radius = isRelay ? 0.095 : 0.052;
       const tubeGeo = new THREE.TubeGeometry(curve, segments, radius, 5, false);
 
-      const tubeMesh = new THREE.Mesh(
-        tubeGeo,
-        isRelay ? this.relayLineMat : this.lineMat
-      );
-      tubeMesh.castShadow = false;
-      tubeMesh.receiveShadow = false;
-      this.group.add(tubeMesh);
-
-      const orbCount = isRelay ? 4 : dist > 10 ? 2 : 1;
-      const orbs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
-      for (let i = 0; i < orbCount; i++) {
-        const orbMesh = new THREE.Mesh(this.orbGeo, this.orbMat);
-        orbMesh.scale.setScalar(isRelay ? 1.45 : 0.92);
-        orbMesh.castShadow = false;
-        orbMesh.receiveShadow = false;
-        this.group.add(orbMesh);
-        orbs.push({ mesh: orbMesh, phase: i / orbCount });
+      let tintColor: THREE.Color | null = null;
+      if (ep.tintHex) {
+        tintColor = new THREE.Color(ep.tintHex);
+        const tintedMat = this.getOrCreateTintedLineMat(ep.tintHex, isRelay);
+        let bucket = tintedBuckets.get(tintedMat);
+        if (!bucket) {
+          bucket = [];
+          tintedBuckets.set(tintedMat, bucket);
+        }
+        bucket.push(tubeGeo);
+      } else if (isRelay) {
+        relayGeos.push(tubeGeo);
+      } else {
+        regularGeos.push(tubeGeo);
       }
 
-      this.links.push({ curve, tubeMesh, orbs, isRelay });
+      const desiredOrbs = isRelay ? 4 : dist > 10 ? 2 : 1;
+      const orbCount = Math.min(desiredOrbs, remainingOrbBudget);
+      remainingOrbBudget -= orbCount;
+      const orbPhases: number[] = [];
+      for (let i = 0; i < orbCount; i++) {
+        orbPhases.push(i / Math.max(1, desiredOrbs));
+      }
+
+      this.links.push({ curve, orbPhases, isRelay, tintColor });
+    }
+
+    this.addMergedLinkBatch(regularGeos, this.lineMat);
+    this.addMergedLinkBatch(relayGeos, this.relayLineMat);
+    for (const [mat, geos] of tintedBuckets) {
+      this.addMergedLinkBatch(geos, mat);
     }
   }
 
@@ -977,56 +1071,109 @@ export class PowerGridVisuals implements IPowerGridVisuals {
     efficiency: number,
     overdrive: boolean
   ): void {
-    if (this.links.length === 0) return;
+    if (this.links.length === 0) {
+      if (this.orbMesh.count !== 0) this.orbMesh.count = 0;
+      return;
+    }
 
     const isLowPower = !overdrive && efficiency < 0.99;
 
     let pulseSpeed: number;
+    let lineOpacity: number;
+    let relayOpacity: number;
     if (overdrive) {
       this.lineMat.color.copy(COLOR_POWER_OVERDRIVE_LINE);
       this.relayLineMat.color.copy(COLOR_POWER_OVERDRIVE_LINE);
-      this.orbMat.color.copy(COLOR_POWER_OVERDRIVE_ORB);
+      this.tempOrbBase.copy(COLOR_POWER_OVERDRIVE_ORB);
       const shimmer = 0.72 + Math.sin(time * 6.5) * 0.16;
-      this.lineMat.opacity = shimmer;
-      this.relayLineMat.opacity = Math.min(1, shimmer + 0.15);
+      lineOpacity = shimmer;
+      relayOpacity = Math.min(1, shimmer + 0.15);
       this.orbMat.opacity = 1.0;
       pulseSpeed = 0.74;
     } else if (!isLowPower) {
       this.lineMat.color.copy(COLOR_POWER_NOMINAL_LINE);
       this.relayLineMat.color.copy(COLOR_POWER_NOMINAL_LINE);
-      this.orbMat.color.copy(COLOR_POWER_NOMINAL_ORB);
-      this.lineMat.opacity = 0.56 + Math.sin(time * 3.2) * 0.08;
-      this.relayLineMat.opacity = 0.74 + Math.sin(time * 3.2) * 0.1;
+      this.tempOrbBase.copy(COLOR_POWER_NOMINAL_ORB);
+      lineOpacity = 0.56 + Math.sin(time * 3.2) * 0.08;
+      relayOpacity = 0.74 + Math.sin(time * 3.2) * 0.1;
       this.orbMat.opacity = 0.92;
       pulseSpeed = 0.46;
     } else {
-      // Warning amber pulsing brownout state
-      this.lineMat.color.copy(COLOR_POWER_LOW_LINE);
-      this.relayLineMat.color.copy(COLOR_POWER_LOW_LINE);
-      this.orbMat.color.copy(COLOR_POWER_LOW_ORB);
+      // Smooth amber-orange brownout warning state
+      const severe = Math.max(0, Math.min(1, (0.99 - efficiency) / 0.55));
+      this.lineMat.color
+        .copy(COLOR_POWER_OVERDRIVE_ORB)
+        .lerp(COLOR_POWER_LOW_LINE, 0.45 + severe * 0.55);
+      this.relayLineMat.color.copy(this.lineMat.color);
+      this.tempOrbBase
+        .copy(COLOR_POWER_OVERDRIVE_ORB)
+        .lerp(COLOR_POWER_LOW_ORB, 0.35 + severe * 0.65);
       const warnPulse = 0.34 + (Math.sin(time * 7.5) * 0.5 + 0.5) * 0.38;
-      this.lineMat.opacity = warnPulse;
-      this.relayLineMat.opacity = warnPulse + 0.12;
+      lineOpacity = warnPulse;
+      relayOpacity = warnPulse + 0.12;
       this.orbMat.opacity = 0.6 + warnPulse * 0.4;
       pulseSpeed = 0.22;
     }
 
-    for (const link of this.links) {
+    this.lineMat.opacity = lineOpacity;
+    this.relayLineMat.opacity = relayOpacity;
+
+    // Keep any optional tinted link materials breathing cleanly in sync
+    for (const [key, mat] of this.tintedLineMats) {
+      mat.opacity = key.startsWith('R:') ? relayOpacity : lineOpacity;
+    }
+
+    let orbIndex = 0;
+    for (let l = 0; l < this.links.length; l++) {
+      const link = this.links[l];
       const speed = link.isRelay ? pulseSpeed * 0.65 : pulseSpeed;
-      for (const orb of link.orbs) {
-        orb.phase = (orb.phase + dt * speed) % 1;
-        link.curve.getPointAt(orb.phase, this.tempPos);
-        orb.mesh.position.copy(this.tempPos);
+      const sc = link.isRelay ? 1.45 : 0.92;
+      this.tempScale.setScalar(sc);
+
+      if (link.tintColor) {
+        this.tempOrbColor.copy(link.tintColor);
+        if (isLowPower) {
+          this.tempOrbColor.lerp(COLOR_POWER_LOW_ORB, 0.45);
+        }
+      } else {
+        this.tempOrbColor.copy(this.tempOrbBase);
+      }
+
+      const phases = link.orbPhases;
+      for (let i = 0; i < phases.length; i++) {
+        if (orbIndex >= MAX_POWER_ORBS) break;
+        const nextPhase = (phases[i] + dt * speed) % 1;
+        phases[i] = nextPhase;
+        link.curve.getPointAt(nextPhase, this.tempPos);
+        this.tempMat4.compose(this.tempPos, this.tempQuat, this.tempScale);
+        this.orbMesh.setMatrixAt(orbIndex, this.tempMat4);
+        this.orbMesh.setColorAt(orbIndex, this.tempOrbColor);
+        orbIndex++;
+      }
+      if (orbIndex >= MAX_POWER_ORBS) break;
+    }
+
+    this.orbMesh.count = orbIndex;
+    if (orbIndex > 0) {
+      this.orbMesh.instanceMatrix.needsUpdate = true;
+      if (this.orbMesh.instanceColor) {
+        this.orbMesh.instanceColor.needsUpdate = true;
       }
     }
   }
 
   public dispose(): void {
     this.clearLinks();
+    this.group.remove(this.orbMesh);
     this.orbGeo.dispose();
+    this.orbMat.dispose();
+    this.orbMesh.dispose();
     this.lineMat.dispose();
     this.relayLineMat.dispose();
-    this.orbMat.dispose();
+    for (const mat of this.tintedLineMats.values()) {
+      mat.dispose();
+    }
+    this.tintedLineMats.clear();
   }
 }
 

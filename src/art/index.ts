@@ -11,3 +11,4 @@ export * from './meshes';
 export * from './vfx';
 export * from './dysonTypes';
 export * from './dysonMegastructures';
+export * from './tacticalTelegraph';

@@ -96,6 +96,22 @@ interface TowerSlotRefs {
   discountBadge: HTMLElement;
 }
 
+interface LaneBadgeRefs {
+  el: HTMLDivElement;
+  arrow: HTMLSpanElement;
+  dir: HTMLSpanElement;
+  chips: HTMLSpanElement[];
+  lastKey: string;
+}
+
+interface PoiLocatorRefs {
+  el: HTMLDivElement;
+  arrow: HTMLSpanElement;
+  dot: HTMLSpanElement;
+  label: HTMLSpanElement;
+  lastKey: string;
+}
+
 export class UIController {
   private readonly root: HTMLElement;
   private readonly controller: IGameController;
@@ -141,6 +157,8 @@ export class UIController {
   private lastBannerKey = '';
   private lastWaveGradeKey = '';
   private lastInspectorMetaKey = '';
+  private lastInspectorSynergyKey = '';
+  private lastBuildHintKey = '';
   private lastSpawnDirKey = '';
   private isDraggingSlider = false;
   private touchStickPointerId: number | null = null;
@@ -150,6 +168,10 @@ export class UIController {
 
   // Floating text pool keyed by event id
   private readonly floatingNodes = new Map<number, HTMLDivElement>();
+  // Pooled tactical overlay DOM nodes (zero per-frame innerHTML thrashing)
+  private readonly laneBadgePool: LaneBadgeRefs[] = [];
+  private readonly poiLocatorPool: PoiLocatorRefs[] = [];
+  private readonly bphTagSpans: HTMLSpanElement[] = [];
 
   // Cached DOM references
   private screenTitle!: HTMLElement;
@@ -302,6 +324,9 @@ export class UIController {
   private inspHpText!: HTMLElement;
   private inspKillsEl!: HTMLElement;
   private inspDamageEl!: HTMLElement;
+  private inspSynergyRowEl!: HTMLElement;
+  private inspSynergyTagsEl!: HTMLElement;
+  private inspSynergyTriggersEl!: HTMLElement;
   private inspPriorityWrap!: HTMLElement;
   private priorityButtons = new Map<TowerTargetPriority, HTMLButtonElement>();
   private inspNextNoteEl!: HTMLElement;
@@ -353,6 +378,11 @@ export class UIController {
   private goldenLootLocatorEl!: HTMLElement;
   private goldenLootLocatorArrowEl!: HTMLElement;
   private goldenLootLocatorTextEl!: HTMLElement;
+  private waveLaneLayerEl!: HTMLElement;
+  private poiLocatorLayerEl!: HTMLElement;
+  private buildPreviewHintEl!: HTMLElement;
+  private bphPowerEl!: HTMLElement;
+  private bphTagsEl!: HTMLElement;
   private floatingLayerEl!: HTMLElement;
 
   // Draft refs
@@ -443,6 +473,9 @@ export class UIController {
     this.root.removeEventListener('input', this.onRootInputBound);
     this.root.removeEventListener('pointerdown', this.onRootPointerDownBound);
     this.floatingNodes.clear();
+    this.laneBadgePool.length = 0;
+    this.poiLocatorPool.length = 0;
+    this.bphTagSpans.length = 0;
     this.root.innerHTML = '';
   }
 
@@ -618,6 +651,18 @@ export class UIController {
 
         <!-- Floating Damage & Pickup Numbers -->
         <div class="floating-layer" id="floating-layer" aria-hidden="true"></div>
+
+        <!-- Thronefall Wave Lane Threat Badges (Pooled, transform-only) -->
+        <div class="wave-lane-intel-layer" id="wave-lane-intel-layer" data-testid="wave-lane-intel-layer" aria-hidden="true"></div>
+
+        <!-- Dome Keeper POI & Return-to-Base Compass Layer (Pooled, transform-only) -->
+        <div class="poi-locator-layer" id="poi-locator-layer" data-testid="poi-locator-layer" aria-hidden="true"></div>
+
+        <!-- Single Reusable Build Preview Power & Synergy Chip -->
+        <div class="build-preview-hint hidden" id="build-preview-hint" data-testid="build-preview-hint" aria-hidden="true">
+          <span class="bph-power mono" id="bph-power"></span>
+          <div class="bph-tags" id="bph-tags"></div>
+        </div>
 
         <!-- TOP-LEFT: Survivor Status + Biome + Synergies + Comms Toast -->
         <div class="hud-top-left">
@@ -1106,6 +1151,11 @@ export class UIController {
               <span>总伤 <strong id="insp-damage">0</strong></span>
             </div>
 
+            <div class="insp-synergy-row hidden" id="insp-synergy-row" data-testid="insp-synergy-row">
+              <div class="insp-synergy-tags" id="insp-synergy-tags"></div>
+              <span class="insp-synergy-triggers hidden mono" id="insp-synergy-triggers"></span>
+            </div>
+
             <div class="insp-priority-row hidden" id="insp-priority-wrap">
               <span class="insp-priority-label">索敌</span>
               <div class="priority-segmented" role="group" aria-label="炮塔索敌优先级">
@@ -1132,9 +1182,9 @@ export class UIController {
                 <span id="insp-upgrade-label">升级炮塔</span>
                 <kbd>U</kbd>
               </button>
-              <button type="button" class="btn btn-emerald-outline btn-sm insp-action-btn" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower">
+              <button type="button" class="btn btn-emerald-outline btn-sm insp-action-btn" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower" title="修复该塔 (H)">
                 <span id="insp-repair-label">维修</span>
-                <kbd>R</kbd>
+                <kbd>H</kbd>
               </button>
               <button type="button" class="btn btn-danger-outline btn-sm insp-action-btn" id="btn-sell-tower" data-action="sell-tower" data-testid="btn-sell-tower">
                 <span id="insp-sell-label">拆除回收</span>
@@ -1551,6 +1601,9 @@ export class UIController {
     this.inspHpText = q('#insp-hp-text');
     this.inspKillsEl = q('#insp-kills');
     this.inspDamageEl = q('#insp-damage');
+    this.inspSynergyRowEl = q('#insp-synergy-row');
+    this.inspSynergyTagsEl = q('#insp-synergy-tags');
+    this.inspSynergyTriggersEl = q('#insp-synergy-triggers');
     this.inspPriorityWrap = q('#insp-priority-wrap');
     for (const p of ['nearest', 'strongest', 'weakest', 'air_first'] as const) {
       this.priorityButtons.set(p, q<HTMLButtonElement>(`[data-priority="${p}"]`));
@@ -1604,7 +1657,61 @@ export class UIController {
     this.goldenLootLocatorEl = q('#golden-loot-locator');
     this.goldenLootLocatorArrowEl = q('#golden-loot-locator-arrow');
     this.goldenLootLocatorTextEl = q('#golden-loot-locator-text');
+    this.waveLaneLayerEl = q('#wave-lane-intel-layer');
+    this.poiLocatorLayerEl = q('#poi-locator-layer');
+    this.buildPreviewHintEl = q('#build-preview-hint');
+    this.bphPowerEl = q('#bph-power');
+    this.bphTagsEl = q('#bph-tags');
     this.floatingLayerEl = q('#floating-layer');
+
+    // Pre-allocate pooled tactical overlay DOM nodes (zero per-frame allocations)
+    for (let i = 0; i < 8; i++) {
+      const el = document.createElement('div');
+      el.className = 'lane-intel-badge hidden';
+      const arrow = document.createElement('span');
+      arrow.className = 'lane-intel-arrow';
+      arrow.textContent = '➤';
+      const dir = document.createElement('span');
+      dir.className = 'lane-intel-dir';
+      const chipsWrap = document.createElement('span');
+      chipsWrap.className = 'lane-intel-chips';
+      const chips: HTMLSpanElement[] = [];
+      for (let c = 0; c < 4; c++) {
+        const chip = document.createElement('span');
+        chip.className = 'lane-intel-chip mono hidden';
+        chipsWrap.appendChild(chip);
+        chips.push(chip);
+      }
+      el.appendChild(arrow);
+      el.appendChild(dir);
+      el.appendChild(chipsWrap);
+      this.waveLaneLayerEl.appendChild(el);
+      this.laneBadgePool.push({ el, arrow, dir, chips, lastKey: '' });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const el = document.createElement('div');
+      el.className = 'poi-locator-pill hidden';
+      const arrow = document.createElement('span');
+      arrow.className = 'poi-locator-arrow';
+      arrow.textContent = '➤';
+      const dot = document.createElement('span');
+      dot.className = 'poi-locator-dot';
+      const label = document.createElement('span');
+      label.className = 'poi-locator-label mono';
+      el.appendChild(arrow);
+      el.appendChild(dot);
+      el.appendChild(label);
+      this.poiLocatorLayerEl.appendChild(el);
+      this.poiLocatorPool.push({ el, arrow, dot, label, lastKey: '' });
+    }
+
+    for (let i = 0; i < 4; i++) {
+      const tag = document.createElement('span');
+      tag.className = 'bph-tag mono hidden';
+      this.bphTagsEl.appendChild(tag);
+      this.bphTagSpans.push(tag);
+    }
 
     // Draft
     this.draftKickerEl = q('#draft-kicker');
@@ -2279,7 +2386,7 @@ export class UIController {
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
-        (this.cinemaMode || (!this.inRunArmoryOpen && !this.telemetryOpen))
+        (this.cinemaMode || (!this.inRunArmoryOpen && !this.telemetryOpen && !snap.selectedTower))
       ) {
         e.preventDefault();
         e.stopPropagation();
@@ -2370,6 +2477,7 @@ export class UIController {
       }
       if (isTitle) {
         this.clearFloatingNodes();
+        this.hideTacticalOverlays();
         this.lastWaveGradeKey = '';
         this.lastBountyToastKey = '';
         this.waveGradeBannerEl.classList.add('hidden');
@@ -2877,6 +2985,7 @@ export class UIController {
       this.waveProgressBar.classList.remove('is-night');
       this.waveStatusText.textContent = `准备倒计时 ${Math.max(0, snapshot.prepTimeRemaining).toFixed(1)}s`;
       this.launchWaveBtn.classList.remove('hidden');
+      this.launchWaveBtn.classList.toggle('is-urgent', snapshot.prepTimeRemaining <= 10);
       this.launchWaveBonusEl.textContent = `+${Math.round(snapshot.earlyLaunchScrapBonus)}废料`;
       this.wavePreviewEl.classList.remove('hidden');
       this.wavePreviewEl.textContent = snapshot.waveEnemyPreview;
@@ -2887,6 +2996,7 @@ export class UIController {
       this.waveProgressBar.classList.add('is-night');
       this.waveStatusText.textContent = `剩余怪物 ${snapshot.enemiesRemaining} / ${snapshot.enemiesTotalInWave}`;
       this.launchWaveBtn.classList.add('hidden');
+      this.launchWaveBtn.classList.remove('is-urgent');
       this.wavePreviewEl.classList.add('hidden');
     }
 
@@ -3038,12 +3148,22 @@ export class UIController {
     const swCharge = Math.max(0, Math.min(100, snapshot.superweaponCharge ?? 0));
     const swReady = Boolean(snapshot.superweaponReady);
     const swActive = Boolean(snapshot.superweaponActive);
-    this.skillSuperweaponFill.style.width = `${swActive || swReady ? 100 : swCharge.toFixed(1)}%`;
-    this.skillSuperweaponBtn.classList.toggle('is-ready', swReady && !swActive);
+    const swLocking = Boolean(snapshot.superweaponLocking);
+    const swLockProg = Math.max(0, Math.min(1, snapshot.superweaponLockProgress ?? 0));
+    this.skillSuperweaponFill.style.width = `${swActive || swReady ? 100 : swLocking ? Math.round(swLockProg * 100) : swCharge.toFixed(1)}%`;
+    this.skillSuperweaponBtn.classList.toggle('is-ready', swReady && !swActive && !swLocking);
+    this.skillSuperweaponBtn.classList.toggle('is-locking', swLocking && !swActive);
     this.skillSuperweaponBtn.classList.toggle('is-firing', swActive);
-    this.skillSuperweaponState.classList.toggle('ready', swReady || swActive);
-    this.skillSuperweaponState.textContent = swActive ? '释放' : swReady ? '就绪' : `${Math.floor(swCharge)}%`;
-    this.touchSuperweaponBtn.classList.toggle('is-ready', swReady || swActive);
+    this.skillSuperweaponState.classList.toggle('ready', swReady || swActive || swLocking);
+    this.skillSuperweaponState.textContent = swActive
+      ? '释放'
+      : swLocking
+        ? '轨道锁定中...'
+        : swReady
+          ? '就绪'
+          : `${Math.floor(swCharge)}%`;
+    this.touchSuperweaponBtn.classList.toggle('is-ready', swReady || swActive || swLocking);
+    this.touchSuperweaponBtn.classList.toggle('is-locking', swLocking && !swActive);
 
     this.skillAutoAimBtn.classList.toggle('is-active', snapshot.autoAimEnabled);
     this.skillAutoAimState.textContent = snapshot.autoAimEnabled ? '开' : '关';
@@ -3092,7 +3212,7 @@ export class UIController {
     const showTutorial =
       snapshot.waveNumber <= 2 &&
       !snapshot.profile.tutorialDismissed &&
-      snapshot.selectedTower === null;
+      !snapshot.selectedTower;
     this.tutorialCardEl.classList.toggle('hidden', !showTutorial);
     if (showTutorial && snapshot.onboarding) {
       const ob = snapshot.onboarding;
@@ -3122,6 +3242,11 @@ export class UIController {
 
     // 8. Floating Damage & Pickup Numbers
     this.renderFloatingTexts(snapshot);
+
+    // 8b. V15 Pooled Tactical Overlays (Wave Lanes, Build Preview Chip, POI Compasses)
+    this.renderWaveLaneIntel(snapshot);
+    this.renderBuildPreviewHint(snapshot);
+    this.renderPoiLocators(snapshot);
 
     // 9. Live Tactical Telemetry Drawer (Smart-diffed only when open)
     this.syncTelemetryDrawer();
@@ -3265,6 +3390,7 @@ export class UIController {
     this.inspectorEl.classList.toggle('hidden', !selected);
     if (!selected) {
       this.lastInspectorMetaKey = '';
+      this.lastInspectorSynergyKey = '';
       return;
     }
 
@@ -3335,6 +3461,28 @@ export class UIController {
     this.inspHpText.textContent = `${Math.ceil(selected.hp)} / ${Math.round(selected.maxHp)}`;
     this.inspKillsEl.textContent = formatNum(selected.kills);
     this.inspDamageEl.textContent = formatNum(selected.totalDamage);
+
+    // Compact synergy tags & trigger counter inside inspector
+    const synTags = selected.synergyTags ?? [];
+    const synTriggers = Math.round(selected.synergyTriggers ?? 0);
+    const synKey = `${synTags.map((t) => `${t.kind}:${t.label}:${t.color}`).join(',')}|${synTriggers}`;
+    if (synKey !== this.lastInspectorSynergyKey) {
+      this.lastInspectorSynergyKey = synKey;
+      const hasSyn = synTags.length > 0 || synTriggers > 0;
+      this.inspSynergyRowEl.classList.toggle('hidden', !hasSyn);
+      if (hasSyn) {
+        this.inspSynergyTagsEl.innerHTML = synTags
+          .map(
+            (t) =>
+              `<span class="insp-syn-pill" style="--syn-accent: ${escapeHtml(t.color)}"><i class="insp-syn-dot"></i>${escapeHtml(t.label)}</span>`
+          )
+          .join('');
+        this.inspSynergyTriggersEl.classList.toggle('hidden', synTriggers <= 0);
+        if (synTriggers > 0) {
+          this.inspSynergyTriggersEl.textContent = `协同触发 ×${formatNum(synTriggers)}`;
+        }
+      }
+    }
 
     // Action button states (mutated in-place on label spans so clicks & hotkey kbd badges never drop!)
     if (selected.level >= 3) {
@@ -3527,8 +3675,11 @@ export class UIController {
 
     // V12.0 Wave Clear S / A / B Grade Celebration Card (Smart-diffed, hidden during modals)
     const wg = snapshot.screen === 'playing' ? snapshot.activeWaveGrade : null;
+    const wgContribSig = wg?.topContributors
+      ? wg.topContributors.slice(0, 4).map((c) => `${c.source}:${Math.round(c.pct)}`).join(',')
+      : '';
     const wgKey = wg
-      ? `${wg.waveNumber}|${wg.grade}|${wg.bonusScrap}|${wg.vacuumedPickups}`
+      ? `${wg.waveNumber}|${wg.grade}|${wg.bonusScrap}|${wg.vacuumedPickups}|${wgContribSig}`
       : '';
     if (wgKey !== this.lastWaveGradeKey) {
       this.lastWaveGradeKey = wgKey;
@@ -3560,6 +3711,30 @@ export class UIController {
             `<span class="wave-grade-chip is-vacuum mono">🧲 全场吸取 ${wg.vacuumedPickups} 颗战利品</span>`
           );
         }
+        const topContrib = (wg.topContributors ?? []).slice(0, 4);
+        const contribHtml =
+          topContrib.length > 0
+            ? `
+              <div class="wg-contrib" data-testid="wave-grade-contrib">
+                <div class="wg-contrib-bar">
+                  ${topContrib
+                    .map(
+                      (c) =>
+                        `<span style="width: ${Math.max(2, Math.round(c.pct))}%; background: ${escapeHtml(c.color)}"></span>`
+                    )
+                    .join('')}
+                </div>
+                <div class="wg-contrib-pills">
+                  ${topContrib
+                    .map(
+                      (c) =>
+                        `<span class="wg-contrib-pill mono"><i style="background: ${escapeHtml(c.color)}"></i>${escapeHtml(c.label)} ${Math.round(c.pct)}%</span>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+            `
+            : '';
         this.waveGradeBannerEl.innerHTML = `
           <div class="wave-grade-stamp-wrap">
             <span class="wave-grade-stamp mono" data-testid="wave-grade-rank">${escapeHtml(wg.grade)}</span>
@@ -3568,10 +3743,175 @@ export class UIController {
             <div class="wave-grade-kicker mono">WAVE ${wg.waveNumber} CLEAR // 守波评级</div>
             <div class="wave-grade-title">${escapeHtml(titleText)}</div>
             ${chips.length > 0 ? `<div class="wave-grade-rewards">${chips.join('')}</div>` : ''}
+            ${contribHtml}
           </div>
         `;
         this.waveGradeBannerEl.classList.remove('hidden');
       }
+    }
+  }
+
+  private clampOverlayEdge(rawX: number, rawY: number, vw: number, vh: number, padX: number): { x: number; y: number } {
+    const topMin = vh <= 760 ? 132 : 148;
+    const botMin = vh <= 760 ? 156 : 178;
+    let x = Math.max(padX, Math.min(vw - padX, rawX));
+    let y = Math.max(topMin, Math.min(vh - botMin, rawY));
+
+    // Avoid top-left survivor panel, top-right resource panel, minimap radar & inspector/onboarding
+    if (x < 292 && y < 248) y = Math.min(vh - botMin, 248);
+    if (x > vw - 468 && y < 236) y = Math.min(vh - botMin, 236);
+    if (x < 218 && y > vh - 242) y = Math.max(topMin, vh - 242);
+    if (x > vw - 302 && y > vh - 248) y = Math.max(topMin, vh - 248);
+    return { x, y };
+  }
+
+  private hideTacticalOverlays(): void {
+    for (let i = 0; i < this.laneBadgePool.length; i++) {
+      this.laneBadgePool[i].el.classList.add('hidden');
+    }
+    for (let i = 0; i < this.poiLocatorPool.length; i++) {
+      this.poiLocatorPool[i].el.classList.add('hidden');
+    }
+    if (this.buildPreviewHintEl) {
+      this.buildPreviewHintEl.classList.add('hidden');
+    }
+  }
+
+  private renderWaveLaneIntel(snapshot: GameStateSnapshot): void {
+    const show =
+      snapshot.screen === 'playing' &&
+      snapshot.phase === 'day' &&
+      !snapshot.bannerText &&
+      !snapshot.bossIntro &&
+      !snapshot.activeWaveGrade;
+    const lanes = show ? (snapshot.waveLaneIntel ?? []) : [];
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+
+    for (let i = 0; i < this.laneBadgePool.length; i++) {
+      const slot = this.laneBadgePool[i];
+      const lane = lanes[i];
+      if (!lane) {
+        slot.el.classList.add('hidden');
+        continue;
+      }
+
+      const pos = this.clampOverlayEdge(lane.screenX * vw, lane.screenY * vh, vw, vh, 98);
+      slot.el.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      slot.arrow.style.transform = `rotate(${lane.angleDeg.toFixed(1)}deg)`;
+
+      const sortedEnemies = lane.enemies
+        .slice()
+        .sort((a, b) => Number(b.isBoss) - Number(a.isBoss))
+        .slice(0, 3);
+      const chipSig = sortedEnemies
+        .map((e) => `${e.isBoss ? 'B' : ''}${e.label}×${e.count}`)
+        .join('|');
+      const key = `${lane.direction}|${lane.hasBoss ? 1 : 0}|${chipSig}`;
+      if (key !== slot.lastKey) {
+        slot.lastKey = key;
+        slot.el.classList.toggle('has-boss', lane.hasBoss);
+        slot.dir.textContent = lane.directionLabel;
+
+        for (let c = 0; c < slot.chips.length; c++) {
+          const chipEl = slot.chips[c];
+          const entry = sortedEnemies[c];
+          if (!entry) {
+            chipEl.classList.add('hidden');
+            continue;
+          }
+          chipEl.classList.remove('hidden');
+          chipEl.classList.toggle('is-boss', entry.isBoss);
+          chipEl.textContent = entry.isBoss
+            ? `BOSS`
+            : `${entry.label}×${entry.count}`;
+        }
+      }
+
+      slot.el.classList.remove('hidden');
+    }
+  }
+
+  private renderBuildPreviewHint(snapshot: GameStateSnapshot): void {
+    const hint = snapshot.screen === 'playing' ? snapshot.buildPreviewHint : null;
+    if (!hint || !hint.visible) {
+      this.buildPreviewHintEl.classList.add('hidden');
+      return;
+    }
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const botLimit = vh <= 760 ? vh - 144 : vh - 168;
+    const px = Math.max(92, Math.min(vw - 92, hint.screenX * vw));
+    const py = Math.max(76, Math.min(botLimit, hint.screenY * vh - 24));
+    this.buildPreviewHintEl.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
+
+    const tags = (hint.synergyTags ?? []).slice(0, 4);
+    const key = `${hint.towerId}|${hint.valid ? 1 : 0}|${hint.isPowered ? 1 : 0}|${hint.powerLabel}|${tags.join(',')}`;
+    if (key !== this.lastBuildHintKey) {
+      this.lastBuildHintKey = key;
+      const isOverdrive = hint.powerLabel.includes('超载');
+      const isGen = hint.powerLabel.includes('发电') || hint.powerLabel.includes('+');
+      this.bphPowerEl.textContent = hint.powerLabel;
+      this.bphPowerEl.className = 'bph-power mono';
+      if (!hint.valid) {
+        this.bphPowerEl.classList.add('is-unpowered');
+      } else if (isOverdrive) {
+        this.bphPowerEl.classList.add('is-overdrive');
+      } else if (isGen || hint.isPowered) {
+        this.bphPowerEl.classList.add('is-powered');
+      } else {
+        this.bphPowerEl.classList.add('is-unpowered');
+      }
+
+      this.bphTagsEl.classList.toggle('hidden', tags.length === 0);
+      for (let i = 0; i < this.bphTagSpans.length; i++) {
+        const span = this.bphTagSpans[i];
+        const text = tags[i];
+        if (!text) {
+          span.classList.add('hidden');
+          continue;
+        }
+        span.className = 'bph-tag mono';
+        if (text.includes('脆裂')) span.classList.add('is-brittle');
+        else if (text.includes('热能')) span.classList.add('is-thermal');
+        else if (text.includes('日耀')) span.classList.add('is-solar');
+        span.textContent = text;
+      }
+    }
+
+    this.buildPreviewHintEl.classList.remove('hidden');
+  }
+
+  private renderPoiLocators(snapshot: GameStateSnapshot): void {
+    const show = snapshot.screen === 'playing' && !snapshot.bossIntro;
+    const pois = show ? (snapshot.poiLocators ?? []) : [];
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+
+    for (let i = 0; i < this.poiLocatorPool.length; i++) {
+      const slot = this.poiLocatorPool[i];
+      const poi = pois[i];
+      if (!poi) {
+        slot.el.classList.add('hidden');
+        continue;
+      }
+
+      const pos = this.clampOverlayEdge(poi.screenX * vw, poi.screenY * vh, vw, vh, 86);
+      slot.el.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      slot.arrow.style.transform = `rotate(${poi.angleDeg.toFixed(1)}deg)`;
+
+      const dist = Math.round(poi.distanceMeters);
+      const displayName = poi.kind === 'beacon_return' ? poi.name || '回防信标' : poi.name;
+      const key = `${poi.id}|${poi.kind}|${displayName}|${dist}|${poi.accentColor}|${poi.urgent ? 1 : 0}`;
+      if (key !== slot.lastKey) {
+        slot.lastKey = key;
+        slot.el.className = `poi-locator-pill kind-${poi.kind}${poi.urgent ? ' is-urgent' : ''}`;
+        slot.el.style.setProperty('--poi-accent', poi.accentColor || (poi.kind === 'vault' ? '#c084fc' : '#f59e0b'));
+        slot.label.textContent = `${displayName} · ${dist}m`;
+      }
+
+      slot.el.classList.remove('hidden');
     }
   }
 
@@ -3613,8 +3953,12 @@ export class UIController {
         popMult = 0.85 + (progress / 0.15) * 0.22;
       }
       const scale = ft.scale * popMult;
+      const vh = window.innerHeight || 720;
+      const isToastText = /[\u4e00-\u9fa5]/.test(ft.text) || isJuicy;
+      const maxY = isToastText ? Math.max(96, vh - (vh <= 760 ? 150 : 172)) : vh;
+      const clampedY = Math.min(ft.screenY, maxY);
 
-      node.style.transform = `translate3d(${ft.screenX.toFixed(1)}px, ${ft.screenY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
+      node.style.transform = `translate3d(${ft.screenX.toFixed(1)}px, ${clampedY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(2)})`;
       node.style.opacity = opacity.toFixed(2);
     }
 
@@ -3727,7 +4071,12 @@ export class UIController {
 
   private renderSummaryModal(snapshot: GameStateSnapshot): void {
     const metaLevelsSig = JSON.stringify(snapshot.profile.metaLevels ?? {});
-    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}|${metaLevelsSig}`;
+    const dmgSourceSig = snapshot.stats.damageBySource
+      ? Object.entries(snapshot.stats.damageBySource)
+          .map(([k, v]) => `${k}:${Math.round(v?.damage ?? 0)}:${v?.kills ?? 0}`)
+          .join(',')
+      : '';
+    const key = `${snapshot.screen}|${snapshot.waveNumber}|${snapshot.stats.score}|${snapshot.stats.chronoShardsEarned}|${snapshot.profile.chronoShards}|${metaLevelsSig}|${dmgSourceSig}|${snapshot.stats.synergyTriggers ?? 0}`;
     if (key === this.lastSummaryKey) return;
     const modals = this.modalsMod;
     if (!modals) {
