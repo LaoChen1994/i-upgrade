@@ -3687,6 +3687,14 @@ button.skill-chip:active {
   grid-column: 1 / -1;
 }
 
+#btn-upgrade-same-type {
+  grid-column: 1 / -1;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
 .tutorial-card {
   padding: 9px 11px;
   max-width: 266px;
@@ -10070,7 +10078,7 @@ kbd {
   background: rgba(6, 7, 10, 0.72);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  animation: v14BackdropIn 160ms var(--ease-out) forwards;
+  animation: v14BackdropIn 120ms var(--ease-out) forwards;
 }
 
 .modal-shell {
@@ -10082,7 +10090,7 @@ kbd {
     0 0 0 1px rgba(255, 255, 255, 0.04),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
   transform-origin: center;
-  animation: v14ModalIn 190ms var(--ease-out) forwards;
+  animation: v14ModalIn 150ms var(--ease-out) forwards;
 }
 
 .modal-header {
@@ -10632,7 +10640,7 @@ kbd {
 /* Smooth GPU-only Emil modal entrance (never traps modals at opacity: 0 under GPU load) */
 @keyframes v14BackdropIn {
   from {
-    opacity: 0.65;
+    opacity: 0.92;
   }
   to {
     opacity: 1;
@@ -10641,8 +10649,8 @@ kbd {
 
 @keyframes v14ModalIn {
   from {
-    opacity: 0.85;
-    transform: scale(0.96) translateY(6px);
+    opacity: 0.94;
+    transform: scale(0.97) translateY(5px);
   }
   to {
     opacity: 1;
@@ -11203,7 +11211,21 @@ kbd {
 
   .inspector-panel {
     padding: 8px 9px;
-    gap: 5px;
+    gap: 4px;
+  }
+
+  .insp-actions {
+    gap: 4px;
+  }
+
+  .insp-action-btn {
+    padding: 4.5px 7px;
+    font-size: 11px;
+  }
+
+  #btn-upgrade-same-type {
+    padding: 4px 7px;
+    font-size: 10.5px;
   }
 
   .insp-next-note {
@@ -11348,4 +11370,109 @@ kbd {
   height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
+}
+
+/* --- V15.4 Batch Tower Upgrade, Daily Trial Personal Best & New Best Crown --- */
+#btn-upgrade-same-type {
+  background: rgba(232, 164, 39, 0.08);
+  border-color: rgba(232, 164, 39, 0.34);
+  color: #fde68a;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 120ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #btn-upgrade-same-type:hover:not(:disabled) {
+    background: rgba(232, 164, 39, 0.16);
+    border-color: rgba(251, 191, 36, 0.56);
+    color: #fef3c7;
+  }
+}
+
+#btn-upgrade-same-type:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.daily-personal-best {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: rgba(15, 18, 24, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-left: 2px solid #e8a427;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+.daily-best-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #fcd34d;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.daily-best-stats {
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-best-stats strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.daily-best-stats em {
+  font-style: normal;
+  font-weight: 700;
+}
+
+.daily-best-stats em.is-cleared {
+  color: #34d399;
+}
+
+.daily-best-stats em.is-attempt {
+  color: #fbbf24;
+}
+
+.stat-box-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.summary-new-best {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(232, 164, 39, 0.14);
+  border: 1px solid rgba(232, 164, 39, 0.36);
+  color: #fcd34d;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.summary-footer .btn-kbd-hint {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(248, 250, 252, 0.78);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }

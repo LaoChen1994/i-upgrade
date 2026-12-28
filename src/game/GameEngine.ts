@@ -257,6 +257,8 @@ function createEmptyRunStats(): RunStats {
     earlyLaunchCount: 0,
     vaultsOpened: 0,
     perfectWaves: 0,
+    isNewBestScore: false,
+    isNewBestWave: false,
   };
 }
 
@@ -1504,23 +1506,13 @@ export class GameEngine implements IGameController {
     }
   }
 
-  public upgradeSelectedTower(): boolean {
-    if (this.screen !== 'playing' || this.selectedTowerUid === null) return false;
-    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid);
-    if (!tower || tower.level >= 3) return false;
-
+  private applyTowerUpgradeLevel(
+    tower: TowerEntity,
+    nextLevel: 2 | 3,
+    cost: { scrap: number; crystal: number }
+  ): void {
     const cfg = TOWERS[tower.towerId];
-    const nextLevel = (tower.level + 1) as 2 | 3;
     const nextStats = cfg.levels[nextLevel - 1];
-    const cost = this.upgradeSystem.getDiscountedTowerCost(
-      nextStats.scrapCost,
-      nextStats.crystalCost
-    );
-
-    if (this.scrap < cost.scrap || this.crystal < cost.crystal) {
-      audioEngine.playError();
-      return false;
-    }
 
     this.scrap -= cost.scrap;
     this.crystal -= cost.crystal;
@@ -1545,10 +1537,31 @@ export class GameEngine implements IGameController {
     this.entitiesRoot.add(newRig.group);
     tower.rig = newRig;
     tower.spawnAnimTimer = TOWER_SPAWN_ANIM_DURATION;
+    this.syncDroneHubDrones(tower);
+  }
+
+  public upgradeSelectedTower(): boolean {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return false;
+    const tower = this.towers.find((t) => t.uid === this.selectedTowerUid);
+    if (!tower || tower.level >= 3) return false;
+
+    const cfg = TOWERS[tower.towerId];
+    const nextLevel = (tower.level + 1) as 2 | 3;
+    const nextStats = cfg.levels[nextLevel - 1];
+    const cost = this.upgradeSystem.getDiscountedTowerCost(
+      nextStats.scrapCost,
+      nextStats.crystalCost
+    );
+
+    if (this.scrap < cost.scrap || this.crystal < cost.crystal) {
+      audioEngine.playError();
+      return false;
+    }
+
+    this.applyTowerUpgradeLevel(tower, nextLevel, cost);
 
     this.updateSelectedRangeRing(tower);
     this.refreshUpgradePreviewRing(tower);
-    this.syncDroneHubDrones(tower);
     this.recomputePowerGrid();
     this.dispatchBuilderDrone(tower.x, 1.5, tower.z);
     audioEngine.playUpgrade();
@@ -1561,6 +1574,69 @@ export class GameEngine implements IGameController {
     }
     this.broadcastSnapshot();
     return true;
+  }
+
+  public upgradeAllSameTypeTowers(): number {
+    if (this.screen !== 'playing' || this.selectedTowerUid === null) return 0;
+    const selected = this.towers.find((t) => t.uid === this.selectedTowerUid);
+    if (!selected || selected.level >= 3) return 0;
+
+    const cfg = TOWERS[selected.towerId];
+    const targetLevel = selected.level;
+    const nextLevel = (targetLevel + 1) as 2 | 3;
+    const nextStats = cfg.levels[nextLevel - 1];
+    const cost = this.upgradeSystem.getDiscountedTowerCost(
+      nextStats.scrapCost,
+      nextStats.crystalCost
+    );
+
+    const candidates = this.towers
+      .filter((t) => t.towerId === selected.towerId && t.level === targetLevel)
+      .sort((a, b) => {
+        if (a.uid === selected.uid) return -1;
+        if (b.uid === selected.uid) return 1;
+        const da = Math.hypot(a.x - selected.x, a.z - selected.z);
+        const db = Math.hypot(b.x - selected.x, b.z - selected.z);
+        return da - db;
+      });
+
+    let upgradedCount = 0;
+    for (const tower of candidates) {
+      if (this.scrap < cost.scrap || this.crystal < cost.crystal) {
+        break;
+      }
+      this.applyTowerUpgradeLevel(tower, nextLevel, cost);
+      if (upgradedCount < 4) {
+        this.dispatchBuilderDrone(tower.x, 1.5, tower.z);
+      }
+      this.vfx.spawnShockwave(new THREE.Vector3(tower.x, 0.2, tower.z), 3.6, '#fde047', 0.45);
+      this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.4, tower.z), cfg.accentColor, 12, 7, 0.24);
+      this.vfx.spawnBurst(new THREE.Vector3(tower.x, 1.35, tower.z), '#fde047', 12, 8, 0.24);
+      if (tower.level === 3) {
+        this.tryUnlockAchievement('ach_master_engineer');
+      }
+      upgradedCount++;
+    }
+
+    if (upgradedCount === 0) {
+      audioEngine.playError();
+      return 0;
+    }
+
+    this.recomputePowerGrid();
+    this.updateSelectedRangeRing(selected);
+    this.refreshUpgradePreviewRing(selected);
+    audioEngine.playUpgrade();
+    this.spawnFloatingText(
+      selected.x,
+      2.65,
+      selected.z,
+      `批量升级 ×${upgradedCount} Lv.${nextLevel}!`,
+      '#fde047',
+      1.22
+    );
+    this.broadcastSnapshot();
+    return upgradedCount;
   }
 
   public setUpgradeRangePreview(active: boolean): void {
@@ -4068,25 +4144,44 @@ export class GameEngine implements IGameController {
     const deltaChrono = Math.max(0, this.runStats.chronoShardsEarned - this.chronoAlreadyCommitted);
     this.chronoAlreadyCommitted = this.runStats.chronoShardsEarned;
 
+    const recordedWave = Math.max(
+      this.runStats.wavesCleared,
+      victory ? this.waveNumber : Math.max(0, this.waveNumber - 1)
+    );
+
     if (!this.campaignResultRecorded) {
       this.campaignResultRecorded = true;
-      metaStore.recordRunResult({
+      const { isNewBestScore, isNewBestWave } = metaStore.recordRunResult({
         score: this.runStats.score,
-        wave: Math.max(this.runStats.wavesCleared, victory ? this.waveNumber : Math.max(0, this.waveNumber - 1)),
+        wave: recordedWave,
         difficulty: this.difficulty,
         victory,
         kills: this.runStats.enemiesKilled,
         chronoEarned: deltaChrono,
       });
+      this.runStats.isNewBestScore = isNewBestScore;
+      this.runStats.isNewBestWave = isNewBestWave;
     } else if (deltaChrono > 0) {
       // Player continued into Endless after Victory and earned extra Chrono Shards
-      metaStore.recordRunResult({
+      const { isNewBestScore, isNewBestWave } = metaStore.recordRunResult({
         score: this.runStats.score,
         wave: this.runStats.wavesCleared,
         difficulty: this.difficulty,
         victory: false,
         kills: this.runStats.enemiesKilled,
         chronoEarned: deltaChrono,
+      });
+      if (isNewBestScore) this.runStats.isNewBestScore = true;
+      if (isNewBestWave) this.runStats.isNewBestWave = true;
+    }
+
+    if (this.isDailyTrial) {
+      const dateKey = this.dailyTrialDateKey ?? getDailyTrialConfig().dateKey;
+      metaStore.recordDailyTrialResult(dateKey, {
+        score: this.runStats.score,
+        wave: recordedWave,
+        victory,
+        mechId: this.upgradeSystem.getMechId(),
       });
     }
   }
@@ -11388,6 +11483,29 @@ export class GameEngine implements IGameController {
             )
           : { scrap: 0, crystal: 0 };
         const refundRatio = this.phase === 'day' ? TOWER_SELL_REFUND_PREP : TOWER_SELL_REFUND_COMBAT;
+        let sameTypeUpgradeCount = 0;
+        let sameTypeUpgradeScrapCost = 0;
+        let sameTypeUpgradeCrystalCost = 0;
+        let sameTypeAffordableCount = 0;
+        if (canUpgrade) {
+          for (const tw of this.towers) {
+            if (tw.towerId === t.towerId && tw.level === t.level) {
+              sameTypeUpgradeCount++;
+            }
+          }
+          sameTypeUpgradeScrapCost = sameTypeUpgradeCount * nextCost.scrap;
+          sameTypeUpgradeCrystalCost = sameTypeUpgradeCount * nextCost.crystal;
+          const maxByScrap =
+            nextCost.scrap > 0 ? Math.floor(this.scrap / nextCost.scrap) : sameTypeUpgradeCount;
+          const maxByCrystal =
+            nextCost.crystal > 0
+              ? Math.floor(this.crystal / nextCost.crystal)
+              : sameTypeUpgradeCount;
+          sameTypeAffordableCount = Math.max(
+            0,
+            Math.min(sameTypeUpgradeCount, maxByScrap, maxByCrystal)
+          );
+        }
         selectedTower = {
           uid: t.uid,
           towerId: t.towerId,
@@ -11408,6 +11526,10 @@ export class GameEngine implements IGameController {
           isPowered: t.isPowered,
           synergyTags: this.computeTowerSynergyTags(t),
           synergyTriggers: t.synergyTriggers,
+          sameTypeUpgradeCount,
+          sameTypeUpgradeScrapCost,
+          sameTypeUpgradeCrystalCost,
+          sameTypeAffordableCount,
         };
       }
     }

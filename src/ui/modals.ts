@@ -1013,12 +1013,18 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
     <div class="modal-body summary-body">
       <div class="summary-stats-grid">
         <div class="stat-box">
-          <div class="stat-box-label">抵达波次</div>
+          <div class="stat-box-label">
+            <span>抵达波次</span>
+            ${st.isNewBestWave ? `<span class="summary-new-best mono" data-testid="summary-new-best">★ 新纪录</span>` : ''}
+          </div>
           <div class="stat-box-val mono text-cyan">WAVE ${snapshot.waveNumber}</div>
           <div class="stat-box-sub">${DIFFICULTY_BADGES[snapshot.difficulty]} · 通过 ${st.wavesCleared} 波</div>
         </div>
         <div class="stat-box">
-          <div class="stat-box-label">作战积分</div>
+          <div class="stat-box-label">
+            <span>作战积分</span>
+            ${st.isNewBestScore ? `<span class="summary-new-best mono" data-testid="summary-new-best">★ 新纪录</span>` : ''}
+          </div>
           <div class="stat-box-val mono text-amber">${formatNum(st.score)}</div>
           <div class="stat-box-sub">用时 ${formatTime(st.elapsedSeconds)}</div>
         </div>
@@ -1061,7 +1067,8 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
         </button>
         <button type="button" class="btn btn-ghost btn-copy-report" data-action="copy-run-report" data-testid="btn-copy-report">复制战报</button>
         <button type="button" class="btn btn-ghost" data-action="restart-run" data-testid="btn-restart">
-          重新部署
+          <span>重新部署</span>
+          <kbd class="btn-kbd-hint mono">Shift+R</kbd>
         </button>
         <button type="button" class="btn btn-ghost" data-action="return-title" data-testid="btn-return-title">
           主菜单
@@ -1072,7 +1079,8 @@ export function renderSummaryModalContent(snapshot: GameStateSnapshot): string {
           前往机库永久强化
         </button>
         <button type="button" class="btn btn-primary" data-action="restart-run" data-testid="btn-restart">
-          立即重新部署
+          <span>立即重新部署</span>
+          <kbd class="btn-kbd-hint mono">Shift+R</kbd>
         </button>
         <button type="button" class="btn btn-ghost btn-copy-report" data-action="copy-run-report" data-testid="btn-copy-report">复制战报</button>
         <button type="button" class="btn btn-ghost" data-action="return-title" data-testid="btn-return-title">
@@ -1741,6 +1749,17 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
   const totalMult = computeMutatorChronoMult(selectedMutators);
   const daily = getDailyTrialConfig();
   const isDailyDone = (profile.completedDailyDates ?? []).includes(daily.dateKey);
+  const dailyRecord = profile.dailyRecords?.[daily.dateKey];
+  const dailyBestHtml = dailyRecord
+    ? `
+      <div class="daily-personal-best" data-testid="daily-personal-best">
+        <span class="daily-best-label">今日最佳战绩</span>
+        <span class="daily-best-stats mono">
+          最高分 <strong>${formatNum(dailyRecord.score)}</strong> · 抵达 <strong>WAVE ${dailyRecord.wave}</strong> · ${escapeHtml(MECH_SHORT_NAMES[dailyRecord.mechId] ?? MECHS[dailyRecord.mechId]?.name ?? '回声七号')} · <em class="${dailyRecord.victory ? 'is-cleared' : 'is-attempt'}">${dailyRecord.victory ? '已通关' : '挑战中'}</em>
+        </span>
+      </div>
+    `
+    : '';
 
   const dailyTagsHtml = daily.mutators
     .map((id) => {
@@ -1828,6 +1847,7 @@ export function renderTrialsModal(snapshot: GameStateSnapshot): string {
             <span class="daily-lock-label mono">固定词条</span>
             ${dailyTagsHtml}
           </div>
+          ${dailyBestHtml}
         </div>
         <div class="daily-trial-cta">
           <button

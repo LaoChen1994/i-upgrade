@@ -50,6 +50,13 @@ export interface HighScoreEntry {
   dateIso: string;
 }
 
+export interface DailyTrialRecord {
+  score: number;
+  wave: number;
+  victory: boolean;
+  mechId: MechId;
+}
+
 export interface LoadoutPreset {
   name: string;
   mechId: MechId;
@@ -103,6 +110,7 @@ export interface SaveProfile {
   loadoutPresets: Array<LoadoutPreset | null>;
   selectedMutators: MutatorId[];
   completedDailyDates: string[];
+  dailyRecords?: Record<string, DailyTrialRecord>;
 }
 
 // ----------------------------------------------------------------------------
@@ -278,6 +286,10 @@ export interface SelectedTowerSnapshot {
   isPowered: boolean;
   synergyTags?: TowerSynergyTag[];
   synergyTriggers?: number;
+  sameTypeUpgradeCount?: number;
+  sameTypeUpgradeScrapCost?: number;
+  sameTypeUpgradeCrystalCost?: number;
+  sameTypeAffordableCount?: number;
 }
 
 export interface BossHudSnapshot {
@@ -428,6 +440,8 @@ export interface RunStats {
   earlyLaunchCount?: number;
   vaultsOpened?: number;
   perfectWaves?: number;
+  isNewBestScore?: boolean;
+  isNewBestWave?: boolean;
 }
 
 export interface GameStateSnapshot {
