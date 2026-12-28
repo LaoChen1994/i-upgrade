@@ -356,6 +356,8 @@ export class UIController {
   private inspNextNoteEl!: HTMLElement;
   private inspUpgradeBtn!: HTMLButtonElement;
   private inspUpgradeLabelEl!: HTMLElement;
+  private inspUpgradeSameBtn!: HTMLButtonElement;
+  private inspUpgradeSameLabelEl!: HTMLElement;
   private inspRepairBtn!: HTMLButtonElement;
   private inspRepairLabelEl!: HTMLElement;
   private inspSellLabelEl!: HTMLElement;
@@ -1211,6 +1213,9 @@ export class UIController {
                 <span id="insp-upgrade-label">升级炮塔</span>
                 <kbd>U</kbd>
               </button>
+              <button type="button" class="btn btn-amber-outline btn-sm insp-action-btn hidden" id="btn-upgrade-same-type" data-action="upgrade-all-same-type" data-testid="btn-upgrade-same-type">
+                <span id="insp-upgrade-same-label">同类全升</span>
+              </button>
               <button type="button" class="btn btn-emerald-outline btn-sm insp-action-btn" id="btn-repair-tower" data-action="repair-tower" data-testid="btn-repair-tower" title="修复该塔 (H)">
                 <span id="insp-repair-label">维修</span>
                 <kbd>H</kbd>
@@ -1648,6 +1653,8 @@ export class UIController {
     this.inspNextNoteEl = q('#insp-next-note');
     this.inspUpgradeBtn = q('#btn-upgrade-tower');
     this.inspUpgradeLabelEl = q('#insp-upgrade-label');
+    this.inspUpgradeSameBtn = q('#btn-upgrade-same-type');
+    this.inspUpgradeSameLabelEl = q('#insp-upgrade-same-label');
     this.inspRepairBtn = q('#btn-repair-tower');
     this.inspRepairLabelEl = q('#insp-repair-label');
     this.inspSellLabelEl = q('#insp-sell-label');
@@ -1823,6 +1830,18 @@ export class UIController {
       this.controller.setUpgradeRangePreview(true);
     });
     this.inspUpgradeBtn.addEventListener('blur', () => {
+      this.controller.setUpgradeRangePreview(false);
+    });
+    this.inspUpgradeSameBtn.addEventListener('mouseenter', () => {
+      this.controller.setUpgradeRangePreview(true);
+    });
+    this.inspUpgradeSameBtn.addEventListener('mouseleave', () => {
+      this.controller.setUpgradeRangePreview(false);
+    });
+    this.inspUpgradeSameBtn.addEventListener('focus', () => {
+      this.controller.setUpgradeRangePreview(true);
+    });
+    this.inspUpgradeSameBtn.addEventListener('blur', () => {
       this.controller.setUpgradeRangePreview(false);
     });
 
@@ -2290,6 +2309,10 @@ export class UIController {
         this.controller.upgradeSelectedTower();
         break;
 
+      case 'upgrade-all-same-type':
+        this.controller.upgradeAllSameTypeTowers();
+        break;
+
       case 'repair-tower':
         this.controller.repairSelectedTower();
         break;
@@ -2509,6 +2532,21 @@ export class UIController {
         this.syncInRunArmoryModal();
         return;
       }
+    }
+
+    if (
+      (snap.screen === 'victory' || snap.screen === 'defeat') &&
+      e.shiftKey &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.repeat &&
+      (e.code === 'KeyR' || e.key === 'R' || e.key === 'r')
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.controller.restartRun();
+      return;
     }
 
     if (snap.screen === 'draft' && snap.draft) {
@@ -3617,6 +3655,24 @@ export class UIController {
         selected.upgradeCrystalCost > 0
           ? `升级 (${selected.upgradeScrapCost}废/${selected.upgradeCrystalCost}晶)`
           : `升级 (${selected.upgradeScrapCost}废料)`;
+    }
+
+    const sameTotal = selected.sameTypeUpgradeCount ?? 0;
+    const sameAffordable = selected.sameTypeAffordableCount ?? 0;
+    const sameScrap = selected.sameTypeUpgradeScrapCost ?? 0;
+    const sameCrystal = selected.sameTypeUpgradeCrystalCost ?? 0;
+    const showBatchUpgrade = sameTotal >= 2 && selected.canUpgrade;
+    this.inspUpgradeSameBtn.classList.toggle('hidden', !showBatchUpgrade);
+    if (showBatchUpgrade) {
+      this.inspUpgradeSameBtn.disabled = sameAffordable < 1;
+      if (sameAffordable >= sameTotal) {
+        this.inspUpgradeSameLabelEl.textContent =
+          sameCrystal > 0
+            ? `同类全升 ×${sameTotal} (${sameScrap}废/${sameCrystal}晶)`
+            : `同类全升 ×${sameTotal} (${sameScrap}废)`;
+      } else {
+        this.inspUpgradeSameLabelEl.textContent = `同类全升 ×${sameAffordable}/${sameTotal}`;
+      }
     }
 
     const needsRepair = selected.hp < selected.maxHp - 0.5 && selected.repairScrapCost > 0;

@@ -26,6 +26,7 @@ import type {
   AudioSettings,
   BountyCompletionToast,
   BountyType,
+  DailyTrialRecord,
   FieldBounty,
   GraphicsQuality,
   HighScoreEntry,
@@ -35,6 +36,7 @@ import type {
 
 export const META_STORAGE_KEY = 'last_beacon_save_v1';
 const MAX_HIGH_SCORES = 10;
+const MAX_DAILY_RECORDS = 14;
 const ACTIVE_BOUNTY_SLOTS = 3;
 
 export interface FieldBountyTemplate {
@@ -155,6 +157,7 @@ function createDefaultProfile(): SaveProfile {
     loadoutPresets: [null, null, null],
     selectedMutators: [],
     completedDailyDates: [],
+    dailyRecords: {},
   };
 }
 
@@ -226,6 +229,9 @@ function cloneProfile(profile: SaveProfile): SaveProfile {
     loadoutPresets: profile.loadoutPresets.map(clonePreset),
     selectedMutators: [...profile.selectedMutators],
     completedDailyDates: [...profile.completedDailyDates],
+    dailyRecords: Object.fromEntries(
+      Object.entries(profile.dailyRecords ?? {}).map(([dateKey, rec]) => [dateKey, { ...rec }])
+    ),
   };
 }
 
@@ -429,6 +435,26 @@ function sanitizeProfile(raw: unknown): SaveProfile {
     }
   }
 
+  if (obj.dailyRecords && typeof obj.dailyRecords === 'object') {
+    const rawDaily = obj.dailyRecords as Record<string, unknown>;
+    const validEntries: Array<[string, DailyTrialRecord]> = [];
+    for (const [dateKey, val] of Object.entries(rawDaily)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || !val || typeof val !== 'object') continue;
+      const rec = val as Record<string, unknown>;
+      validEntries.push([
+        dateKey,
+        {
+          score: toNonNegInt(rec.score, 0),
+          wave: toNonNegInt(rec.wave, 0),
+          victory: Boolean(rec.victory),
+          mechId: isMechId(rec.mechId) ? rec.mechId : 'echo7',
+        },
+      ]);
+    }
+    validEntries.sort((a, b) => b[0].localeCompare(a[0]));
+    base.dailyRecords = Object.fromEntries(validEntries.slice(0, MAX_DAILY_RECORDS));
+  }
+
   return base;
 }
 
@@ -519,7 +545,10 @@ export class MetaStore {
     return refunded;
   }
 
-  public recordRunResult(result: RunResultRecord): void {
+  public recordRunResult(result: RunResultRecord): {
+    isNewBestScore: boolean;
+    isNewBestWave: boolean;
+  } {
     const chronoEarned = toNonNegInt(result.chronoEarned, 0);
     const wave = toNonNegInt(result.wave, 0);
     const score = toNonNegInt(result.score, 0);
@@ -527,6 +556,11 @@ export class MetaStore {
     const difficulty: DifficultyId = isDifficultyId(result.difficulty)
       ? result.difficulty
       : 'normal';
+
+    const prevBestScore = this.profile.highScores[0]?.score ?? 0;
+    const prevBestWave = this.profile.bestWave ?? 0;
+    const isNewBestScore = score > 0 && score > prevBestScore;
+    const isNewBestWave = wave > 0 && wave > prevBestWave;
 
     this.profile.chronoShards += chronoEarned;
     this.profile.totalChronoEarned += chronoEarned;
@@ -559,6 +593,7 @@ export class MetaStore {
       .slice(0, MAX_HIGH_SCORES);
 
     this.save();
+    return { isNewBestScore, isNewBestWave };
   }
 
   public addChronoShards(amount: number): void {
@@ -786,6 +821,54 @@ export class MetaStore {
       this.profile.chronoShards += bonusShards;
       this.profile.totalChronoEarned += bonusShards;
     }
+    this.save();
+    return true;
+  }
+
+  public recordDailyTrialResult(dateKey: string, record: DailyTrialRecord): boolean {
+    if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+      return false;
+    }
+    const clean: DailyTrialRecord = {
+      score: toNonNegInt(record.score, 0),
+      wave: toNonNegInt(record.wave, 0),
+      victory: Boolean(record.victory),
+      mechId: isMechId(record.mechId) ? record.mechId : 'echo7',
+    };
+
+    const records = (this.profile.dailyRecords ??= {});
+    const existing = records[dateKey];
+    const shouldUpdate =
+      !existing ||
+      clean.score > existing.score ||
+      (clean.victory && !existing.victory) ||
+      (clean.score === existing.score && clean.wave > existing.wave);
+
+    if (!shouldUpdate) {
+      return false;
+    }
+
+    records[dateKey] = existing
+      ? {
+          score: Math.max(existing.score, clean.score),
+          wave: Math.max(existing.wave, clean.wave),
+          victory: existing.victory || clean.victory,
+          mechId:
+            clean.score >= existing.score || (clean.victory && !existing.victory)
+              ? clean.mechId
+              : existing.mechId,
+        }
+      : clean;
+
+    const sortedKeys = Object.keys(records).sort((a, b) => b.localeCompare(a));
+    if (sortedKeys.length > MAX_DAILY_RECORDS) {
+      const trimmed: Record<string, DailyTrialRecord> = {};
+      for (const key of sortedKeys.slice(0, MAX_DAILY_RECORDS)) {
+        trimmed[key] = records[key];
+      }
+      this.profile.dailyRecords = trimmed;
+    }
+
     this.save();
     return true;
   }

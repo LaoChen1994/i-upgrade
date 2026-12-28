@@ -2281,17 +2281,17 @@ async function main() {
           window.__GAME_DEBUG__.movePlayerTo(30, -30);
           window.__GAME_DEBUG__.spawnGoldenLootTest?.();
         }
-        window.__GAME_DEBUG__.movePlayerTo(-36, 36);
+        window.__GAME_DEBUG__.movePlayerTo(-40, 40);
       });
-      await waitForFrames(page, 4);
+      await waitForFrames(page, 12);
       let goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
       if (!goldenLocatorVis) {
         await page.evaluate(() => {
           window.__GAME_DEBUG__.movePlayerTo(32, -32);
           window.__GAME_DEBUG__.spawnGoldenLootTest?.();
-          window.__GAME_DEBUG__.movePlayerTo(-36, 36);
+          window.__GAME_DEBUG__.movePlayerTo(-40, 40);
         });
-        await waitForFrames(page, 4);
+        await waitForFrames(page, 14);
         goldenLocatorVis = await page.locator('[data-testid="golden-loot-locator"]').isVisible();
       }
       assert(
@@ -2381,10 +2381,35 @@ async function main() {
     }
 
     // ========================================================================
-    // TEST 20: V15 Tactical Intel, Tower Synergies, Dual Early-Launch, Copy Report & 44m Culling
+    // TEST 20: V15 Tactical Intel, Tower Synergies, Dual Early-Launch, Copy Report, 44m Culling & V15.4 Upgrades
     // ========================================================================
-    console.log('\n--- Test 20: V15 Tactical Intel, Synergies, Dual Early-Launch, Copy Report & 44m Culling ---');
+    console.log('\n--- Test 20: V15 Tactical Intel, Synergies, Batch Upgrade, Daily Best, New Best & Copy Report ---');
     {
+      // Verify V15.4 Daily Trial Personal Best bar persisted from Test 15+16's Daily Trial Victory
+      await page.locator('[data-testid="btn-trials"]').click();
+      await page.waitForSelector('[data-testid="daily-trial-card"]', { state: 'visible', timeout: 8000 });
+      await waitForFrames(page, 4);
+      const dailyBestVis = await page.locator('[data-testid="daily-personal-best"]').isVisible();
+      const dailyBestText = dailyBestVis
+        ? (await page.locator('[data-testid="daily-personal-best"]').innerText()).trim()
+        : '';
+      await page.locator('[data-testid="btn-close-modal"]').click();
+      await page.waitForSelector('[data-testid="btn-deploy"]', { state: 'visible', timeout: 8000 });
+
+      // Lower prior highScores/bestWave so Victory cleanly triggers V15.4 New Best crown badges
+      await page.evaluate(() => {
+        const raw = localStorage.getItem('last_beacon_save_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          parsed.bestWave = 2;
+          parsed.highScores = [];
+          localStorage.setItem('last_beacon_save_v1', JSON.stringify(parsed));
+        }
+      });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => Boolean(window.__GAME_DEBUG__), null, { timeout: 30000 });
+      await page.waitForSelector('[data-testid="btn-deploy"]', { state: 'visible', timeout: 10000 });
+
       await page.locator('[data-testid="btn-deploy"]').click();
       await page.waitForFunction(
         () => window.__GAME_DEBUG__?.getSnapshot()?.screen === 'playing',
@@ -2430,6 +2455,38 @@ async function main() {
       await page.locator('[data-testid="btn-upgrade-tower"]').hover();
       await waitForFrames(page, 2);
 
+      // V15.4 Same-Type Tower Batch Upgrade: 2 Lv.1 pulse_turret -> both Lv.2 in 1 click!
+      await page.evaluate(() => {
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', -6, -8);
+        window.__GAME_DEBUG__.placeTowerAt('pulse_turret', -10, -8);
+      });
+      await waitForFrames(page, 4);
+      const pulse1Proj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(-6, 0.5, -8));
+      await page.mouse.click(pulse1Proj.sx, pulse1Proj.sy);
+      await waitForFrames(page, 4);
+      const preBatchSnap = await getSnap(page);
+      const batchBtnVis = await page.locator('[data-testid="btn-upgrade-same-type"]').isVisible();
+      if (batchBtnVis) {
+        await page.locator('[data-testid="btn-upgrade-same-type"]').click();
+        await waitForFrames(page, 5);
+      }
+      const postBatchSnap = await getSnap(page);
+      const pulse2Proj = await page.evaluate(() => window.__GAME_DEBUG__.projectToScreen(-10, 0.5, -8));
+      await page.mouse.click(pulse2Proj.sx, pulse2Proj.sy);
+      await waitForFrames(page, 4);
+      const pulse2Snap = await getSnap(page);
+      assert(
+        batchBtnVis &&
+          preBatchSnap.selectedTower?.level === 1 &&
+          preBatchSnap.selectedTower?.sameTypeUpgradeCount === 2 &&
+          postBatchSnap.selectedTower?.level === 2 &&
+          postBatchSnap.selectedTower?.sameTypeUpgradeCount === 2 &&
+          pulse2Snap.selectedTower?.towerId === 'pulse_turret' &&
+          pulse2Snap.selectedTower?.level === 2,
+        'V15.4 Same-Type Batch Upgrade upgrades both Lv.1 pulse_turret towers to Lv.2 in 1 click',
+        `btnVis=${batchBtnVis}, lv1=${preBatchSnap.selectedTower?.level}->${postBatchSnap.selectedTower?.level}, t2Lv=${pulse2Snap.selectedTower?.level}, cnt=${postBatchSnap.selectedTower?.sameTypeUpgradeCount}`
+      );
+
       // Dual-resource Early Launch (Scrap + Crystal)
       const preEarly = await getSnap(page);
       const expectedCrystalBonus = preEarly.earlyLaunchCrystalBonus ?? 0;
@@ -2445,7 +2502,7 @@ async function main() {
         `scrap ${preEarly.scrap}->${postEarly.scrap}, crystal ${preEarly.crystal}->${postEarly.crystal}, count=${postEarly.stats.earlyLaunchCount}`
       );
 
-      // Victory Summary Leaderboard, non-zero modal opacity & 1-click Copy Battle Report
+      // Victory Summary Leaderboard, non-zero modal opacity, V15.4 New Best & 1-click Copy Battle Report
       await page.evaluate(() => window.__GAME_DEBUG__.triggerVictoryTest?.());
       await page.waitForSelector('[data-testid="btn-copy-report"]', { state: 'visible', timeout: 15000 });
       await page.waitForTimeout(260);
@@ -2455,6 +2512,15 @@ async function main() {
         lbVis && modalOp >= 0.6,
         'V15 Victory Settlement renders Damage Leaderboard with visible non-zero opacity',
         `lbVis=${lbVis}, opacity=${modalOp.toFixed(2)}`
+      );
+
+      const newBestCount = await page.locator('[data-testid="summary-new-best"]').count();
+      const newBestVis =
+        newBestCount > 0 && (await page.locator('[data-testid="summary-new-best"]').first().isVisible());
+      assert(
+        dailyBestVis && dailyBestText.includes('最高分') && newBestVis && newBestCount >= 1,
+        'V15.4 Daily Trial Personal Best bar & Victory New Best crown badge render cleanly',
+        `dailyBestVis=${dailyBestVis}, newBestVis=${newBestVis}, newBestCount=${newBestCount}`
       );
 
       await page.locator('[data-testid="btn-copy-report"]').click();
