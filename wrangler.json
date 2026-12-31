@@ -17,6 +17,7 @@
   },
   "services": [
     { "binding": "PANDA", "service": "kongfu-panda" },
+    { "binding": "SHADOW_REALM", "service": "shadow-realm-arpg" },
     { "binding": "FRONTEND", "service": "pidanzz-frontend" }
   ]
 }

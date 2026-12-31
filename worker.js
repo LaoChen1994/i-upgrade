@@ -1,7 +1,7 @@
-const CACHE_VERSION = '2';
+const CACHE_VERSION = '5';
 const COMPRESSIBLE_RE = /^(text\/|application\/(?:javascript|json)|image\/svg\+xml)/i;
-const HASHED_ASSET_RE = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css)$/i;
-const MEDIA_ASSET_RE = /\.(png|webp|jpg|jpeg|svg|mp3|ogg|woff2)$/i;
+const HASHED_ASSET_RE = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|css|wasm)$/i;
+const MEDIA_ASSET_RE = /\.(png|webp|jpg|jpeg|svg|mp3|ogg|woff2|glb|hdr|wasm)$/i;
 
 function appendVary(headers, token) {
   const existing = headers.get('Vary');
@@ -34,7 +34,8 @@ export default {
       return Response.redirect(`https://game.pidanzz.com/panda${pathname}${search}`, 308);
     }
 
-    const isCacheableGet = request.method === 'GET' && !request.headers.has('Range');
+    const isApiRequest = pathname.includes('/api/');
+    const isCacheableGet = !isApiRequest && request.method === 'GET' && !request.headers.has('Range');
     const cache = isCacheableGet && typeof caches !== 'undefined' ? caches.default : null;
     const cacheKey = cache ? makeCacheKey(url) : null;
 
@@ -52,7 +53,7 @@ export default {
       }
     }
 
-    const match = pathname.match(/^\/(wasteland-survival|panda)(\/.*)?$/);
+    const match = pathname.match(/^\/(wasteland-survival|panda|shadow-realm)(\/.*)?$/);
     if (!match) {
       const fwdHeaders = new Headers(request.headers);
       fwdHeaders.set('X-Internal-Gateway', '1');
@@ -80,11 +81,21 @@ export default {
       return Response.redirect(`${url.origin}/${game}/${search}`, 308);
     }
 
-    // 两个游戏都用相对路径加载资源，内部请求去掉各自的目录前缀。
+    // 三个游戏都用相对路径加载资源，内部请求去掉各自的目录前缀。
     const internalUrl = new URL(url.toString());
     internalUrl.pathname = path;
-    const service = game === 'panda' ? env.PANDA : env.ASSETS;
+    const service =
+      game === 'panda'
+        ? env.PANDA
+        : game === 'shadow-realm'
+          ? env.SHADOW_REALM
+          : env.ASSETS;
     const raw = await service.fetch(new Request(internalUrl, request));
+
+    // API 请求透传响应，绝不写入 Edge PoP 缓存
+    if (path.startsWith('/api/')) {
+      return raw;
+    }
 
     if (raw.status !== 200) return raw;
 
