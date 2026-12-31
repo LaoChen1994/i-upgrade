@@ -5,7 +5,7 @@ import worker from '../worker.js';
 const origin = 'https://game.pidanzz.com';
 
 test('游戏入口补齐尾斜杠并保留查询参数', async () => {
-  for (const game of ['wasteland-survival', 'panda']) {
+  for (const game of ['wasteland-survival', 'panda', 'shadow-realm']) {
     for (const suffix of ['', '/index.html']) {
       const response = await worker.fetch(new Request(`${origin}/${game}${suffix}?lang=en`));
       assert.equal(response.status, 308);
@@ -14,8 +14,12 @@ test('游戏入口补齐尾斜杠并保留查询参数', async () => {
   }
 });
 
-test('两个游戏分别从自己的服务加载页面和资源', async () => {
-  for (const [game, binding] of [['wasteland-survival', 'ASSETS'], ['panda', 'PANDA']]) {
+test('三个游戏分别从自己的服务加载页面和资源', async () => {
+  for (const [game, binding] of [
+    ['wasteland-survival', 'ASSETS'],
+    ['panda', 'PANDA'],
+    ['shadow-realm', 'SHADOW_REALM'],
+  ]) {
     for (const [path, contentType, expectedCacheControl, expectVary] of [
       [
         '/',
